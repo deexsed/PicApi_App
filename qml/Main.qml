@@ -27,6 +27,7 @@ ApplicationWindow {
         window: root
         titleBarHeight: theme.titleBarHeight
         resizeMargin: theme.resizeHandleSize
+        controlButtonsWidth: theme.windowControlWidth * 3  // 3 buttons: minimize, maximize, close
         Component.onCompleted: enableAeroSnap()
     }
     
@@ -60,13 +61,8 @@ ApplicationWindow {
     }
     
     function toggleMaximize() {
-        if (root.isMaximized) {
-            root.showNormal()
-            root.isMaximized = false
-        } else {
-            root.showMaximized()
-            root.isMaximized = true
-        }
+        windowHelper.toggleMaximize()
+        root.isMaximized = windowHelper.isMaximized()
     }
     
     // Get enabled APIs list
@@ -98,7 +94,8 @@ ApplicationWindow {
     }
     
     onWindowStateChanged: function(windowState) {
-        isMaximized = (windowState === Qt.WindowMaximized)
+        // Use WindowHelper to get accurate state on Windows
+        isMaximized = windowHelper.isMaximized()
     }
     
     // Custom title bar with modern design
@@ -226,7 +223,7 @@ ApplicationWindow {
             
             Item { Layout.preferredWidth: theme.spacingMd }
             
-            // Window controls - standard Windows style
+            // Window controls - standard Windows style (instant color change, no animation)
             Row {
                 spacing: 0
                 
@@ -234,9 +231,7 @@ ApplicationWindow {
                 Rectangle {
                     width: theme.windowControlWidth
                     height: theme.titleBarHeight
-                    color: minHover.hovered ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
-                    
-                    Behavior on color { ColorAnimation { duration: theme.animFast } }
+                    color: minHover.hovered ? theme.surfaceHover : "transparent"
                     
                     HoverHandler { id: minHover }
                     TapHandler { onTapped: root.showMinimized() }
@@ -253,9 +248,7 @@ ApplicationWindow {
                 Rectangle {
                     width: theme.windowControlWidth
                     height: theme.titleBarHeight
-                    color: maxHover.hovered ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
-                    
-                    Behavior on color { ColorAnimation { duration: theme.animFast } }
+                    color: maxHover.hovered ? theme.surfaceHover : "transparent"
                     
                     HoverHandler { id: maxHover }
                     TapHandler { onTapped: root.toggleMaximize() }
@@ -303,8 +296,6 @@ ApplicationWindow {
                     width: theme.windowControlWidth
                     height: theme.titleBarHeight
                     color: closeHover.hovered ? theme.closeButtonHover : "transparent"
-                    
-                    Behavior on color { ColorAnimation { duration: theme.animFast } }
                     
                     HoverHandler { id: closeHover }
                     TapHandler { onTapped: Qt.quit() }

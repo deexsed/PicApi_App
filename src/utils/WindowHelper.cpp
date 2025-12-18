@@ -49,6 +49,14 @@ void WindowHelper::setResizeMargin(int margin)
     }
 }
 
+void WindowHelper::setControlButtonsWidth(int width)
+{
+    if (m_controlButtonsWidth != width) {
+        m_controlButtonsWidth = width;
+        emit controlButtonsWidthChanged();
+    }
+}
+
 void WindowHelper::enableAeroSnap()
 {
 #ifdef Q_OS_WIN
@@ -79,6 +87,55 @@ void WindowHelper::enableAeroSnap()
 #endif
 }
 
+void WindowHelper::toggleMaximize()
+{
+#ifdef Q_OS_WIN
+    if (!m_window) return;
+    
+    HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
+    if (!hwnd) return;
+    
+    WINDOWPLACEMENT wp;
+    wp.length = sizeof(WINDOWPLACEMENT);
+    GetWindowPlacement(hwnd, &wp);
+    
+    if (wp.showCmd == SW_MAXIMIZE) {
+        // Restore to previous position
+        ShowWindow(hwnd, SW_RESTORE);
+    } else {
+        // Maximize on current monitor
+        ShowWindow(hwnd, SW_MAXIMIZE);
+    }
+#else
+    if (!m_window) return;
+    
+    if (m_window->visibility() == QWindow::Maximized) {
+        m_window->showNormal();
+    } else {
+        m_window->showMaximized();
+    }
+#endif
+}
+
+bool WindowHelper::isMaximized() const
+{
+#ifdef Q_OS_WIN
+    if (!m_window) return false;
+    
+    HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
+    if (!hwnd) return false;
+    
+    WINDOWPLACEMENT wp;
+    wp.length = sizeof(WINDOWPLACEMENT);
+    GetWindowPlacement(hwnd, &wp);
+    
+    return wp.showCmd == SW_MAXIMIZE;
+#else
+    if (!m_window) return false;
+    return m_window->visibility() == QWindow::Maximized;
+#endif
+}
+
 #ifdef Q_OS_WIN
 bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result)
 {
@@ -93,8 +150,28 @@ bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message,
     
     switch (msg->message) {
     case WM_NCCALCSIZE: {
-        // Return 0 to remove the standard frame
         if (msg->wParam == TRUE) {
+            NCCALCSIZE_PARAMS* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(msg->lParam);
+            
+            // Check if window is maximized
+            WINDOWPLACEMENT wp;
+            wp.length = sizeof(WINDOWPLACEMENT);
+            GetWindowPlacement(hwnd, &wp);
+            
+            if (wp.showCmd == SW_MAXIMIZE) {
+                // When maximized, Windows adds an invisible border that extends
+                // beyond the screen. We need to compensate for this.
+                HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if (monitor) {
+                    MONITORINFO mi;
+                    mi.cbSize = sizeof(mi);
+                    if (GetMonitorInfo(monitor, &mi)) {
+                        // Set the client area to exactly match the work area
+                        params->rgrc[0] = mi.rcWork;
+                    }
+                }
+            }
+            // For non-maximized state, return 0 to remove the standard frame
             *result = 0;
             return true;
         }
@@ -114,7 +191,15 @@ bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message,
         int x = pt.x;
         int y = pt.y;
         
-        // Check resize borders
+        // FIRST: Check if cursor is in window control buttons area (top-right)
+        // These must be clickable at the very edge of the window
+        bool inControlButtonsArea = (x >= width - m_controlButtonsWidth) && (y < m_titleBarHeight);
+        if (inControlButtonsArea) {
+            *result = HTCLIENT;  // Let QML handle button clicks
+            return true;
+        }
+        
+        // Check resize borders (but not in control buttons area)
         bool left = x < m_resizeMargin;
         bool right = x >= width - m_resizeMargin;
         bool top = y < m_resizeMargin;
@@ -124,7 +209,8 @@ bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message,
             *result = HTTOPLEFT;
             return true;
         }
-        if (top && right) {
+        // Skip HTTOPRIGHT - control buttons area already handled above
+        if (top && right && !inControlButtonsArea) {
             *result = HTTOPRIGHT;
             return true;
         }
@@ -154,7 +240,13 @@ bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message,
         }
         
         // Title bar area for dragging and snap
+        // Exclude window control buttons on the right side
         if (y < m_titleBarHeight && y >= m_resizeMargin) {
+            // Check if cursor is over the window control buttons (right side)
+            if (x >= width - m_controlButtonsWidth) {
+                *result = HTCLIENT;  // Let QML handle button clicks
+                return true;
+            }
             *result = HTCAPTION;
             return true;
         }
