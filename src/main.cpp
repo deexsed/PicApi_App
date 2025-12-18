@@ -16,6 +16,7 @@
 #include "models/TagModel.h"
 #include "providers/ImageProvider.h"
 #include "utils/WindowHelper.h"
+#include "utils/NetworkAccessManagerFactory.h"
 
 int main(int argc, char *argv[])
 {
@@ -115,6 +116,9 @@ int main(int argc, char *argv[])
     
     // Create QML engine
     QQmlApplicationEngine engine;
+    
+    // Set custom network access manager factory for User-Agent headers
+    engine.setNetworkAccessManagerFactory(new NetworkAccessManagerFactory());
     
     // Register WindowHelper for QML
     qmlRegisterType<WindowHelper>("picapiApp", 1, 0, "WindowHelper");

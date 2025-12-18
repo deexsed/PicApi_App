@@ -867,7 +867,7 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingXs
-                            visible: root.imageInfo && root.imageInfo.tags && root.imageInfo.tags.length > 0
+                            visible: root.imageInfo && root.imageInfo.tags !== undefined && root.imageInfo.tags !== null && root.imageInfo.tags.length > 0
                             
                             Text {
                                 text: qsTr("Tags")
@@ -932,7 +932,7 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingXs
-                            visible: root.imageInfo && root.imageInfo.url
+                            visible: root.imageInfo && root.imageInfo.url !== undefined && root.imageInfo.url !== null && root.imageInfo.url !== ""
                             
                             RowLayout {
                                 Layout.fillWidth: true
@@ -992,7 +992,7 @@ Item {
                                     id: urlText
                                     anchors.fill: parent
                                     anchors.margins: themeRef.spacingSm
-                                    text: root.imageInfo ? root.imageInfo.url : ""
+                                    text: root.imageInfo && root.imageInfo.url ? root.imageInfo.url : ""
                                     color: themeRef.textMuted
                                     font.pixelSize: themeRef.fontSizeXs
                                     font.family: themeRef.fontMono

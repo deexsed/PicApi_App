@@ -25,7 +25,7 @@ Item {
             layer.smooth: true
             
             // Primary yellow orb
-            Rectangle {
+        Rectangle {
                 id: orb1
                 width: 500
                 height: 500
@@ -33,9 +33,9 @@ Item {
                 y: -120
                 radius: 250
                 opacity: 0.05
-                
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: themeRef.accent }
+            
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: themeRef.accent }
                     GradientStop { position: 0.6; color: themeRef.gradientPrimaryEnd }
                     GradientStop { position: 1.0; color: "transparent" }
                 }
@@ -61,11 +61,11 @@ Item {
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: themeRef.secondary }
                     GradientStop { position: 0.6; color: themeRef.gradientSecondaryEnd }
-                    GradientStop { position: 1.0; color: "transparent" }
-                }
-                
-                SequentialAnimation on x {
-                    loops: Animation.Infinite
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+            
+            SequentialAnimation on x {
+                loops: Animation.Infinite
                     NumberAnimation { to: -120; duration: 30000; easing.type: Easing.InOutSine }
                     NumberAnimation { to: -180; duration: 30000; easing.type: Easing.InOutSine }
                 }
@@ -185,9 +185,9 @@ Item {
                             duration: animDuration
                             easing.type: Easing.InOutSine 
                         }
-                    }
-                }
             }
+        }
+    }
         }
     }
     
@@ -252,12 +252,12 @@ Item {
                         anchors.fill: parent
                         anchors.margins: themeRef.spacingXxs + 1
                         radius: themeRef.radiusLg
-                        
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: themeRef.accent }
+            
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: themeRef.accent }
                             GradientStop { position: 1.0; color: themeRef.gradientPrimaryEnd }
-                        }
+            }
                         
                         Text {
                             anchors.centerIn: parent
@@ -496,7 +496,7 @@ Item {
         }
         
         Item { Layout.preferredHeight: themeRef.spacingXxl }
-        
+    
         // API status indicators
         Row {
             Layout.alignment: Qt.AlignHCenter
@@ -599,15 +599,15 @@ Item {
                 Text {
                     text: statCard.value.toString()
                     color: statCard.accentColor
-                    font.pixelSize: themeRef.fontSizeXxl
-                    font.bold: true
+                font.pixelSize: themeRef.fontSizeXxl
+                font.bold: true
                     font.family: themeRef.fontDisplay
-                }
-                
-                Text {
+            }
+            
+            Text {
                     text: statCard.label
                     color: themeRef.textSecondary
-                    font.pixelSize: themeRef.fontSizeSm
+                font.pixelSize: themeRef.fontSizeSm
                     font.family: themeRef.fontSecondary
                 }
             }

@@ -62,11 +62,15 @@ void TagModel::setCurrentApi(const QString &api)
     if (m_currentApi != api) {
         m_currentApi = api;
         
-        // Load cached tags or fetch new ones
+        // Load cached tags or get from provider config
         if (m_tagCache.contains(api)) {
             updateTags(api, m_tagCache.value(api));
         } else if (m_apiManager) {
-            m_apiManager->fetchTags(api);
+            // Теги теперь хранятся в конфигурации провайдера
+            QStringList tags = m_apiManager->getCategories(api);
+            if (!tags.isEmpty()) {
+                updateTags(api, tags);
+            }
         }
         
         emit currentApiChanged();

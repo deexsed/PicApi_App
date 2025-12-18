@@ -8,26 +8,12 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QUrl>
-#include <QTimer>
 #include <memory>
+#include "../providers/ApiProvider.h"
 
-struct ApiConfig {
-    Q_GADGET
-    Q_PROPERTY(QString id MEMBER id)
-    Q_PROPERTY(QString name MEMBER name)
-    Q_PROPERTY(QString baseUrl MEMBER baseUrl)
-    Q_PROPERTY(QString imageJsonPath MEMBER imageJsonPath)
-    Q_PROPERTY(bool isNsfw MEMBER isNsfw)
-    Q_PROPERTY(bool enabled MEMBER enabled)
-public:
-    QString id;
-    QString name;
-    QString baseUrl;
-    QString imageJsonPath;  // JSON path to extract image URL (e.g., "url", "images[0].url")
-    bool isNsfw = false;
-    bool enabled = true;
-};
-
+/**
+ * Информация об изображении
+ */
 struct ImageInfo {
     Q_GADGET
     Q_PROPERTY(QString id MEMBER id)
@@ -42,16 +28,20 @@ public:
     QString id;
     QString url;
     QString sourceApi;
-    QString tag;           // Primary tag (first one)
-    QStringList tags;      // All tags
+    QString tag;
+    QStringList tags;
     bool isGif = false;
     bool isNsfw = false;
     bool isFavorite = false;
     int width = 0;
     int height = 0;
-    qint64 timestamp = 0;  // When added to history
+    qint64 timestamp = 0;
 };
 
+/**
+ * Менеджер API запросов.
+ * Использует ApiProviderRegistry для работы с любым зарегистрированным API.
+ */
 class ApiManager : public QObject
 {
     Q_OBJECT
@@ -72,20 +62,104 @@ public:
     void setCurrentApi(const QString &api);
     void setCurrentTag(const QString &tag);
     
-    Q_INVOKABLE void fetchImage(const QString &apiId, const QString &tag = QString());
-    Q_INVOKABLE void fetchImages(const QString &apiId, int count = 10, const QString &tag = QString());
-    Q_INVOKABLE void fetchTags(const QString &apiId);
+    // ========== Основные методы API ==========
+    
+    /**
+     * Получить изображение из указанного API
+     */
+    Q_INVOKABLE void fetchImage(const QString &apiId, const QString &category = QString(), bool nsfw = false);
+    
+    /**
+     * Получить несколько изображений из указанного API
+     */
+    Q_INVOKABLE void fetchImages(const QString &apiId, int count = 10, const QString &category = QString(), bool nsfw = false);
+    
+    /**
+     * Получить изображения из всех включенных API
+     */
+    Q_INVOKABLE void fetchFromEnabledApis(const QStringList &enabledApis, int countPerApi = 5, bool nsfw = false);
+    
+    /**
+     * Отменить все запросы
+     */
     Q_INVOKABLE void cancelAllRequests();
     
-    // Predefined API methods
-    Q_INVOKABLE void fetchFromWaifuPics(const QString &category, bool nsfw = false);
-    Q_INVOKABLE void fetchFromWaifuIm(const QString &tag = "waifu");
-    Q_INVOKABLE void fetchFromNekosBest(const QString &endpoint = "neko");
-    Q_INVOKABLE void fetchFromAllApis(int countPerApi = 5);
-    Q_INVOKABLE void fetchFromEnabledApis(const QStringList &enabledApis, int countPerApi = 5);
+    // ========== Информация о провайдерах ==========
     
-    // Custom API support
-    Q_INVOKABLE void fetchFromCustomApi(const ApiConfig &config, const QString &tag = QString());
+    /**
+     * Получить список всех доступных провайдеров
+     */
+    Q_INVOKABLE QVariantList getAvailableProviders() const;
+    
+    /**
+     * Получить категории/теги для указанного API
+     */
+    Q_INVOKABLE QStringList getCategories(const QString &apiId) const;
+    
+    /**
+     * Загрузить теги с API (если поддерживается)
+     * Результат приходит через сигнал tagsReceived
+     */
+    Q_INVOKABLE void fetchTags(const QString &apiId);
+    
+    /**
+     * Проверить, поддерживает ли API загрузку тегов
+     */
+    Q_INVOKABLE bool supportsTagsFetch(const QString &apiId) const;
+    
+    /**
+     * Автоматический поиск тегов по базовому URL
+     * Пробует стандартные эндпоинты: /tags, /endpoints, /categories и т.д.
+     * Результат приходит через сигнал tagsDiscovered
+     */
+    Q_INVOKABLE void discoverTags(const QString &baseUrl);
+    
+    /**
+     * Отменить поиск тегов
+     */
+    Q_INVOKABLE void cancelTagsDiscovery();
+    
+    /**
+     * Получить информацию о провайдере
+     */
+    Q_INVOKABLE QVariantMap getProviderInfo(const QString &apiId) const;
+    
+    // ========== Управление API ключами ==========
+    
+    /**
+     * Получить API ключ для указанного провайдера
+     */
+    Q_INVOKABLE QString getApiKey(const QString &apiId) const;
+    
+    /**
+     * Установить API ключ для указанного провайдера
+     */
+    Q_INVOKABLE void setApiKey(const QString &apiId, const QString &apiKey);
+    
+    /**
+     * Получить username для BasicAuth
+     */
+    Q_INVOKABLE QString getUsername(const QString &apiId) const;
+    
+    /**
+     * Установить username для BasicAuth
+     */
+    Q_INVOKABLE void setUsername(const QString &apiId, const QString &username);
+    
+    /**
+     * Получить password для BasicAuth
+     */
+    Q_INVOKABLE QString getPassword(const QString &apiId) const;
+    
+    /**
+     * Установить password для BasicAuth
+     */
+    Q_INVOKABLE void setPassword(const QString &apiId, const QString &password);
+    
+    /**
+     * Проверить, есть ли валидные credentials для API
+     */
+    Q_INVOKABLE bool hasValidCredentials(const QString &apiId) const;
     
 signals:
     void isLoadingChanged();
@@ -94,9 +168,13 @@ signals:
     void errorMessageChanged();
     void imageReceived(const ImageInfo &image);
     void tagsReceived(const QString &apiId, const QStringList &tags);
+    void tagsDiscovered(const QString &baseUrl, const QStringList &tags, const QString &endpoint);
+    void tagsDiscoveryFailed(const QString &baseUrl);
+    void tagsDiscoveryProgress(const QString &baseUrl, int current, int total);
     void requestStarted();
     void requestFinished();
     void requestError(const QString &error);
+    void apiKeyChanged(const QString &apiId);
     
 private slots:
     void onNetworkReply(QNetworkReply *reply);
@@ -105,15 +183,62 @@ private:
     void setIsLoading(bool loading);
     void setErrorMessage(const QString &error);
     
-    QString extractImageUrl(const QJsonDocument &doc, const QString &jsonPath);
-    QStringList extractTags(const QJsonDocument &doc, const QString &apiId);
-    ImageInfo parseImageResponse(const QJsonDocument &doc, const QString &apiId, const QString &tag);
+    /**
+     * Универсальный метод запроса к любому API
+     */
+    void fetchFromProvider(const QString &apiId, const QString &category, bool nsfw);
     
-    bool isValidImageUrl(const QString &url);
+    /**
+     * Парсинг ответа от API
+     */
+    ImageInfo parseResponse(const QJsonDocument &doc, const ApiProvider &provider, const QString &category, bool nsfw);
+    
+    /**
+     * Парсинг ответа с тегами
+     */
+    QStringList parseTagsResponse(const QJsonDocument &doc, const ApiProvider &provider);
+    
+    /**
+     * Универсальный парсинг тегов из JSON (для discovery)
+     */
+    QStringList parseTagsFromJson(const QJsonDocument &doc);
+    
+    /**
+     * Генерация уникального ID для изображения
+     */
     QString generateImageId(const QString &url);
     
+    /**
+     * Проверка валидности URL изображения
+     */
+    bool isValidImageUrl(const QString &url);
+    
+    /**
+     * Продолжить поиск тегов (следующий эндпоинт)
+     */
+    void tryNextTagsEndpoint();
+    
     std::unique_ptr<QNetworkAccessManager> m_networkManager;
-    QMap<QNetworkReply*, QPair<QString, QString>> m_pendingRequests; // reply -> (apiId, tag)
+    
+    // reply -> (apiId, category, nsfw, requestType)
+    enum class RequestType { Image, Tags, TagsDiscovery };
+    struct RequestInfo {
+        QString apiId;
+        QString category;
+        bool nsfw;
+        RequestType type = RequestType::Image;
+        QString discoveryEndpoint;  // Для TagsDiscovery
+    };
+    QMap<QNetworkReply*, RequestInfo> m_pendingRequests;
+    
+    // Состояние discovery
+    struct DiscoveryState {
+        QString baseUrl;
+        QStringList endpointsToTry;
+        int currentIndex = 0;
+        bool active = false;
+    };
+    DiscoveryState m_discoveryState;
     
     bool m_isLoading = false;
     QString m_currentApi;
@@ -122,8 +247,6 @@ private:
     int m_activeRequests = 0;
 };
 
-Q_DECLARE_METATYPE(ApiConfig)
 Q_DECLARE_METATYPE(ImageInfo)
 
 #endif // APIMANAGER_H
-

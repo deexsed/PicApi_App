@@ -7,8 +7,12 @@ Rectangle {
     color: "transparent"
     
     required property QtObject themeRef
+    required property QtObject apiManagerRef  // Для получения списка провайдеров
     property string selectedTag: ""
     property string selectedApi: ""
+    
+    // Динамический список провайдеров
+    property var providerList: apiManagerRef ? apiManagerRef.getAvailableProviders() : []
     
     signal tagSelected(string tag)
     signal apiSelected(string api)
@@ -98,9 +102,9 @@ Rectangle {
                     }
                     
                     Text {
-                        text: qsTr("Reset")
+                    text: qsTr("Reset")
                         color: themeRef.textSecondary
-                        font.pixelSize: themeRef.fontSizeSm
+                    font.pixelSize: themeRef.fontSizeSm
                         font.family: themeRef.fontSecondary
                         anchors.verticalCenter: parent.verticalCenter
                     }
@@ -138,10 +142,10 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
             }
             
-            Text {
-                text: qsTr("Source")
+        Text {
+            text: qsTr("Source")
                 color: themeRef.textSecondary
-                font.pixelSize: themeRef.fontSizeSm
+            font.pixelSize: themeRef.fontSizeSm
                 font.family: themeRef.fontMono
                 font.letterSpacing: 0.5
             }
@@ -152,15 +156,17 @@ Rectangle {
             spacing: themeRef.spacingSm
             
             Repeater {
-                model: ["waifu.pics", "waifu.im", "nekos.best"]
+                model: root.providerList
                 
                 delegate: Rectangle {
+                    required property var modelData
+                    
                     width: chipText.implicitWidth + themeRef.spacingLg
                     height: themeRef.buttonHeightSm
                     radius: themeRef.radiusSm
-                    color: root.selectedApi === modelData ? themeRef.accent : 
+                    color: root.selectedApi === modelData.id ? themeRef.accent : 
                            (chipHover.hovered ? themeRef.surfaceHover : themeRef.surface)
-                    border.width: root.selectedApi === modelData ? 0 : 1
+                    border.width: root.selectedApi === modelData.id ? 0 : 1
                     border.color: chipHover.hovered ? Qt.rgba(1, 0.88, 0, 0.4) : themeRef.border
                     
                     Behavior on color { ColorAnimation { duration: themeRef.animFast } }
@@ -169,12 +175,12 @@ Rectangle {
                     HoverHandler { id: chipHover }
                     TapHandler {
                         onTapped: {
-                            if (root.selectedApi === modelData) {
+                            if (root.selectedApi === modelData.id) {
                                 root.selectedApi = ""
                                 root.apiSelected("")
                             } else {
-                                root.selectedApi = modelData
-                                root.apiSelected(modelData)
+                                root.selectedApi = modelData.id
+                                root.apiSelected(modelData.id)
                             }
                         }
                     }
@@ -182,18 +188,18 @@ Rectangle {
                     Text {
                         id: chipText
                         anchors.centerIn: parent
-                        text: modelData
-                        color: root.selectedApi === modelData ? themeRef.textOnAccent : themeRef.textPrimary
+                        text: modelData.name
+                        color: root.selectedApi === modelData.id ? themeRef.textOnAccent : themeRef.textPrimary
                         font.pixelSize: themeRef.fontSizeSm
                         font.family: themeRef.fontMono
-                        font.bold: root.selectedApi === modelData
+                        font.bold: root.selectedApi === modelData.id
                     }
                     
                     scale: chipHover.hovered ? 1.02 : 1.0
                     Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
+                    }
                 }
             }
-        }
         
         Item { height: themeRef.spacingSm }
         
@@ -208,10 +214,10 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
             }
             
-            Text {
-                text: qsTr("Tags")
+        Text {
+            text: qsTr("Tags")
                 color: themeRef.textSecondary
-                font.pixelSize: themeRef.fontSizeSm
+            font.pixelSize: themeRef.fontSizeSm
                 font.family: themeRef.fontMono
                 font.letterSpacing: 0.5
             }
@@ -341,7 +347,7 @@ Rectangle {
             Text {
                 text: tagModel.count + " " + qsTr("tags")
                 color: themeRef.textSecondary
-                font.pixelSize: themeRef.fontSizeXs
+            font.pixelSize: themeRef.fontSizeXs
                 font.family: themeRef.fontMono
             }
         }

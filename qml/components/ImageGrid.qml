@@ -7,6 +7,8 @@ Item {
     
     required property QtObject themeRef
     property alias model: gridView.model
+    property bool showNsfwImages: false  // Whether to show NSFW without blur
+    property bool isLoading: false  // Whether more images are being loaded
     
     // Calculate cell size based on image size setting
     property int targetCellSize: {
@@ -21,17 +23,29 @@ Item {
     property int cellSize: Math.floor((width - themeRef.spacingMd) / columns) - themeRef.spacingMd
     
     signal imageClicked(string imageId, int index)
+    signal loadMoreRequested()  // Emitted when user scrolls near the end
     
     Flickable {
         id: flickable
         anchors.fill: parent
         contentWidth: width
-        contentHeight: gridView.height
+        contentHeight: contentColumn.height
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         flickDeceleration: 1500
         maximumFlickVelocity: 4000
         flickableDirection: Flickable.VerticalFlick
+        
+        // Infinite scroll: detect when user is near the end
+        onContentYChanged: {
+            if (!root.isLoading && contentHeight > height) {
+                var distanceFromEnd = contentHeight - (contentY + height)
+                // Load more when within 2 screen heights of the end
+                if (distanceFromEnd < height * 2) {
+                    root.loadMoreRequested()
+                }
+            }
+        }
         
         // Middle mouse button scrolling
         property bool middleMouseScrolling: false
@@ -106,38 +120,72 @@ Item {
             }
         }
         
-        Grid {
-            id: gridView
+        Column {
+            id: contentColumn
             width: parent.width
-            columns: root.columns
             spacing: themeRef.spacingMd
             
-            property var model: null
-            
-            Repeater {
-                model: gridView.model
+            Grid {
+                id: gridView
+                width: parent.width
+                columns: root.columns
+                spacing: themeRef.spacingMd
                 
-                delegate: Item {
-                    width: root.cellSize
-                    height: root.cellSize
+                property var model: null
+                
+                Repeater {
+                    model: gridView.model
                     
-                    ImageCard {
-                        anchors.fill: parent
+                    delegate: Item {
+                        width: root.cellSize
+                        height: root.cellSize
                         
+                        ImageCard {
+                            anchors.fill: parent
+                            
+                            themeRef: root.themeRef
+                            imageId: model.imageId
+                            imageUrl: model.imageUrl
+                            thumbnailUrl: model.thumbnailUrl
+                            sourceApi: model.sourceApi
+                            tag: model.tag
+                            tags: model.tags || []
+                            isGif: model.isGif
+                            isCached: model.isCached
+                            isFavorite: model.isFavorite || false
+                            isNsfw: model.isNsfw || false
+                            showNsfw: root.showNsfwImages
+                            imageIndex: index
+                            
+                            onClicked: root.imageClicked(model.imageId, index)
+                            onFavoriteClicked: imageManager.toggleFavorite(model.imageId)
+                        }
+                    }
+                }
+            }
+            
+            // Loading indicator at the bottom
+            Item {
+                width: parent.width
+                height: 80
+                visible: root.isLoading
+                
+                Row {
+                    anchors.centerIn: parent
+                    spacing: themeRef.spacingMd
+                    
+                    LoadingIndicator {
+                        size: themeRef.iconMd
+                        running: root.isLoading
                         themeRef: root.themeRef
-                        imageId: model.imageId
-                        imageUrl: model.imageUrl
-                        thumbnailUrl: model.thumbnailUrl
-                        sourceApi: model.sourceApi
-                        tag: model.tag
-                        tags: model.tags || []
-                        isGif: model.isGif
-                        isCached: model.isCached
-                        isFavorite: model.isFavorite || false
-                        imageIndex: index
-                        
-                        onClicked: root.imageClicked(model.imageId, index)
-                        onFavoriteClicked: imageManager.toggleFavorite(model.imageId)
+                    }
+                    
+                    Text {
+                        text: qsTr("Loading more...")
+                        color: themeRef.textMuted
+                        font.pixelSize: themeRef.fontSizeSm
+                        font.family: themeRef.fontSecondary
+                        anchors.verticalCenter: parent.verticalCenter
                     }
                 }
             }

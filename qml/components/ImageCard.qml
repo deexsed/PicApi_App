@@ -15,7 +15,12 @@ Item {
     property bool isGif: false
     property bool isCached: false
     property bool isFavorite: false
+    property bool isNsfw: false
+    property bool showNsfw: false  // If true, don't blur NSFW
     property int imageIndex: 0
+    
+    // Should we blur this image?
+    property bool shouldBlur: isNsfw && !showNsfw
     
     signal clicked()
     signal favoriteClicked()
@@ -55,22 +60,22 @@ Item {
         
         // Scale on hover
         scale: root.isHovered ? 1.02 : 1.0
-        Behavior on scale {
-            NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic }
-        }
-        
-        // Shadow on hover
+    Behavior on scale {
+        NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic }
+    }
+    
+    // Shadow on hover
         layer.enabled: root.isHovered
-        layer.effect: MultiEffect {
-            shadowEnabled: true
+    layer.effect: MultiEffect {
+        shadowEnabled: true
             shadowColor: root.isFavorite ? themeRef.ruby : themeRef.accent
-            shadowBlur: 0.4
+        shadowBlur: 0.4
             shadowOpacity: 0.3
-            shadowVerticalOffset: 4
-        }
-        
+        shadowVerticalOffset: 4
+    }
+    
         // Hover handler for entire card (doesn't block clicks)
-        HoverHandler {
+    HoverHandler {
             id: cardHoverHandler
         }
         
@@ -80,8 +85,8 @@ Item {
             anchors.fill: parent
             z: 0  // Below UI elements
             onClicked: root.clicked()
-        }
-        
+    }
+    
         // Inner content area (clipped to rounded corners, inside border)
         Item {
             id: contentArea
@@ -104,77 +109,95 @@ Item {
             }
             
             // Static Image
-            Image {
-                id: staticImage
-                anchors.fill: parent
+    Image {
+        id: staticImage
+        anchors.fill: parent
                 source: (!root.isGif || !settingsManager.autoplayGif) ? (root.thumbnailUrl || root.imageUrl) : ""
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                cache: true
-                visible: !root.isGif || !settingsManager.autoplayGif
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        cache: true
+        visible: !root.isGif || !settingsManager.autoplayGif
                 
                 // High quality interpolation
                 smooth: true
                 mipmap: true
-                
-                opacity: status === Image.Ready ? 1 : 0
+        
+        opacity: status === Image.Ready ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
-            }
-            
-            // Animated GIF
-            AnimatedImage {
-                id: animatedImage
-                anchors.fill: parent
+        
+        // NSFW blur effect
+        layer.enabled: root.shouldBlur
+        layer.effect: MultiEffect {
+            blurEnabled: true
+            blur: 1.0
+            blurMax: 64
+            blurMultiplier: 1.0
+        }
+    }
+    
+    // Animated GIF
+    AnimatedImage {
+        id: animatedImage
+        anchors.fill: parent
                 source: (root.isGif && settingsManager.autoplayGif) ? root.imageUrl : ""
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                cache: true
-                playing: root.isGif && settingsManager.autoplayGif
-                visible: root.isGif && settingsManager.autoplayGif
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        cache: true
+        playing: root.isGif && settingsManager.autoplayGif
+        visible: root.isGif && settingsManager.autoplayGif
                 
                 // High quality interpolation
                 smooth: true
-                
-                opacity: status === AnimatedImage.Ready ? 1 : 0
+        
+        opacity: status === AnimatedImage.Ready ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
+        
+        // NSFW blur effect
+        layer.enabled: root.shouldBlur
+        layer.effect: MultiEffect {
+            blurEnabled: true
+            blur: 1.0
+            blurMax: 64
+            blurMultiplier: 1.0
+        }
+    }
+    
+            // Loading state
+    Rectangle {
+        anchors.fill: parent
+                color: themeRef.surface
+        visible: !root.imageReady
+        
+                // Shimmer
+        Rectangle {
+            id: shimmer
+            width: parent.width * 0.5
+            height: parent.height
+            x: -width
+                    visible: root.imageLoading
+            
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.05) }
+                GradientStop { position: 1.0; color: "transparent" }
             }
             
-            // Loading state
-            Rectangle {
-                anchors.fill: parent
-                color: themeRef.surface
-                visible: !root.imageReady
-                
-                // Shimmer
-                Rectangle {
-                    id: shimmer
-                    width: parent.width * 0.5
-                    height: parent.height
-                    x: -width
-                    visible: root.imageLoading
-                    
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: "transparent" }
-                        GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.05) }
-                        GradientStop { position: 1.0; color: "transparent" }
-                    }
-                    
-                    SequentialAnimation on x {
-                        running: root.imageLoading
-                        loops: Animation.Infinite
+            SequentialAnimation on x {
+                running: root.imageLoading
+                loops: Animation.Infinite
                         NumberAnimation { to: contentArea.width; duration: themeRef.animVerySlow * 2; easing.type: Easing.InOutQuad }
-                        PropertyAction { value: -shimmer.width }
-                    }
-                }
-                
+                PropertyAction { value: -shimmer.width }
+            }
+        }
+        
                 // Loading indicator
-                LoadingIndicator {
-                    anchors.centerIn: parent
+        LoadingIndicator {
+            anchors.centerIn: parent
                     size: themeRef.iconXl
-                    running: root.imageLoading
-                    themeRef: root.themeRef
-                    visible: root.imageLoading
+            running: root.imageLoading
+            themeRef: root.themeRef
+            visible: root.imageLoading
                 }
                 
                 // Error state
@@ -188,31 +211,31 @@ Item {
                         source: "resources/icons/warning.svg"
                         color: themeRef.error
                         anchors.horizontalCenter: parent.horizontalCenter
-                    }
-                    
-                    Text {
+        }
+        
+        Text {
                         text: qsTr("Failed")
-                        color: themeRef.error
+            color: themeRef.error
                         font.pixelSize: themeRef.fontSizeXs
                         font.family: themeRef.fontMono
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
-                }
-            }
-            
+        }
+    }
+    
             // Bottom gradient overlay
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: parent.height * 0.5
-                visible: root.imageReady
-                
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: "transparent" }
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: parent.height * 0.5
+        visible: root.imageReady
+        
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "transparent" }
                     GradientStop { position: 0.5; color: Qt.rgba(0, 0, 0, 0.3) }
-                    GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.8) }
-                }
+            GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.8) }
+        }
             }
             
             // Top gradient (on hover)
@@ -258,8 +281,37 @@ Item {
             }
         }
         
+        // NSFW badge (top-right area) - always visible for NSFW
+        Rectangle {
+            id: nsfwBadge
+            anchors.top: parent.top
+            anchors.right: gifBadge.visible ? gifBadge.left : favButton.left
+            anchors.margins: themeRef.spacingSm
+            anchors.rightMargin: themeRef.spacingXs
+            width: 42
+            height: 22
+            radius: themeRef.radiusSm
+            visible: root.isNsfw
+            
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: themeRef.error }
+                GradientStop { position: 1.0; color: "#ff4444" }
+            }
+            
+            Text {
+                anchors.centerIn: parent
+                text: "18+"
+                color: themeRef.textPrimary
+                font.pixelSize: themeRef.fontSizeXxs
+                font.bold: true
+                font.family: themeRef.fontMono
+            }
+        }
+        
         // GIF badge (top-right area) - always visible for GIFs
         Rectangle {
+            id: gifBadge
             anchors.top: parent.top
             anchors.right: favButton.left
             anchors.margins: themeRef.spacingSm

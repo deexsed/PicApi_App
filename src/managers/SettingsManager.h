@@ -18,13 +18,15 @@ class SettingsManager : public QObject
     Q_PROPERTY(bool autoplayGif READ autoplayGif WRITE setAutoplayGif NOTIFY autoplayGifChanged)
     Q_PROPERTY(bool slideshowEnabled READ slideshowEnabled WRITE setSlideshowEnabled NOTIFY slideshowEnabledChanged)
     Q_PROPERTY(int slideshowInterval READ slideshowInterval WRITE setSlideshowInterval NOTIFY slideshowIntervalChanged)
+    Q_PROPERTY(bool autoScanTags READ autoScanTags WRITE setAutoScanTags NOTIFY autoScanTagsChanged)
+    Q_PROPERTY(int autoScanTagsInterval READ autoScanTagsInterval WRITE setAutoScanTagsInterval NOTIFY autoScanTagsIntervalChanged)
     Q_PROPERTY(QVariantList customApis READ customApis NOTIFY customApisChanged)
     
 public:
     explicit SettingsManager(QObject *parent = nullptr);
     ~SettingsManager() override = default;
     
-    // Properties
+    // ========== Общие настройки ==========
     bool nsfwEnabled() const;
     void setNsfwEnabled(bool enabled);
     
@@ -34,6 +36,7 @@ public:
     int refreshInterval() const;
     void setRefreshInterval(int seconds);
     
+    // ========== UI настройки ==========
     QString imageSize() const;
     void setImageSize(const QString &size);
     
@@ -53,9 +56,41 @@ public:
     int slideshowInterval() const;
     void setSlideshowInterval(int seconds);
     
+    // ========== Автосканирование тегов ==========
+    bool autoScanTags() const;
+    void setAutoScanTags(bool enabled);
+    
+    int autoScanTagsInterval() const;  // Интервал в часах
+    void setAutoScanTagsInterval(int hours);
+    
+    Q_INVOKABLE qint64 lastTagsScanTime(const QString &apiId) const;
+    Q_INVOKABLE void setLastTagsScanTime(const QString &apiId, qint64 timestamp);
+    
+    // ========== Настройки провайдеров (новый API) ==========
+    
+    /**
+     * Проверить, включен ли провайдер
+     */
+    Q_INVOKABLE bool isProviderEnabled(const QString &providerId) const;
+    
+    /**
+     * Включить/выключить провайдер
+     */
+    Q_INVOKABLE void setProviderEnabled(const QString &providerId, bool enabled);
+    
+    /**
+     * Получить список ID включенных провайдеров
+     */
+    Q_INVOKABLE QStringList getEnabledProviderIds() const;
+    
+    /**
+     * Получить информацию о всех провайдерах
+     */
+    Q_INVOKABLE QVariantList getAllProviders() const;
+    
+    // ========== Кастомные API (для совместимости) ==========
     QVariantList customApis() const;
     
-    // API management
     Q_INVOKABLE void addApi(const QString &name, const QString &url);
     Q_INVOKABLE void updateApi(const QString &id, const QString &name, const QString &url);
     Q_INVOKABLE void removeApi(const QString &id);
@@ -63,16 +98,61 @@ public:
     Q_INVOKABLE QVariantMap getApi(const QString &id) const;
     Q_INVOKABLE QStringList getEnabledApiIds() const;
     
-    // Predefined APIs
+    // Для совместимости со старым кодом
     Q_INVOKABLE void enablePredefinedApi(const QString &apiId, bool enabled);
     Q_INVOKABLE bool isPredefinedApiEnabled(const QString &apiId) const;
     Q_INVOKABLE QVariantList getPredefinedApis() const;
     
-    // Tags
+    // ========== Категории/Теги ==========
     Q_INVOKABLE QStringList getEnabledTags(const QString &apiId) const;
     Q_INVOKABLE void setEnabledTags(const QString &apiId, const QStringList &tags);
     Q_INVOKABLE QStringList getBlockedTags() const;
     Q_INVOKABLE void setBlockedTags(const QStringList &tags);
+    
+    /**
+     * Получить включенные категории для API (пустой список = все включены)
+     */
+    Q_INVOKABLE QStringList getEnabledCategories(const QString &apiId) const;
+    
+    /**
+     * Установить включенные категории для API
+     */
+    Q_INVOKABLE void setEnabledCategories(const QString &apiId, const QStringList &categories);
+    
+    /**
+     * Проверить, включена ли категория для API
+     */
+    Q_INVOKABLE bool isCategoryEnabled(const QString &apiId, const QString &category) const;
+    
+    /**
+     * Включить/отключить категорию для API
+     */
+    Q_INVOKABLE void setCategoryEnabled(const QString &apiId, const QString &category, bool enabled);
+    
+    /**
+     * Включен ли NSFW для конкретного API
+     */
+    Q_INVOKABLE bool isApiNsfwEnabled(const QString &apiId) const;
+    
+    /**
+     * Установить NSFW для конкретного API
+     */
+    Q_INVOKABLE void setApiNsfwEnabled(const QString &apiId, bool enabled);
+    
+    /**
+     * Получить кастомные (загруженные) теги для API
+     */
+    Q_INVOKABLE QStringList getCustomTags(const QString &apiId) const;
+    
+    /**
+     * Сохранить кастомные теги для API
+     */
+    Q_INVOKABLE void setCustomTags(const QString &apiId, const QStringList &tags);
+    
+    /**
+     * Есть ли кастомные теги для API
+     */
+    Q_INVOKABLE bool hasCustomTags(const QString &apiId) const;
     
 signals:
     void nsfwEnabledChanged();
@@ -84,17 +164,22 @@ signals:
     void autoplayGifChanged();
     void slideshowEnabledChanged();
     void slideshowIntervalChanged();
+    void autoScanTagsChanged();
+    void autoScanTagsIntervalChanged();
     void customApisChanged();
+    void providerSettingsChanged();
     void apiAdded(const QString &id);
     void apiUpdated(const QString &id);
     void apiRemoved(const QString &id);
+    void categoriesChanged(const QString &apiId);
+    void apiNsfwChanged(const QString &apiId);
     
 private:
-    void initializePredefinedApis();
+    void initializeProviderSettings();
+    void saveCustomApis(const QVariantList &apis);
     QString generateApiId() const;
     
     std::unique_ptr<QSettings> m_settings;
 };
 
 #endif // SETTINGSMANAGER_H
-

@@ -13,6 +13,7 @@ class ImageModel : public QAbstractListModel
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(QString filterTag READ filterTag WRITE setFilterTag NOTIFY filterTagChanged)
     Q_PROPERTY(QString filterApi READ filterApi WRITE setFilterApi NOTIFY filterApiChanged)
+    Q_PROPERTY(bool hasNsfwImages READ hasNsfwImages NOTIFY hasNsfwImagesChanged)
     
 public:
     enum Roles {
@@ -50,6 +51,8 @@ public:
     QString filterApi() const { return m_filterApi; }
     void setFilterApi(const QString &api);
     
+    bool hasNsfwImages() const;
+    
     Q_INVOKABLE QVariantMap getImage(int index) const;
     Q_INVOKABLE int indexOf(const QString &imageId) const;
     
@@ -62,6 +65,7 @@ signals:
     void countChanged();
     void filterTagChanged();
     void filterApiChanged();
+    void hasNsfwImagesChanged();
     
 private slots:
     void onImageCached(const QString &imageId);

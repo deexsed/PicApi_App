@@ -32,7 +32,8 @@ ApplicationWindow {
     }
     
     // Current page state
-    property int currentPage: 0 // 0: Home, 1: Gallery, 2: Settings, 3: Viewer
+    property int currentPage: 0 // 0: Home, 1: Gallery, 2: Settings, 3: Viewer, 4: History
+    property int previousPage: 1 // Track previous page for back navigation
     property string selectedImageId: ""
     property int selectedImageIndex: -1
     property bool isMaximized: false
@@ -50,14 +51,19 @@ ApplicationWindow {
         currentPage = 2
     }
     
+    function navigateToHistory() {
+        currentPage = 4
+    }
+    
     function openViewer(imageId, index) {
         selectedImageId = imageId
         selectedImageIndex = index
+        previousPage = currentPage  // Remember where we came from
         currentPage = 3
     }
     
     function closeViewer() {
-        currentPage = 1
+        currentPage = previousPage  // Return to previous page
     }
     
     function toggleMaximize() {
@@ -65,24 +71,20 @@ ApplicationWindow {
         root.isMaximized = windowHelper.isMaximized()
     }
     
-    // Get enabled APIs list
-    function getEnabledApis() {
-        var enabled = []
-        for (var i = 0; i < apiModel.count; i++) {
-            var api = apiModel.getApi(i)
-            if (api.enabled) {
-                enabled.push(api.id)
-            }
-        }
-        return enabled
+    function refreshImages(nsfw) {
+        // Clear existing images and start fresh
+        imageManager.clearAllImages()
+        var nsfwEnabled = nsfw || false
+        var enabledProviders = settingsManager.getEnabledProviderIds()
+        apiManager.fetchFromEnabledApis(enabledProviders, 5, nsfwEnabled)
     }
     
-    function refreshImages() {
-        var enabled = getEnabledApis()
-        if (enabled.length > 0) {
-            apiManager.fetchFromEnabledApis(enabled, 5)
-        } else {
-            apiManager.fetchFromAllApis(5)
+    function loadMoreImages(nsfw) {
+        // Load more images without clearing existing ones
+        if (!apiManager.isLoading) {
+            var nsfwEnabled = nsfw || false
+            var enabledProviders = settingsManager.getEnabledProviderIds()
+            apiManager.fetchFromEnabledApis(enabledProviders, 3, nsfwEnabled)
         }
     }
     
@@ -133,7 +135,7 @@ ApplicationWindow {
             onPressed: function(mouse) {
                 // startSystemMove works with Aero Snap even when maximized
                 // (it will restore the window first, then start dragging)
-                root.startSystemMove()
+                    root.startSystemMove()
             }
             
             onDoubleClicked: root.toggleMaximize()
@@ -278,13 +280,13 @@ ApplicationWindow {
                             border.color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
                             visible: root.isMaximized
                         }
-                        Rectangle {
+                            Rectangle {
                             x: 0
                             y: 2
                             width: theme.spacingSm
                             height: theme.spacingSm
                             color: theme.glass
-                            border.width: 1
+                                border.width: 1
                             border.color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
                             visible: root.isMaximized
                         }
@@ -342,13 +344,14 @@ ApplicationWindow {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             z: theme.zModal
-            currentIndex: currentPage < 3 ? currentPage : 1
+            currentIndex: (currentPage === 3) ? 1 : currentPage
             themeRef: theme
             
             onNavigate: function(index) {
                 if (index === 0) navigateToHome()
                 else if (index === 1) navigateToGallery()
                 else if (index === 2) navigateToSettings()
+                else if (index === 4) navigateToHistory()
             }
         }
         
@@ -375,18 +378,20 @@ ApplicationWindow {
                     id: welcomePage
                     themeRef: theme
                     onExploreClicked: navigateToGallery()
-                    onRefreshRequested: refreshImages()
+                    onRefreshRequested: refreshImages(false)
                 }
                 
                 // Gallery page
                 GalleryPage {
                     id: galleryPage
                     themeRef: theme
+                    apiManagerRef: apiManager
                     onImageClicked: function(imageId, index) {
                         imageManager.addToHistory(imageId)
                         root.openViewer(imageId, index)
                     }
-                    onRefreshRequested: refreshImages()
+                    onRefreshRequested: function(nsfw) { refreshImages(nsfw) }
+                    onLoadMoreRequested: function(nsfw) { loadMoreImages(nsfw) }
                 }
                 
                 // Settings page
@@ -408,6 +413,16 @@ ApplicationWindow {
                             root.selectedImageId = img.id
                             root.selectedImageIndex = newIndex
                         }
+                    }
+                }
+                
+                // History page
+                HistoryPage {
+                    id: historyPage
+                    themeRef: theme
+                    onImageClicked: function(imageId, index) {
+                        imageManager.addToHistory(imageId)
+                        root.openViewer(imageId, index)
                     }
                 }
             }
@@ -495,11 +510,11 @@ ApplicationWindow {
                 spacing: theme.spacingXs
                 anchors.horizontalCenter: parent.horizontalCenter
                 
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("Loading images...")
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTr("Loading images...")
                     color: theme.textPrimary
-                    font.pixelSize: theme.fontSizeLg
+                font.pixelSize: theme.fontSizeLg
                     font.family: theme.fontSecondary
                 }
                 
@@ -560,11 +575,60 @@ ApplicationWindow {
         }
     }
     
+    // Timer for auto-scanning tags
+    Timer {
+        id: autoScanTagsTimer
+        interval: settingsManager.autoScanTagsInterval * 60 * 60 * 1000 // hours to ms
+        repeat: true
+        running: settingsManager.autoScanTags
+        onTriggered: {
+            scanAllApiTags()
+        }
+    }
+    
+    // Function to scan tags for all supported APIs
+    function scanAllApiTags() {
+        var providers = settingsManager.getAllProviders()
+        for (var i = 0; i < providers.length; i++) {
+            var p = providers[i]
+            if (apiManager.supportsTagsFetch(p.apiId)) {
+                var lastScan = settingsManager.lastTagsScanTime(p.apiId)
+                var intervalMs = settingsManager.autoScanTagsInterval * 60 * 60 * 1000
+                // Only scan if enough time has passed
+                if (Date.now() - lastScan > intervalMs) {
+                    apiManager.fetchTags(p.apiId)
+                }
+            }
+        }
+    }
+    
+    // Connection to handle received tags
+    Connections {
+        target: apiManager
+        function onTagsReceived(apiId, tags) {
+            if (tags.length > 0) {
+                settingsManager.setCustomTags(apiId, tags)
+                settingsManager.setLastTagsScanTime(apiId, Date.now())
+            }
+        }
+    }
+    
     // Initialize on startup
     Component.onCompleted: {
-        refreshImages()
-        apiManager.fetchTags("waifu.pics")
-        apiManager.fetchTags("waifu.im")
-        apiManager.fetchTags("nekos.best")
+        // Обновить настройки NSFW когда они меняются
+        settingsManager.nsfwEnabledChanged.connect(function() {
+            refreshImages(settingsManager.nsfwEnabled)
+        })
+        
+        // Автосканирование тегов при запуске если включено
+        if (settingsManager.autoScanTags) {
+            // Небольшая задержка перед сканированием
+            Qt.callLater(function() {
+                scanAllApiTags()
+            })
+        }
+        
+        // Загрузить изображения при старте
+        refreshImages(settingsManager.nsfwEnabled)
     }
 }

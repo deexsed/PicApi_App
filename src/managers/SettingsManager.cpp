@@ -1,4 +1,5 @@
 #include "SettingsManager.h"
+#include "../providers/ApiProvider.h"
 #include <QUuid>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -8,19 +9,75 @@ SettingsManager::SettingsManager(QObject *parent)
     : QObject(parent)
     , m_settings(std::make_unique<QSettings>())
 {
-    initializePredefinedApis();
+    initializeProviderSettings();
 }
 
-void SettingsManager::initializePredefinedApis()
+void SettingsManager::initializeProviderSettings()
 {
-    // Initialize predefined APIs if not already set
-    if (!m_settings->contains("predefinedApis/initialized")) {
-        m_settings->setValue("predefinedApis/waifu.pics/enabled", true);
-        m_settings->setValue("predefinedApis/waifu.im/enabled", true);
-        m_settings->setValue("predefinedApis/nekos.best/enabled", true);
-        m_settings->setValue("predefinedApis/initialized", true);
+    // Инициализация настроек для всех зарегистрированных провайдеров
+    // Выполняется только один раз при первом запуске
+    QString initKey = "providers/initialized_v4";
+    
+    if (!m_settings->contains(initKey)) {
+        // Включаем все провайдеры по умолчанию
+        for (const QString &id : ApiProviderRegistry::instance().getProviderIds()) {
+            QString key = QString("providers/%1/enabled").arg(id);
+            m_settings->setValue(key, true);
+        }
+        m_settings->setValue(initKey, true);
     }
 }
+
+// ========== Настройки провайдеров ==========
+
+bool SettingsManager::isProviderEnabled(const QString &providerId) const
+{
+    QString key = QString("providers/%1/enabled").arg(providerId);
+    return m_settings->value(key, true).toBool();
+}
+
+void SettingsManager::setProviderEnabled(const QString &providerId, bool enabled)
+{
+    QString key = QString("providers/%1/enabled").arg(providerId);
+    if (m_settings->value(key, true).toBool() != enabled) {
+        m_settings->setValue(key, enabled);
+        emit providerSettingsChanged();
+    }
+}
+
+QStringList SettingsManager::getEnabledProviderIds() const
+{
+    QStringList result;
+    
+    for (const QString &id : ApiProviderRegistry::instance().getProviderIds()) {
+        if (isProviderEnabled(id)) {
+            result.append(id);
+        }
+    }
+    
+    return result;
+}
+
+QVariantList SettingsManager::getAllProviders() const
+{
+    QVariantList result;
+    
+    for (const ApiProvider &provider : ApiProviderRegistry::instance().getAllProviders()) {
+        QVariantMap info;
+        info["id"] = provider.id;
+        info["name"] = provider.name;
+        info["baseUrl"] = provider.baseUrl;
+        info["supportsNsfw"] = provider.supportsNsfw;
+        info["requiresAuth"] = provider.requiresAuth();
+        info["enabled"] = isProviderEnabled(provider.id);
+        info["categories"] = provider.categories;
+        result.append(info);
+    }
+    
+    return result;
+}
+
+// ========== Общие настройки ==========
 
 bool SettingsManager::nsfwEnabled() const
 {
@@ -60,6 +117,8 @@ void SettingsManager::setRefreshInterval(int seconds)
         emit refreshIntervalChanged();
     }
 }
+
+// ========== UI настройки ==========
 
 QString SettingsManager::imageSize() const
 {
@@ -144,6 +203,51 @@ void SettingsManager::setSlideshowInterval(int seconds)
     }
 }
 
+// ========== Автосканирование тегов ==========
+
+bool SettingsManager::autoScanTags() const
+{
+    return m_settings->value("tags/autoScan", false).toBool();
+}
+
+void SettingsManager::setAutoScanTags(bool enabled)
+{
+    if (autoScanTags() != enabled) {
+        m_settings->setValue("tags/autoScan", enabled);
+        emit autoScanTagsChanged();
+    }
+}
+
+int SettingsManager::autoScanTagsInterval() const
+{
+    // По умолчанию 24 часа, минимум 6 часов
+    return m_settings->value("tags/autoScanInterval", 24).toInt();
+}
+
+void SettingsManager::setAutoScanTagsInterval(int hours)
+{
+    // Минимум 6 часов чтобы избежать блокировок
+    int safeHours = qMax(6, hours);
+    if (autoScanTagsInterval() != safeHours) {
+        m_settings->setValue("tags/autoScanInterval", safeHours);
+        emit autoScanTagsIntervalChanged();
+    }
+}
+
+qint64 SettingsManager::lastTagsScanTime(const QString &apiId) const
+{
+    QString key = QString("api/%1/lastTagsScan").arg(apiId);
+    return m_settings->value(key, 0).toLongLong();
+}
+
+void SettingsManager::setLastTagsScanTime(const QString &apiId, qint64 timestamp)
+{
+    QString key = QString("api/%1/lastTagsScan").arg(apiId);
+    m_settings->setValue(key, timestamp);
+}
+
+// ========== Кастомные API (для совместимости) ==========
+
 QVariantList SettingsManager::customApis() const
 {
     QVariantList result;
@@ -177,18 +281,7 @@ void SettingsManager::addApi(const QString &name, const QString &url)
     api["isNsfw"] = false;
     apis.append(api);
     
-    // Save back to settings
-    m_settings->beginWriteArray("customApis", apis.size());
-    for (int i = 0; i < apis.size(); ++i) {
-        m_settings->setArrayIndex(i);
-        QVariantMap a = apis[i].toMap();
-        m_settings->setValue("id", a["id"]);
-        m_settings->setValue("name", a["name"]);
-        m_settings->setValue("url", a["url"]);
-        m_settings->setValue("enabled", a["enabled"]);
-        m_settings->setValue("isNsfw", a["isNsfw"]);
-    }
-    m_settings->endArray();
+    saveCustomApis(apis);
     
     emit customApisChanged();
     emit apiAdded(id);
@@ -208,18 +301,7 @@ void SettingsManager::updateApi(const QString &id, const QString &name, const QS
         }
     }
     
-    // Save back to settings
-    m_settings->beginWriteArray("customApis", apis.size());
-    for (int i = 0; i < apis.size(); ++i) {
-        m_settings->setArrayIndex(i);
-        QVariantMap a = apis[i].toMap();
-        m_settings->setValue("id", a["id"]);
-        m_settings->setValue("name", a["name"]);
-        m_settings->setValue("url", a["url"]);
-        m_settings->setValue("enabled", a["enabled"]);
-        m_settings->setValue("isNsfw", a["isNsfw"]);
-    }
-    m_settings->endArray();
+    saveCustomApis(apis);
     
     emit customApisChanged();
     emit apiUpdated(id);
@@ -237,18 +319,7 @@ void SettingsManager::removeApi(const QString &id)
         }
     }
     
-    // Save back to settings
-    m_settings->beginWriteArray("customApis", apis.size());
-    for (int i = 0; i < apis.size(); ++i) {
-        m_settings->setArrayIndex(i);
-        QVariantMap a = apis[i].toMap();
-        m_settings->setValue("id", a["id"]);
-        m_settings->setValue("name", a["name"]);
-        m_settings->setValue("url", a["url"]);
-        m_settings->setValue("enabled", a["enabled"]);
-        m_settings->setValue("isNsfw", a["isNsfw"]);
-    }
-    m_settings->endArray();
+    saveCustomApis(apis);
     
     emit customApisChanged();
     emit apiRemoved(id);
@@ -256,6 +327,13 @@ void SettingsManager::removeApi(const QString &id)
 
 void SettingsManager::setApiEnabled(const QString &id, bool enabled)
 {
+    // Проверяем, встроенный ли это провайдер
+    if (ApiProviderRegistry::instance().getProvider(id)) {
+        setProviderEnabled(id, enabled);
+        return;
+    }
+    
+    // Иначе это кастомный API
     QVariantList apis = customApis();
     
     for (int i = 0; i < apis.size(); ++i) {
@@ -267,26 +345,26 @@ void SettingsManager::setApiEnabled(const QString &id, bool enabled)
         }
     }
     
-    // Save back to settings
-    m_settings->beginWriteArray("customApis", apis.size());
-    for (int i = 0; i < apis.size(); ++i) {
-        m_settings->setArrayIndex(i);
-        QVariantMap a = apis[i].toMap();
-        m_settings->setValue("id", a["id"]);
-        m_settings->setValue("name", a["name"]);
-        m_settings->setValue("url", a["url"]);
-        m_settings->setValue("enabled", a["enabled"]);
-        m_settings->setValue("isNsfw", a["isNsfw"]);
-    }
-    m_settings->endArray();
-    
+    saveCustomApis(apis);
     emit customApisChanged();
 }
 
 QVariantMap SettingsManager::getApi(const QString &id) const
 {
-    QVariantList apis = customApis();
+    // Сначала проверяем встроенные провайдеры
+    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(id);
+    if (provider) {
+        QVariantMap info;
+        info["id"] = provider->id;
+        info["name"] = provider->name;
+        info["url"] = provider->baseUrl;
+        info["enabled"] = isProviderEnabled(provider->id);
+        info["isPredefined"] = true;
+        return info;
+    }
     
+    // Проверяем кастомные API
+    QVariantList apis = customApis();
     for (const QVariant &api : apis) {
         QVariantMap a = api.toMap();
         if (a["id"].toString() == id) {
@@ -299,14 +377,9 @@ QVariantMap SettingsManager::getApi(const QString &id) const
 
 QStringList SettingsManager::getEnabledApiIds() const
 {
-    QStringList result;
+    QStringList result = getEnabledProviderIds();
     
-    // Add enabled predefined APIs
-    if (isPredefinedApiEnabled("waifu.pics")) result.append("waifu.pics");
-    if (isPredefinedApiEnabled("waifu.im")) result.append("waifu.im");
-    if (isPredefinedApiEnabled("nekos.best")) result.append("nekos.best");
-    
-    // Add enabled custom APIs
+    // Добавляем включенные кастомные API
     QVariantList apis = customApis();
     for (const QVariant &api : apis) {
         QVariantMap a = api.toMap();
@@ -318,51 +391,23 @@ QStringList SettingsManager::getEnabledApiIds() const
     return result;
 }
 
+// Для совместимости со старым кодом
 void SettingsManager::enablePredefinedApi(const QString &apiId, bool enabled)
 {
-    QString key = QString("predefinedApis/%1/enabled").arg(apiId);
-    if (m_settings->value(key, true).toBool() != enabled) {
-        m_settings->setValue(key, enabled);
-        emit customApisChanged();
-    }
+    setProviderEnabled(apiId, enabled);
 }
 
 bool SettingsManager::isPredefinedApiEnabled(const QString &apiId) const
 {
-    QString key = QString("predefinedApis/%1/enabled").arg(apiId);
-    return m_settings->value(key, true).toBool();
+    return isProviderEnabled(apiId);
 }
 
 QVariantList SettingsManager::getPredefinedApis() const
 {
-    QVariantList result;
-    
-    QVariantMap waifuPics;
-    waifuPics["id"] = "waifu.pics";
-    waifuPics["name"] = "Waifu.pics";
-    waifuPics["url"] = "https://api.waifu.pics";
-    waifuPics["enabled"] = isPredefinedApiEnabled("waifu.pics");
-    waifuPics["isPredefined"] = true;
-    result.append(waifuPics);
-    
-    QVariantMap waifuIm;
-    waifuIm["id"] = "waifu.im";
-    waifuIm["name"] = "Waifu.im";
-    waifuIm["url"] = "https://api.waifu.im";
-    waifuIm["enabled"] = isPredefinedApiEnabled("waifu.im");
-    waifuIm["isPredefined"] = true;
-    result.append(waifuIm);
-    
-    QVariantMap nekosBest;
-    nekosBest["id"] = "nekos.best";
-    nekosBest["name"] = "Nekos.best";
-    nekosBest["url"] = "https://nekos.best";
-    nekosBest["enabled"] = isPredefinedApiEnabled("nekos.best");
-    nekosBest["isPredefined"] = true;
-    result.append(nekosBest);
-    
-    return result;
+    return getAllProviders();
 }
+
+// ========== Теги ==========
 
 QStringList SettingsManager::getEnabledTags(const QString &apiId) const
 {
@@ -378,7 +423,6 @@ void SettingsManager::setEnabledTags(const QString &apiId, const QStringList &ta
 
 QStringList SettingsManager::getBlockedTags() const
 {
-    // Default blocked tags
     QStringList defaults = {"husbando", "kitsune"};
     return m_settings->value("tags/blocked", defaults).toStringList();
 }
@@ -388,8 +432,119 @@ void SettingsManager::setBlockedTags(const QStringList &tags)
     m_settings->setValue("tags/blocked", tags);
 }
 
+QStringList SettingsManager::getEnabledCategories(const QString &apiId) const
+{
+    QString key = QString("api/%1/enabledCategories").arg(apiId);
+    return m_settings->value(key).toStringList();
+}
+
+void SettingsManager::setEnabledCategories(const QString &apiId, const QStringList &categories)
+{
+    QString key = QString("api/%1/enabledCategories").arg(apiId);
+    m_settings->setValue(key, categories);
+    emit categoriesChanged(apiId);
+}
+
+bool SettingsManager::isCategoryEnabled(const QString &apiId, const QString &category) const
+{
+    QStringList enabled = getEnabledCategories(apiId);
+    // Если список пуст - все категории включены
+    if (enabled.isEmpty()) {
+        return true;
+    }
+    // Если содержит маркер "ничего не выбрано" - все отключены
+    if (enabled.contains("__none__")) {
+        return false;
+    }
+    return enabled.contains(category);
+}
+
+void SettingsManager::setCategoryEnabled(const QString &apiId, const QString &category, bool enabled)
+{
+    // Получаем провайдер для списка всех категорий
+    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
+    QStringList allCategories = provider ? provider->categories : QStringList();
+    
+    QStringList enabledCategories = getEnabledCategories(apiId);
+    
+    // Удаляем специальный маркер если есть
+    enabledCategories.removeAll("__none__");
+    
+    // Если список пуст и мы отключаем категорию - инициализируем всеми кроме этой
+    if (enabledCategories.isEmpty() && !enabled) {
+        enabledCategories = allCategories;
+        enabledCategories.removeAll(category);
+    } else if (enabled) {
+        if (!enabledCategories.contains(category)) {
+            enabledCategories.append(category);
+        }
+        // Если все категории включены - очищаем список (= все включены)
+        if (enabledCategories.size() >= allCategories.size()) {
+            enabledCategories.clear();
+        }
+    } else {
+        enabledCategories.removeAll(category);
+        // Если все отключили - добавляем маркер
+        if (enabledCategories.isEmpty()) {
+            enabledCategories.append("__none__");
+        }
+    }
+    
+    setEnabledCategories(apiId, enabledCategories);
+}
+
+bool SettingsManager::isApiNsfwEnabled(const QString &apiId) const
+{
+    QString key = QString("api/%1/nsfwEnabled").arg(apiId);
+    return m_settings->value(key, false).toBool();
+}
+
+void SettingsManager::setApiNsfwEnabled(const QString &apiId, bool enabled)
+{
+    QString key = QString("api/%1/nsfwEnabled").arg(apiId);
+    if (isApiNsfwEnabled(apiId) != enabled) {
+        m_settings->setValue(key, enabled);
+        emit apiNsfwChanged(apiId);
+    }
+}
+
+QStringList SettingsManager::getCustomTags(const QString &apiId) const
+{
+    QString key = QString("api/%1/customTags").arg(apiId);
+    return m_settings->value(key).toStringList();
+}
+
+void SettingsManager::setCustomTags(const QString &apiId, const QStringList &tags)
+{
+    QString key = QString("api/%1/customTags").arg(apiId);
+    m_settings->setValue(key, tags);
+    emit categoriesChanged(apiId);
+}
+
+bool SettingsManager::hasCustomTags(const QString &apiId) const
+{
+    QString key = QString("api/%1/customTags").arg(apiId);
+    return m_settings->contains(key) && !m_settings->value(key).toStringList().isEmpty();
+}
+
+// ========== Вспомогательные методы ==========
+
+void SettingsManager::saveCustomApis(const QVariantList &apis)
+{
+    m_settings->beginWriteArray("customApis", apis.size());
+    for (int i = 0; i < apis.size(); ++i) {
+        m_settings->setArrayIndex(i);
+        QVariantMap a = apis[i].toMap();
+        m_settings->setValue("id", a["id"]);
+        m_settings->setValue("name", a["name"]);
+        m_settings->setValue("url", a["url"]);
+        m_settings->setValue("enabled", a["enabled"]);
+        m_settings->setValue("isNsfw", a["isNsfw"]);
+    }
+    m_settings->endArray();
+}
+
 QString SettingsManager::generateApiId() const
 {
     return QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
 }
-

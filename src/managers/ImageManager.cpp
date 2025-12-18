@@ -10,6 +10,7 @@
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <QJsonObject>
 
 ImageManager::ImageManager(QObject *parent)
     : QObject(parent)
@@ -21,6 +22,7 @@ ImageManager::ImageManager(QObject *parent)
     
     loadFavorites();
     loadHistory();
+    loadCachedImages();  // Загрузить метаданные кэшированных изображений при старте
 }
 
 void ImageManager::addImage(const ImageInfo &info)
@@ -40,9 +42,8 @@ void ImageManager::addImage(const ImageInfo &info)
     emit totalCountChanged();
     emit imageAdded(info);
     
-    // Start downloading the image
-    locker.unlock();
-    downloadImage(info.id);
+    // NOTE: Не кэшируем автоматически - изображения показываются по URL
+    // Кэширование происходит только при добавлении в избранное или явном сохранении
 }
 
 bool ImageManager::isDuplicate(const QString &url) const
@@ -131,6 +132,11 @@ void ImageManager::clearCache()
         dir.removeRecursively();
         dir.mkpath(".");
     }
+    locker.unlock();
+    
+    // Очистить метаданные кэшированных изображений
+    QSettings settings;
+    settings.remove("cachedImagesMeta");
     
     emit cachedCountChanged();
 }
@@ -143,6 +149,10 @@ void ImageManager::clearAllImages()
     m_cachedImages.clear();
     
     locker.unlock();
+    
+    // Очистить метаданные кэшированных изображений
+    QSettings settings;
+    settings.remove("cachedImagesMeta");
     
     emit totalCountChanged();
     emit cachedCountChanged();
@@ -159,6 +169,26 @@ bool ImageManager::isImageCached(const QString &imageId) const
     // Check disk cache
     QString path = getCachePath(imageId);
     return QFile::exists(path);
+}
+
+double ImageManager::getCacheSizeMB() const
+{
+    QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/images";
+    QDir dir(cacheDir);
+    
+    if (!dir.exists()) {
+        return 0.0;
+    }
+    
+    qint64 totalSize = 0;
+    QFileInfoList files = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
+    
+    for (const QFileInfo &fileInfo : files) {
+        totalSize += fileInfo.size();
+    }
+    
+    // Convert bytes to megabytes
+    return static_cast<double>(totalSize) / (1024.0 * 1024.0);
 }
 
 QString ImageManager::getLocalPath(const QString &imageId) const
@@ -240,6 +270,9 @@ void ImageManager::onDownloadFinished(QNetworkReply *reply)
                 m_cachedImages.insert(imageId, new QByteArray(data));
                 emit cachedCountChanged();
                 emit imageCached(imageId);
+                
+                // Сохраняем метаданные после успешного кэширования
+                saveCachedImagesMeta();
             }
         } else {
             emit downloadError(imageId, "Invalid image data");
@@ -324,6 +357,11 @@ void ImageManager::toggleFavorite(const QString &imageId)
     } else {
         m_favorites.insert(imageId);
         nowFavorite = true;
+        
+        // Кэшировать изображение при добавлении в избранное
+        if (!isImageCached(imageId)) {
+            downloadImage(imageId);
+        }
     }
     
     // Update the image info
@@ -337,6 +375,7 @@ void ImageManager::toggleFavorite(const QString &imageId)
     locker.unlock();
     
     saveFavorites();
+    saveCachedImagesMeta();  // Сохранить метаданные кэшированных изображений
     emit favoriteToggled(imageId, nowFavorite);
 }
 
@@ -407,12 +446,94 @@ void ImageManager::loadHistory()
 {
     QSettings settings;
     m_history = settings.value("history").toStringList();
+    
+    // Загружаем метаданные изображений из истории
+    QByteArray data = settings.value("historyMeta").toByteArray();
+    if (data.isEmpty()) return;
+    
+    QJsonDocument doc = QJsonDocument::fromJson(data);
+    if (!doc.isArray()) return;
+    
+    QJsonArray array = doc.array();
+    
+    QMutexLocker locker(&m_mutex);
+    for (const auto &val : array) {
+        QJsonObject obj = val.toObject();
+        QString id = obj["id"].toString();
+        
+        // Пропускаем если уже есть в списке (например, из кэша избранных)
+        bool exists = false;
+        for (const auto &img : m_images) {
+            if (img.id == id) {
+                exists = true;
+                break;
+            }
+        }
+        if (exists) continue;
+        
+        // Пропускаем если нет в истории
+        if (!m_history.contains(id)) continue;
+        
+        ImageInfo info;
+        info.id = id;
+        info.url = obj["url"].toString();
+        info.sourceApi = obj["sourceApi"].toString();
+        info.tag = obj["tag"].toString();
+        info.isGif = obj["isGif"].toBool();
+        info.isNsfw = obj["isNsfw"].toBool();
+        info.width = obj["width"].toInt();
+        info.height = obj["height"].toInt();
+        info.timestamp = obj["timestamp"].toVariant().toLongLong();
+        info.isFavorite = m_favorites.contains(id);
+        
+        QJsonArray tagsArray = obj["tags"].toArray();
+        for (const auto &tagVal : tagsArray) {
+            info.tags.append(tagVal.toString());
+        }
+        
+        // Добавляем хэш URL
+        QByteArray hash = QCryptographicHash::hash(info.url.toUtf8(), QCryptographicHash::Sha256);
+        m_urlHashes.insert(QString(hash.toHex()));
+        
+        m_images.append(info);
+        
+        locker.unlock();
+        emit imageAdded(info);
+        locker.relock();
+    }
 }
 
 void ImageManager::saveHistory()
 {
     QSettings settings;
     settings.setValue("history", m_history);
+    
+    // Сохраняем метаданные изображений из истории
+    QJsonArray array;
+    
+    QMutexLocker locker(&m_mutex);
+    for (const QString &id : m_history) {
+        for (const auto &img : m_images) {
+            if (img.id == id) {
+                QJsonObject obj;
+                obj["id"] = img.id;
+                obj["url"] = img.url;
+                obj["sourceApi"] = img.sourceApi;
+                obj["tag"] = img.tag;
+                obj["tags"] = QJsonArray::fromStringList(img.tags);
+                obj["isGif"] = img.isGif;
+                obj["isNsfw"] = img.isNsfw;
+                obj["width"] = img.width;
+                obj["height"] = img.height;
+                obj["timestamp"] = img.timestamp;
+                array.append(obj);
+                break;
+            }
+        }
+    }
+    locker.unlock();
+    
+    settings.setValue("historyMeta", QJsonDocument(array).toJson(QJsonDocument::Compact));
 }
 
 // Save image to file
@@ -432,6 +553,92 @@ void ImageManager::saveImageToFile(const QString &imageId, const QString &filePa
         emit imageSaved(imageId, filePath);
     } else {
         emit downloadError(imageId, "Cannot write to file: " + file.errorString());
+    }
+}
+
+// Cached images metadata persistence
+void ImageManager::saveCachedImagesMeta()
+{
+    QSettings settings;
+    QJsonArray array;
+    
+    QMutexLocker locker(&m_mutex);
+    for (const auto &img : m_images) {
+        // Сохраняем только метаданные кэшированных изображений (избранные)
+        if (!isImageCached(img.id)) continue;
+        
+        QJsonObject obj;
+        obj["id"] = img.id;
+        obj["url"] = img.url;
+        obj["sourceApi"] = img.sourceApi;
+        obj["tag"] = img.tag;
+        obj["tags"] = QJsonArray::fromStringList(img.tags);
+        obj["isGif"] = img.isGif;
+        obj["isNsfw"] = img.isNsfw;
+        obj["width"] = img.width;
+        obj["height"] = img.height;
+        obj["timestamp"] = img.timestamp;
+        array.append(obj);
+    }
+    locker.unlock();
+    
+    settings.setValue("cachedImagesMeta", QJsonDocument(array).toJson(QJsonDocument::Compact));
+}
+
+void ImageManager::loadCachedImages()
+{
+    QSettings settings;
+    QByteArray data = settings.value("cachedImagesMeta").toByteArray();
+    if (data.isEmpty()) return;
+    
+    QJsonDocument doc = QJsonDocument::fromJson(data);
+    if (!doc.isArray()) return;
+    
+    QJsonArray array = doc.array();
+    
+    QMutexLocker locker(&m_mutex);
+    for (const auto &val : array) {
+        QJsonObject obj = val.toObject();
+        
+        QString id = obj["id"].toString();
+        
+        // Проверяем что файл кэша существует
+        if (!QFile::exists(getCachePath(id))) continue;
+        
+        ImageInfo info;
+        info.id = id;
+        info.url = obj["url"].toString();
+        info.sourceApi = obj["sourceApi"].toString();
+        info.tag = obj["tag"].toString();
+        info.isGif = obj["isGif"].toBool();
+        info.isNsfw = obj["isNsfw"].toBool();
+        info.width = obj["width"].toInt();
+        info.height = obj["height"].toInt();
+        info.timestamp = obj["timestamp"].toVariant().toLongLong();
+        info.isFavorite = m_favorites.contains(id);
+        
+        // Восстанавливаем теги
+        QJsonArray tagsArray = obj["tags"].toArray();
+        for (const auto &tagVal : tagsArray) {
+            info.tags.append(tagVal.toString());
+        }
+        
+        // Добавляем хэш URL для предотвращения дубликатов
+        QByteArray hash = QCryptographicHash::hash(info.url.toUtf8(), QCryptographicHash::Sha256);
+        m_urlHashes.insert(QString(hash.toHex()));
+        
+        m_images.append(info);
+        
+        // Разблокируем мьютекс для эмиссии сигнала
+        locker.unlock();
+        emit imageAdded(info);
+        locker.relock();
+    }
+    locker.unlock();
+    
+    if (!m_images.isEmpty()) {
+        emit totalCountChanged();
+        emit cachedCountChanged();
     }
 }
 

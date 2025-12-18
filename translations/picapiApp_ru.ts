@@ -31,6 +31,10 @@
         <translation>Галерея</translation>
     </message>
     <message>
+        <source>History</source>
+        <translation>История</translation>
+    </message>
+    <message>
         <source>Settings</source>
         <translation>Настройки</translation>
     </message>
@@ -127,6 +131,45 @@
     </message>
 </context>
 <context>
+    <name>HistoryPage</name>
+    <message>
+        <source>History</source>
+        <translation>История</translation>
+    </message>
+    <message>
+        <source>Your recently viewed images</source>
+        <translation>Недавно просмотренные изображения</translation>
+    </message>
+    <message>
+        <source>images</source>
+        <translation>изображений</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Очистить</translation>
+    </message>
+    <message>
+        <source>No history yet</source>
+        <translation>История пуста</translation>
+    </message>
+    <message>
+        <source>Images you view will appear here</source>
+        <translation>Просмотренные изображения появятся здесь</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Неизвестно</translation>
+    </message>
+    <message>
+        <source>No tag</source>
+        <translation>Без тега</translation>
+    </message>
+    <message>
+        <source>Saved locally</source>
+        <translation>Сохранено локально</translation>
+    </message>
+</context>
+<context>
     <name>GalleryPage</name>
     <message>
         <source>Gallery</source>
@@ -168,6 +211,22 @@
         <source>Load Images</source>
         <translation>Загрузить изображения</translation>
     </message>
+    <message>
+        <source>NSFW</source>
+        <translation>NSFW</translation>
+    </message>
+    <message>
+        <source>Include adult content</source>
+        <translation>Включить контент для взрослых</translation>
+    </message>
+    <message>
+        <source>Show NSFW</source>
+        <translation>Показать NSFW</translation>
+    </message>
+    <message>
+        <source>Unblur adult content</source>
+        <translation>Убрать размытие контента для взрослых</translation>
+    </message>
 </context>
 <context>
     <name>ImageGrid</name>
@@ -179,12 +238,24 @@
         <source>Click the refresh button to load images</source>
         <translation>Нажмите кнопку обновления для загрузки изображений</translation>
     </message>
+    <message>
+        <source>Loading more...</source>
+        <translation>Загрузка...</translation>
+    </message>
 </context>
 <context>
     <name>ImageCard</name>
     <message>
         <source>Failed</source>
         <translation>Ошибка</translation>
+    </message>
+    <message>
+        <source>NSFW</source>
+        <translation>NSFW</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>Показать</translation>
     </message>
 </context>
 <context>
@@ -225,28 +296,168 @@
         <translation>Добавить API</translation>
     </message>
     <message>
-        <source>Modify existing source</source>
-        <translation>Изменить существующий источник</translation>
+        <source>Configure built-in API</source>
+        <translation>Настройка встроенного API</translation>
+    </message>
+    <message>
+        <source>Modify custom API</source>
+        <translation>Изменить пользовательский API</translation>
     </message>
     <message>
         <source>Add a new image source</source>
         <translation>Добавить новый источник изображений</translation>
     </message>
     <message>
+        <source>Basic Info</source>
+        <translation>Основная информация</translation>
+    </message>
+    <message>
         <source>Name</source>
         <translation>Название</translation>
     </message>
     <message>
-        <source>Example: My Custom API</source>
-        <translation>Например: Мой API</translation>
+        <source>My Custom API</source>
+        <translation>Мой API</translation>
     </message>
     <message>
-        <source>API URL</source>
-        <translation>URL API</translation>
+        <source>Base URL</source>
+        <translation>Базовый URL</translation>
     </message>
     <message>
-        <source>API must return JSON with 'url' or 'image' field</source>
-        <translation>API должен возвращать JSON с полем 'url' или 'image'</translation>
+        <source>API server address</source>
+        <translation>Адрес сервера API</translation>
+    </message>
+    <message>
+        <source>Endpoint Configuration</source>
+        <translation>Настройка Endpoint</translation>
+    </message>
+    <message>
+        <source>Image Endpoint</source>
+        <translation>Endpoint изображений</translation>
+    </message>
+    <message>
+        <source>Use {type}, {category}, {tag}, {count} as placeholders</source>
+        <translation>Используйте {type}, {category}, {tag}, {count} как плейсхолдеры</translation>
+    </message>
+    <message>
+        <source>Image URL Path</source>
+        <translation>Путь к URL изображения</translation>
+    </message>
+    <message>
+        <source>JSON path to image URL (e.g. 'url', 'data.image', 'results[0].url')</source>
+        <translation>JSON путь к URL изображения (например 'url', 'data.image', 'results[0].url')</translation>
+    </message>
+    <message>
+        <source>Categories</source>
+        <translation>Категории</translation>
+    </message>
+    <message>
+        <source>Available Categories</source>
+        <translation>Доступные категории</translation>
+    </message>
+    <message>
+        <source>Comma-separated list of categories/tags</source>
+        <translation>Список категорий/тегов через запятую</translation>
+    </message>
+    <message>
+        <source>Auto-detect or enter comma-separated list</source>
+        <translation>Автоопределение или ввод списка через запятую</translation>
+    </message>
+    <message>
+        <source>Searching...</source>
+        <translation>Поиск...</translation>
+    </message>
+    <message>
+        <source>Searching</source>
+        <translation>Поиск</translation>
+    </message>
+    <message>
+        <source>Auto-detect categories</source>
+        <translation>Автоопределение категорий</translation>
+    </message>
+    <message>
+        <source>Found %1 categories at %2</source>
+        <translation>Найдено %1 категорий по адресу %2</translation>
+    </message>
+    <message>
+        <source>Detected tags endpoint: %1</source>
+        <translation>Обнаружен endpoint тегов: %1</translation>
+    </message>
+    <message>
+        <source>Could not auto-detect. Please enter manually.</source>
+        <translation>Не удалось определить автоматически. Введите вручную.</translation>
+    </message>
+    <message>
+        <source>Search cancelled</source>
+        <translation>Поиск отменён</translation>
+    </message>
+    <message>
+        <source>Supports NSFW</source>
+        <translation>Поддержка NSFW</translation>
+    </message>
+    <message>
+        <source>API can return adult content</source>
+        <translation>API может возвращать контент для взрослых</translation>
+    </message>
+    <message>
+        <source>Authentication</source>
+        <translation>Аутентификация</translation>
+    </message>
+    <message>
+        <source>Authentication Type</source>
+        <translation>Тип аутентификации</translation>
+    </message>
+    <message>
+        <source>No authentication</source>
+        <translation>Без аутентификации</translation>
+    </message>
+    <message>
+        <source>API Key (Header)</source>
+        <translation>API ключ (заголовок)</translation>
+    </message>
+    <message>
+        <source>API Key (Query)</source>
+        <translation>API ключ (параметр)</translation>
+    </message>
+    <message>
+        <source>Bearer Token</source>
+        <translation>Bearer токен</translation>
+    </message>
+    <message>
+        <source>Basic Auth</source>
+        <translation>Базовая аутентификация</translation>
+    </message>
+    <message>
+        <source>Username</source>
+        <translation>Имя пользователя</translation>
+    </message>
+    <message>
+        <source>API Key / Token</source>
+        <translation>API ключ / Токен</translation>
+    </message>
+    <message>
+        <source>Your authentication credentials (stored locally)</source>
+        <translation>Ваши данные аутентификации (хранятся локально)</translation>
+    </message>
+    <message>
+        <source>username</source>
+        <translation>имя пользователя</translation>
+    </message>
+    <message>
+        <source>Enter your API key</source>
+        <translation>Введите ваш API ключ</translation>
+    </message>
+    <message>
+        <source>Password</source>
+        <translation>Пароль</translation>
+    </message>
+    <message>
+        <source>Enter password</source>
+        <translation>Введите пароль</translation>
+    </message>
+    <message>
+        <source>Built-in API configuration is read-only. You can only set authentication credentials.</source>
+        <translation>Конфигурация встроенного API доступна только для чтения. Вы можете изменить только данные аутентификации.</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -286,6 +497,126 @@
     <message>
         <source>Custom</source>
         <translation>Пользовательский</translation>
+    </message>
+    <message>
+        <source>Requires API Key</source>
+        <translation>Требуется API ключ</translation>
+    </message>
+    <message>
+        <source>NSFW</source>
+        <translation>NSFW</translation>
+    </message>
+    <message>
+        <source>Auth</source>
+        <translation>Авт.</translation>
+    </message>
+    <message>
+        <source>Base URL</source>
+        <translation>Базовый URL</translation>
+    </message>
+    <message>
+        <source>Endpoint</source>
+        <translation>Endpoint</translation>
+    </message>
+    <message>
+        <source>JSON Path</source>
+        <translation>JSON путь</translation>
+    </message>
+    <message>
+        <source>Authentication</source>
+        <translation>Аутентификация</translation>
+    </message>
+    <message>
+        <source>None</source>
+        <translation>Нет</translation>
+    </message>
+    <message>
+        <source>Categories</source>
+        <translation>Категории</translation>
+    </message>
+    <message>
+        <source>API Key</source>
+        <translation>API ключ</translation>
+    </message>
+    <message>
+        <source>Enter API key...</source>
+        <translation>Введите API ключ...</translation>
+    </message>
+    <message>
+        <source>Edit Configuration</source>
+        <translation>Редактировать конфигурацию</translation>
+    </message>
+    <message>
+        <source>NSFW Content</source>
+        <translation>NSFW контент</translation>
+    </message>
+    <message>
+        <source>Enable adult content for this API</source>
+        <translation>Включить контент для взрослых для этого API</translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>Все</translation>
+    </message>
+    <message>
+        <source>Click to toggle. Only selected categories will be used for search.</source>
+        <translation>Нажмите для переключения. Только выбранные категории будут использоваться при поиске.</translation>
+    </message>
+    <message>
+        <source>Scan</source>
+        <translation>Сканировать</translation>
+    </message>
+    <message>
+        <source>Scan for available tags from API</source>
+        <translation>Сканировать доступные теги из API</translation>
+    </message>
+    <message>
+        <source>Tags not scanned yet</source>
+        <translation>Теги еще не сканировались</translation>
+    </message>
+    <message>
+        <source>Last scan: %1</source>
+        <translation>Последнее сканирование: %1</translation>
+    </message>
+    <message>
+        <source>Tag Auto-Scan</source>
+        <translation>Автосканирование тегов</translation>
+    </message>
+    <message>
+        <source>Automatically discover available tags from APIs</source>
+        <translation>Автоматически обнаруживать доступные теги из API</translation>
+    </message>
+    <message>
+        <source>Enable Auto-Scan</source>
+        <translation>Включить автосканирование</translation>
+    </message>
+    <message>
+        <source>Periodically check APIs for new tags</source>
+        <translation>Периодически проверять API на новые теги</translation>
+    </message>
+    <message>
+        <source>Scan interval</source>
+        <translation>Интервал сканирования</translation>
+    </message>
+    <message>
+        <source>Scan All APIs Now</source>
+        <translation>Сканировать все API</translation>
+    </message>
+    <message>
+        <source>Scanning...</source>
+        <translation>Сканирование...</translation>
+    </message>
+    <message>
+        <source>Scans APIs that support tag discovery. Minimum interval is 6 hours to prevent rate limiting.</source>
+        <translation>Сканирует API, поддерживающие обнаружение тегов. Минимальный интервал - 6 часов для предотвращения блокировки.</translation>
+    </message>
+    <message>
+        <source>Theme</source>
+        <translation>Тема</translation>
+    </message>
+    <message>
+        <source>Choose application theme</source>
+        <translation>Выберите тему приложения</translation>
     </message>
     <message>
         <source>Language</source>
@@ -360,8 +691,12 @@
         <translation>Управление кэшированными изображениями</translation>
     </message>
     <message>
-        <source>Cached:</source>
-        <translation>Кэшировано:</translation>
+        <source>Saved:</source>
+        <translation>Сохранено:</translation>
+    </message>
+    <message>
+        <source>MB</source>
+        <translation>МБ</translation>
     </message>
     <message>
         <source>images</source>
@@ -374,6 +709,22 @@
     <message>
         <source>Clear cache</source>
         <translation>Очистить кэш</translation>
+    </message>
+    <message>
+        <source>Content</source>
+        <translation>Контент</translation>
+    </message>
+    <message>
+        <source>Content filtering settings</source>
+        <translation>Настройки фильтрации контента</translation>
+    </message>
+    <message>
+        <source>Enable NSFW content</source>
+        <translation>Включить NSFW контент</translation>
+    </message>
+    <message>
+        <source>Allow loading adult content from APIs that support it</source>
+        <translation>Разрешить загрузку контента для взрослых из API, которые его поддерживают</translation>
     </message>
 </context>
 <context>
@@ -453,6 +804,10 @@
     <message>
         <source>Unknown</source>
         <translation>Неизвестно</translation>
+    </message>
+    <message>
+        <source>NSFW</source>
+        <translation>NSFW</translation>
     </message>
 </context>
 <context>

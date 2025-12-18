@@ -30,8 +30,10 @@ set(HEADERS
     src/models/ApiModel.h
     src/models/ImageModel.h
     src/models/TagModel.h
+    src/providers/ApiProvider.h
     src/providers/ImageProvider.h
     src/utils/WindowHelper.h
+    src/utils/NetworkAccessManagerFactory.h
 )
 
 qt_add_executable(picapiApp
@@ -48,6 +50,7 @@ qt_add_qml_module(picapiApp
         qml/pages/GalleryPage.qml
         qml/pages/SettingsPage.qml
         qml/pages/ViewerPage.qml
+        qml/pages/HistoryPage.qml
         qml/components/ImageCard.qml
         qml/components/ImageGrid.qml
         qml/components/ApiEditor.qml
@@ -178,6 +181,7 @@ qt_add_translations(picapiApp
         qml/pages/GalleryPage.qml
         qml/pages/SettingsPage.qml
         qml/pages/ViewerPage.qml
+        qml/pages/HistoryPage.qml
         qml/components/ImageCard.qml
         qml/components/ImageGrid.qml
         qml/components/ApiEditor.qml

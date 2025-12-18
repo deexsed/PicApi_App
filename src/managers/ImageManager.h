@@ -35,6 +35,7 @@ public:
     Q_INVOKABLE bool isImageCached(const QString &imageId) const;
     Q_INVOKABLE QString getLocalPath(const QString &imageId) const;
     Q_INVOKABLE QVariantMap getImageInfo(const QString &imageId) const;
+    Q_INVOKABLE double getCacheSizeMB() const;
     
     // Favorites
     Q_INVOKABLE void toggleFavorite(const QString &imageId);
@@ -88,6 +89,8 @@ private:
     void saveFavorites();
     void loadHistory();
     void saveHistory();
+    void loadCachedImages();
+    void saveCachedImagesMeta();
     
     std::unique_ptr<QNetworkAccessManager> m_networkManager;
     QList<ImageInfo> m_images;

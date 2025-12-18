@@ -104,6 +104,16 @@ void ImageModel::setFilterApi(const QString &api)
     }
 }
 
+bool ImageModel::hasNsfwImages() const
+{
+    for (const ImageInfo &info : m_allImages) {
+        if (info.isNsfw) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QVariantMap ImageModel::getImage(int index) const
 {
     if (index < 0 || index >= m_filteredImages.size()) return QVariantMap();
@@ -142,6 +152,7 @@ int ImageModel::indexOf(const QString &imageId) const
 
 void ImageModel::addImage(const ImageInfo &info)
 {
+    bool hadNsfw = hasNsfwImages();
     m_allImages.append(info);
     
     if (matchesFilters(info)) {
@@ -151,15 +162,24 @@ void ImageModel::addImage(const ImageInfo &info)
         endInsertRows();
         emit countChanged();
     }
+    
+    // Emit if NSFW status changed
+    if (info.isNsfw && !hadNsfw) {
+        emit hasNsfwImagesChanged();
+    }
 }
 
 void ImageModel::clear()
 {
+    bool hadNsfw = hasNsfwImages();
     beginResetModel();
     m_allImages.clear();
     m_filteredImages.clear();
     endResetModel();
     emit countChanged();
+    if (hadNsfw) {
+        emit hasNsfwImagesChanged();
+    }
 }
 
 void ImageModel::refresh()

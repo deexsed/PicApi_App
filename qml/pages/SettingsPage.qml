@@ -11,6 +11,20 @@ Item {
     property bool showApiEditor: false
     property string editingApiId: ""
     
+    // Helper function to count enabled categories
+    function getEnabledCategoriesCount(apiId, allCategories) {
+        let enabled = settingsManager.getEnabledCategories(apiId)
+        // If empty, all are enabled
+        if (enabled.length === 0) {
+            return allCategories.length
+        }
+        // If contains special marker, none enabled
+        if (enabled.indexOf("__none__") !== -1) {
+            return 0
+        }
+        return enabled.length
+    }
+    
     // Background with gradient
     Rectangle {
         anchors.fill: parent
@@ -122,11 +136,11 @@ Item {
                         
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: addHover.hovered ? themeRef.accentHover : themeRef.accent }
-                            GradientStop { position: 1.0; color: addHover.hovered ? themeRef.accentHover : themeRef.gradientPrimaryEnd }
+                            GradientStop { position: 0.0; color: isHovered ? themeRef.accentHover : themeRef.accent }
+                            GradientStop { position: 1.0; color: isHovered ? themeRef.accentHover : themeRef.gradientPrimaryEnd }
                         }
                         
-                        layer.enabled: addHover.hovered
+                        layer.enabled: isHovered
                         layer.effect: MultiEffect {
                             shadowEnabled: true
                             shadowColor: themeRef.accent
@@ -134,9 +148,15 @@ Item {
                             shadowOpacity: 0.3
                         }
                         
-                        HoverHandler { id: addHover }
-                        TapHandler {
-                            onTapped: {
+                        property bool isHovered: false
+                        
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onEntered: parent.isHovered = true
+                            onExited: parent.isHovered = false
+                            onClicked: {
                                 root.editingApiId = ""
                                 root.showApiEditor = true
                                 apiEditorLoader.active = true
@@ -164,7 +184,7 @@ Item {
                             }
                         }
                         
-                        scale: addHover.hovered ? 1.02 : 1.0
+                        scale: isHovered ? 1.02 : 1.0
                         Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                     }
                     
@@ -176,21 +196,44 @@ Item {
                             model: apiModel
                             
                             delegate: Rectangle {
+                                id: apiDelegate
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 68
-                                color: apiItemHover.hovered ? themeRef.surfaceHover : themeRef.surface
+                                Layout.preferredHeight: expanded ? headerRow.height + detailsColumn.height + themeRef.spacingMd * 3 : 68
+                                color: isHovered || expanded ? themeRef.surfaceHover : themeRef.surface
                                 radius: themeRef.radiusMd
-                                border.width: 1
-                                border.color: apiItemHover.hovered ? Qt.rgba(1, 0.88, 0, 0.3) : themeRef.border
+                                border.width: expanded ? 2 : 1
+                                border.color: expanded ? themeRef.accent : (isHovered ? Qt.rgba(1, 0.88, 0, 0.3) : themeRef.border)
+                                clip: true
                                 
+                                property bool expanded: false
+                                property bool isHovered: false
+                                property var providerInfo: apiManager ? apiManager.getProviderInfo(model.apiId) : ({})
+                                
+                                Behavior on Layout.preferredHeight { NumberAnimation { duration: themeRef.animNormal; easing.type: Easing.OutCubic } }
                                 Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                                 Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
+                                Behavior on border.width { NumberAnimation { duration: themeRef.animFast } }
                                 
-                                HoverHandler { id: apiItemHover }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    propagateComposedEvents: true
+                                    onEntered: apiDelegate.isHovered = true
+                                    onExited: apiDelegate.isHovered = false
+                                    onClicked: mouse.accepted = false
+                                    onPressed: mouse.accepted = false
+                                    onReleased: mouse.accepted = false
+                                }
                                 
-                                RowLayout {
+                                ColumnLayout {
                                     anchors.fill: parent
                                     anchors.margins: themeRef.spacingMd
+                                    spacing: themeRef.spacingMd
+                                    
+                                    // Header row (always visible)
+                                    RowLayout {
+                                        id: headerRow
+                                        Layout.fillWidth: true
                                     spacing: themeRef.spacingMd
                                     
                                     // Toggle switch with lock/unlock icon
@@ -224,14 +267,26 @@ Item {
                                             }
                                         }
                                         
-                                        TapHandler {
-                                            onTapped: apiModel.setEnabled(index, !model.enabled)
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: apiModel.setEnabled(index, !model.enabled)
                                         }
                                     }
                                     
-                                    // API info with connection status
-                                    Column {
+                                        // API info - clickable to expand
+                                        Item {
                                         Layout.fillWidth: true
+                                            Layout.preferredHeight: 44
+                                            
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: apiDelegate.expanded = !apiDelegate.expanded
+                                            }
+                                            
+                                            Column {
+                                                anchors.verticalCenter: parent.verticalCenter
                                         spacing: 4
                                         
                                         Row {
@@ -245,7 +300,6 @@ Item {
                                                 font.family: themeRef.fontSecondary
                                             }
                                             
-                                            // Connection status icon
                                             Icon {
                                                 size: themeRef.iconXs
                                                 source: model.enabled ? "resources/icons/link.svg" : "resources/icons/unlink.svg"
@@ -260,14 +314,19 @@ Item {
                                             font.pixelSize: themeRef.fontSizeSm
                                             font.family: themeRef.fontMono
                                             elide: Text.ElideMiddle
-                                            width: parent.width
+                                                    width: 250
+                                                }
+                                            }
                                         }
-                                    }
-                                    
-                                    // Type badge with security indicator
+                                        
+                                        // Badges row
+                                        Row {
+                                            spacing: themeRef.spacingXs
+                                            
+                                            // Type badge
                                     Rectangle {
-                                        Layout.preferredWidth: typeBadgeRow.width + themeRef.spacingMd
-                                        Layout.preferredHeight: 26
+                                                width: typeBadgeRow.width + themeRef.spacingMd
+                                                height: 26
                                         radius: themeRef.radiusSm
                                         color: model.isPredefined ? themeRef.secondaryMuted : themeRef.accentMuted
                                         border.width: 1
@@ -295,52 +354,869 @@ Item {
                                         }
                                     }
                                     
-                                    // Action buttons
-                                    Row {
-                                        spacing: themeRef.spacingXs
-                                        visible: !model.isPredefined
+                                            // NSFW badge
+                                            Rectangle {
+                                                visible: apiDelegate.providerInfo.supportsNsfw || false
+                                                width: nsfwBadge.width + themeRef.spacingMd
+                                                height: 26
+                                                radius: themeRef.radiusSm
+                                                color: Qt.rgba(themeRef.error.r, themeRef.error.g, themeRef.error.b, 0.15)
+                                                border.width: 1
+                                                border.color: Qt.rgba(themeRef.error.r, themeRef.error.g, themeRef.error.b, 0.3)
+                                                
+                                                Text {
+                                                    id: nsfwBadge
+                                                    anchors.centerIn: parent
+                                                    text: "NSFW"
+                                                    color: themeRef.error
+                                                    font.pixelSize: themeRef.fontSizeXs
+                                                    font.bold: true
+                                                    font.family: themeRef.fontMono
+                                                }
+                                            }
+                                            
+                                            // Auth required badge
+                                            Rectangle {
+                                                visible: apiDelegate.providerInfo.requiresAuth || false
+                                                width: authBadge.width + themeRef.spacingMd
+                                                height: 26
+                                                radius: themeRef.radiusSm
+                                                color: Qt.rgba(themeRef.warning.r, themeRef.warning.g, themeRef.warning.b, 0.15)
+                                                border.width: 1
+                                                border.color: Qt.rgba(themeRef.warning.r, themeRef.warning.g, themeRef.warning.b, 0.3)
+                                                
+                                                Row {
+                                                    id: authBadge
+                                                    anchors.centerIn: parent
+                                                    spacing: themeRef.spacingXxs
+                                                    
+                                                    Icon {
+                                                        size: 10
+                                                        source: "resources/icons/lock.svg"
+                                                        color: themeRef.warning
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                    }
+                                                    
+                                                    Text {
+                                                        text: qsTr("Auth")
+                                                        color: themeRef.warning
+                                                        font.pixelSize: themeRef.fontSizeXs
+                                                        font.bold: true
+                                                        font.family: themeRef.fontMono
+                                                    }
+                                                }
+                                            }
+                                        }
                                         
+                                        // Expand/collapse button
                                         Rectangle {
                                             width: 34
                                             height: 34
                                             radius: themeRef.radiusSm
-                                            color: editHover.hovered ? themeRef.surfaceActive : "transparent"
-                                            border.width: editHover.hovered ? 1 : 0
-                                            border.color: themeRef.border
+                                            color: expandBtnArea.containsMouse ? themeRef.surfaceActive : "transparent"
                                             
-                                            HoverHandler { id: editHover }
-                                            TapHandler {
-                                                onTapped: {
-                                                    root.editingApiId = model.apiId
-                                                    root.showApiEditor = true
-                                                    apiEditorLoader.active = true
-                                                }
+                                            MouseArea {
+                                                id: expandBtnArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: apiDelegate.expanded = !apiDelegate.expanded
                                             }
                                             
                                             Icon {
                                                 anchors.centerIn: parent
                                                 size: themeRef.iconSm
-                                                source: "resources/icons/edit.svg"
+                                                source: "resources/icons/chevron-down.svg"
                                                 color: themeRef.textSecondary
+                                                rotation: apiDelegate.expanded ? 180 : 0
+                                                
+                                                Behavior on rotation { NumberAnimation { duration: themeRef.animFast } }
                                             }
                                         }
+                                        
+                                        // Action buttons for custom APIs
+                                        Row {
+                                            spacing: themeRef.spacingXs
+                                            visible: !model.isPredefined
                                         
                                         Rectangle {
                                             width: 34
                                             height: 34
                                             radius: themeRef.radiusSm
-                                            color: deleteHover.hovered ? themeRef.error : "transparent"
-                                            border.width: deleteHover.hovered ? 0 : 1
+                                            color: deleteBtnArea.containsMouse ? themeRef.error : "transparent"
+                                            border.width: deleteBtnArea.containsMouse ? 0 : 1
                                             border.color: themeRef.border
                                             
-                                            HoverHandler { id: deleteHover }
-                                            TapHandler { onTapped: apiModel.removeApi(index) }
+                                            MouseArea {
+                                                id: deleteBtnArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: apiModel.removeApi(index)
+                                            }
                                             
                                             Icon {
                                                 anchors.centerIn: parent
                                                 size: themeRef.iconSm
                                                 source: "resources/icons/delete.svg"
-                                                color: deleteHover.hovered ? themeRef.textPrimary : themeRef.textSecondary
+                                                color: deleteBtnArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
+                                            }
+                                        }
+                                    }
+                                }
+                                    
+                                    // Details section (expandable)
+                                    ColumnLayout {
+                                        id: detailsColumn
+                                        Layout.fillWidth: true
+                                        visible: apiDelegate.expanded
+                                        opacity: apiDelegate.expanded ? 1 : 0
+                                        spacing: themeRef.spacingMd
+                                        
+                                        Behavior on opacity { NumberAnimation { duration: themeRef.animFast } }
+                                        
+                                        // Separator
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            height: 1
+                                            color: themeRef.border
+                                        }
+                                        
+                                        // API Details Grid
+                                        GridLayout {
+                                            Layout.fillWidth: true
+                                            columns: 2
+                                            columnSpacing: themeRef.spacingXl
+                                            rowSpacing: themeRef.spacingSm
+                                            
+                                            // Base URL
+                                            Text {
+                                                text: qsTr("Base URL")
+                                                color: themeRef.textMuted
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontMono
+                                            }
+                                            Text {
+                                                text: apiDelegate.providerInfo.baseUrl || model.url
+                                                color: themeRef.textPrimary
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontMono
+                                                elide: Text.ElideMiddle
+                                                Layout.fillWidth: true
+                                            }
+                                            
+                                            // Endpoint
+                                            Text {
+                                                text: qsTr("Endpoint")
+                                                color: themeRef.textMuted
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontMono
+                                                visible: (apiDelegate.providerInfo.imageEndpoint || "").length > 0
+                                            }
+                                            Text {
+                                                text: apiDelegate.providerInfo.imageEndpoint || ""
+                                                color: themeRef.textSecondary
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontMono
+                                                visible: text.length > 0
+                                                Layout.fillWidth: true
+                                            }
+                                            
+                                            // JSON Path
+                                            Text {
+                                                text: qsTr("JSON Path")
+                                                color: themeRef.textMuted
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontMono
+                                                visible: (apiDelegate.providerInfo.imageUrlPath || "").length > 0
+                                            }
+                                            Text {
+                                                text: apiDelegate.providerInfo.imageUrlPath || ""
+                                                color: themeRef.secondary
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontMono
+                                                visible: text.length > 0
+                                                Layout.fillWidth: true
+                                            }
+                                            
+                                            // Auth Type
+                                            Text {
+                                                text: qsTr("Authentication")
+                                                color: themeRef.textMuted
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontMono
+                                            }
+                                            Text {
+                                                text: apiDelegate.providerInfo.authType || qsTr("None")
+                                                color: apiDelegate.providerInfo.requiresAuth ? themeRef.warning : themeRef.textSecondary
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontMono
+                                                Layout.fillWidth: true
+                                            }
+                                        }
+                                        
+                                        // NSFW Toggle for this API
+                                        Rectangle {
+                                            id: nsfwSection
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 60
+                                            visible: apiDelegate.providerInfo.supportsNsfw || false
+                                            radius: themeRef.radiusMd
+                                            
+                                            property bool isNsfwEnabled: settingsManager.isApiNsfwEnabled(model.apiId)
+                                            
+                                            color: isNsfwEnabled 
+                                                ? Qt.rgba(themeRef.error.r, themeRef.error.g, themeRef.error.b, 0.15)
+                                                : themeRef.backgroundTertiary
+                                            border.width: 1
+                                            border.color: isNsfwEnabled 
+                                                ? Qt.rgba(themeRef.error.r, themeRef.error.g, themeRef.error.b, 0.4)
+                                                : themeRef.border
+                                            
+                                            Behavior on color { ColorAnimation { duration: 200 } }
+                                            Behavior on border.color { ColorAnimation { duration: 200 } }
+                                            
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    settingsManager.setApiNsfwEnabled(model.apiId, !nsfwSection.isNsfwEnabled)
+                                                    nsfwSection.isNsfwEnabled = settingsManager.isApiNsfwEnabled(model.apiId)
+                                                }
+                                            }
+                                            
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.margins: themeRef.spacingMd
+                                                spacing: themeRef.spacingMd
+                                                
+                                                Rectangle {
+                                                    width: 36
+                                                    height: 36
+                                                    radius: themeRef.radiusSm
+                                                    color: nsfwSection.isNsfwEnabled 
+                                                        ? Qt.rgba(themeRef.error.r, themeRef.error.g, themeRef.error.b, 0.3)
+                                                        : themeRef.surface
+                                                    
+                                                    Icon {
+                                                        anchors.centerIn: parent
+                                                        size: 18
+                                                        source: "resources/icons/eye-off.svg"
+                                                        color: nsfwSection.isNsfwEnabled ? themeRef.error : themeRef.textMuted
+                                                    }
+                                                }
+                                                
+                                                Column {
+                                                    Layout.fillWidth: true
+                                                    spacing: 2
+                                                    
+                                                    Text {
+                                                        text: qsTr("NSFW Content")
+                                                        color: nsfwSection.isNsfwEnabled ? themeRef.error : themeRef.textPrimary
+                                                        font.pixelSize: themeRef.fontSizeMd
+                                                        font.bold: true
+                                                        font.family: themeRef.fontSecondary
+                                                    }
+                                                    
+                                                    Text {
+                                                        text: qsTr("Enable adult content for this API")
+                                                        color: themeRef.textMuted
+                                                        font.pixelSize: themeRef.fontSizeXs
+                                                        font.family: themeRef.fontSecondary
+                                                    }
+                                                }
+                                                
+                                                Rectangle {
+                                                    width: 56
+                                                    height: 30
+                                                    radius: 15
+                                                    color: nsfwSection.isNsfwEnabled ? themeRef.error : themeRef.backgroundTertiary
+                                                    border.width: nsfwSection.isNsfwEnabled ? 0 : 1
+                                                    border.color: themeRef.border
+                                                    
+                                                    Behavior on color { ColorAnimation { duration: 200 } }
+                                                    
+                                                    Rectangle {
+                                                        x: nsfwSection.isNsfwEnabled ? parent.width - width - 3 : 3
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: 24
+                                                        height: 24
+                                                        radius: 12
+                                                        color: themeRef.textOnAccent
+                                                        
+                                                        Icon {
+                                                            anchors.centerIn: parent
+                                                            size: 14
+                                                            source: nsfwSection.isNsfwEnabled ? "resources/icons/check.svg" : "resources/icons/close.svg"
+                                                            color: nsfwSection.isNsfwEnabled ? themeRef.error : themeRef.textMuted
+                                                        }
+                                                        
+                                                        Behavior on x { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        
+                                        // Categories Section
+                                        Rectangle {
+                                            id: categoriesSection
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: categoriesContentCol.height + themeRef.spacingMd * 2
+                                            visible: (apiDelegate.providerInfo.categories || []).length > 0
+                                            radius: themeRef.radiusMd
+                                            color: themeRef.backgroundTertiary
+                                            border.width: 1
+                                            border.color: themeRef.border
+                                            
+                                            property string currentApiId: model.apiId
+                                            property int updateCounter: 0
+                                            
+                                            // Use custom tags if available, otherwise use provider's categories
+                                            property var allCategories: {
+                                                var _ = updateCounter  // Force recalculation
+                                                if (apiManager) {
+                                                    return apiManager.getCategories(currentApiId)
+                                                }
+                                                return apiDelegate.providerInfo.categories || []
+                                            }
+                                            
+                                            // Computed property for enabled count
+                                            property int enabledCount: {
+                                                // Depend on updateCounter to force recalculation
+                                                var _ = updateCounter
+                                                return getEnabledCategoriesCount(currentApiId, allCategories)
+                                            }
+                                            
+                                            Connections {
+                                                target: settingsManager
+                                                function onCategoriesChanged(apiId) {
+                                                    if (apiId === categoriesSection.currentApiId) {
+                                                        categoriesSection.updateCounter++
+                                                    }
+                                                }
+                                            }
+                                            
+                                            ColumnLayout {
+                                                id: categoriesContentCol
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                anchors.margins: themeRef.spacingMd
+                                                spacing: themeRef.spacingSm
+                                                
+                                                // Header with controls
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: themeRef.spacingSm
+                                                    
+                                                    Icon {
+                                                        size: 16
+                                                        source: "resources/icons/tag.svg"
+                                                        color: themeRef.accent
+                                                    }
+                                                    
+                                                    Text {
+                                                        text: qsTr("Categories")
+                                                        color: themeRef.textPrimary
+                                                        font.pixelSize: themeRef.fontSizeSm
+                                                        font.bold: true
+                                                        font.family: themeRef.fontSecondary
+                                                    }
+                                                    
+                                                    // Counter badge
+                                                    Rectangle {
+                                                        width: catCounterText.width + themeRef.spacingSm * 2
+                                                        height: 20
+                                                        radius: 10
+                                                        color: themeRef.accentMuted
+                                                        
+                                                        Text {
+                                                            id: catCounterText
+                                                            anchors.centerIn: parent
+                                                            text: categoriesSection.enabledCount + "/" + categoriesSection.allCategories.length
+                                                            color: themeRef.accent
+                                                            font.pixelSize: themeRef.fontSizeXs
+                                                            font.bold: true
+                                                            font.family: themeRef.fontMono
+                                                        }
+                                                    }
+                                                    
+                                                    Item { Layout.fillWidth: true }
+                                                    
+                                                    // Quick actions
+                                                    Row {
+                                                        spacing: themeRef.spacingXs
+                                                        
+                                                        Rectangle {
+                                                            id: selectAllBtn
+                                                            width: 70
+                                                            height: 26
+                                                            radius: themeRef.radiusSm
+                                                            color: selectAllArea.containsMouse ? themeRef.accent : themeRef.surface
+                                                            border.width: selectAllArea.containsMouse ? 0 : 1
+                                                            border.color: themeRef.border
+                                                            
+                                                            Behavior on color { ColorAnimation { duration: 100 } }
+                                                            
+                                                            MouseArea {
+                                                                id: selectAllArea
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: settingsManager.setEnabledCategories(categoriesSection.currentApiId, [])
+                                                            }
+                                                            
+                                                            Row {
+                                                                anchors.centerIn: parent
+                                                                spacing: themeRef.spacingXxs
+                                                                
+                                                                Icon {
+                                                                    size: 12
+                                                                    source: "resources/icons/check.svg"
+                                                                    color: selectAllArea.containsMouse ? themeRef.textOnAccent : themeRef.textSecondary
+                                                                    anchors.verticalCenter: parent.verticalCenter
+                                                                }
+                                                                
+                                                                Text {
+                                                                    text: qsTr("All")
+                                                                    color: selectAllArea.containsMouse ? themeRef.textOnAccent : themeRef.textSecondary
+                                                                    font.pixelSize: themeRef.fontSizeXs
+                                                                    font.family: themeRef.fontMono
+                                                                }
+                                                            }
+                                                        }
+                                                        
+                                                        Rectangle {
+                                                            id: deselectAllBtn
+                                                            width: 70
+                                                            height: 26
+                                                            radius: themeRef.radiusSm
+                                                            color: deselectAllArea.containsMouse ? themeRef.error : themeRef.surface
+                                                            border.width: deselectAllArea.containsMouse ? 0 : 1
+                                                            border.color: themeRef.border
+                                                            
+                                                            Behavior on color { ColorAnimation { duration: 100 } }
+                                                            
+                                                            MouseArea {
+                                                                id: deselectAllArea
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                onClicked: settingsManager.setEnabledCategories(categoriesSection.currentApiId, ["__none__"])
+                                                            }
+                                                            
+                                                            Row {
+                                                                anchors.centerIn: parent
+                                                                spacing: themeRef.spacingXxs
+                                                                
+                                                                Icon {
+                                                                    size: 12
+                                                                    source: "resources/icons/close.svg"
+                                                                    color: deselectAllArea.containsMouse ? themeRef.textOnAccent : themeRef.textSecondary
+                                                                    anchors.verticalCenter: parent.verticalCenter
+                                                                }
+                                                                
+                                                                Text {
+                                                                    text: qsTr("None")
+                                                                    color: deselectAllArea.containsMouse ? themeRef.textOnAccent : themeRef.textSecondary
+                                                                    font.pixelSize: themeRef.fontSizeXs
+                                                                    font.family: themeRef.fontMono
+                                                                }
+                                                            }
+                                                        }
+                                                        
+                                                        // Scan tags button
+                                                        Rectangle {
+                                                            id: scanTagsBtn
+                                                            visible: apiManager && apiManager.supportsTagsFetch(categoriesSection.currentApiId)
+                                                            width: scanTagsBtnRow.width + themeRef.spacingSm * 2
+                                                            height: 26
+                                                            radius: themeRef.radiusSm
+                                                            color: scanTagsArea.containsMouse ? themeRef.secondary : themeRef.surface
+                                                            border.width: scanTagsArea.containsMouse ? 0 : 1
+                                                            border.color: themeRef.border
+                                                            
+                                                            Behavior on color { ColorAnimation { duration: 100 } }
+                                                            
+                                                            property bool isLoading: false
+                                                            
+                                                            MouseArea {
+                                                                id: scanTagsArea
+                                                                anchors.fill: parent
+                                                                hoverEnabled: true
+                                                                cursorShape: Qt.PointingHandCursor
+                                                                enabled: !parent.isLoading
+                                                                onClicked: {
+                                                                    parent.isLoading = true
+                                                                    apiManager.fetchTags(categoriesSection.currentApiId)
+                                                                }
+                                                            }
+                                                            
+                                                            Row {
+                                                                id: scanTagsBtnRow
+                                                                anchors.centerIn: parent
+                                                                spacing: 4
+                                                                
+                                                                Icon {
+                                                                    size: 12
+                                                                    source: "resources/icons/refresh.svg"
+                                                                    color: scanTagsArea.containsMouse ? themeRef.textOnAccent : themeRef.textSecondary
+                                                                    anchors.verticalCenter: parent.verticalCenter
+                                                                    
+                                                                    RotationAnimation on rotation {
+                                                                        running: scanTagsBtn.isLoading
+                                                                        loops: Animation.Infinite
+                                                                        from: 0
+                                                                        to: 360
+                                                                        duration: 1000
+                                                                    }
+                                                                }
+                                                                
+                                                                Text {
+                                                                    text: qsTr("Scan")
+                                                                    color: scanTagsArea.containsMouse ? themeRef.textOnAccent : themeRef.textSecondary
+                                                                    font.pixelSize: themeRef.fontSizeXs
+                                                                    font.family: themeRef.fontMono
+                                                                    anchors.verticalCenter: parent.verticalCenter
+                                                                }
+                                                            }
+                                                            
+                                                            ToolTip.visible: scanTagsArea.containsMouse
+                                                            ToolTip.text: qsTr("Scan for available tags from API")
+                                                            ToolTip.delay: 500
+                                                            
+                                                            Connections {
+                                                                target: apiManager
+                                                                function onTagsReceived(apiId, tags) {
+                                                                    if (apiId === categoriesSection.currentApiId) {
+                                                                        scanTagsBtn.isLoading = false
+                                                                        if (tags.length > 0) {
+                                                                            settingsManager.setCustomTags(apiId, tags)
+                                                                            settingsManager.setLastTagsScanTime(apiId, Date.now())
+                                                                            categoriesSection.allCategories = tags
+                                                                            categoriesSection.updateCounter++
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                
+                                                // Last scan info
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: themeRef.spacingSm
+                                                    visible: apiManager && apiManager.supportsTagsFetch(categoriesSection.currentApiId)
+                                                    
+                                                    Icon {
+                                                        size: 12
+                                                        source: "resources/icons/clock.svg"
+                                                        color: themeRef.textMuted
+                                                    }
+                                                    
+                                                    Text {
+                                                        id: lastScanText
+                                                        Layout.fillWidth: true
+                                                        text: {
+                                                            var lastScan = settingsManager.lastTagsScanTime(categoriesSection.currentApiId)
+                                                            if (lastScan === 0) {
+                                                                return qsTr("Tags not scanned yet")
+                                                            }
+                                                            var date = new Date(lastScan)
+                                                            return qsTr("Last scan: %1").arg(date.toLocaleDateString() + " " + date.toLocaleTimeString())
+                                                        }
+                                                        color: themeRef.textMuted
+                                                        font.pixelSize: themeRef.fontSizeXs
+                                                        font.family: themeRef.fontSecondary
+                                                        font.italic: true
+                                                    }
+                                                }
+                                                
+                                                // Scrollable categories grid
+                                                Rectangle {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: Math.min(catFlowLayout.implicitHeight + themeRef.spacingSm * 2, 180)
+                                                    color: themeRef.surface
+                                                    radius: themeRef.radiusSm
+                                                    clip: true
+                                                    
+                                                    Flickable {
+                                                        anchors.fill: parent
+                                                        anchors.margins: themeRef.spacingSm
+                                                        contentHeight: catFlowLayout.implicitHeight
+                                                        clip: true
+                                                        boundsBehavior: Flickable.StopAtBounds
+                                                        
+                                                        ScrollBar.vertical: ScrollBar {
+                                                            policy: ScrollBar.AsNeeded
+                                                            
+                                                            contentItem: Rectangle {
+                                                                implicitWidth: 4
+                                                                radius: 2
+                                                                color: themeRef.accent
+                                                                opacity: 0.5
+                                                            }
+                                                        }
+                                                        
+                                                        Flow {
+                                                            id: catFlowLayout
+                                                            width: parent.width
+                                                            spacing: 6
+                                                            
+                                                            Repeater {
+                                                                model: categoriesSection.allCategories
+                                                                
+                                                                Rectangle {
+                                                                    id: catChipRect
+                                                                    width: catChipRow.width + 16
+                                                                    height: 28
+                                                                    radius: 14
+                                                                    
+                                                                    property bool isEnabled: {
+                                                                        // Depend on updateCounter to force recalculation
+                                                                        var _ = categoriesSection.updateCounter
+                                                                        return settingsManager.isCategoryEnabled(categoriesSection.currentApiId, modelData)
+                                                                    }
+                                                                    property bool isHovered: catChipMouseArea.containsMouse
+                                                                    
+                                                                    color: isEnabled 
+                                                                        ? (isHovered ? themeRef.accentHover : themeRef.accent)
+                                                                        : (isHovered ? themeRef.surfaceHover : themeRef.backgroundTertiary)
+                                                                    border.width: isEnabled ? 0 : 1
+                                                                    border.color: isHovered ? themeRef.accent : themeRef.border
+                                                                    
+                                                                    Behavior on color { ColorAnimation { duration: 100 } }
+                                                                    Behavior on border.color { ColorAnimation { duration: 100 } }
+                                                                    
+                                                                    MouseArea {
+                                                                        id: catChipMouseArea
+                                                                        anchors.fill: parent
+                                                                        hoverEnabled: true
+                                                                        cursorShape: Qt.PointingHandCursor
+                                                                        onClicked: {
+                                                                            settingsManager.setCategoryEnabled(categoriesSection.currentApiId, modelData, !catChipRect.isEnabled)
+                                                                        }
+                                                                    }
+                                                                    
+                                                                    Row {
+                                                                        id: catChipRow
+                                                                        anchors.centerIn: parent
+                                                                        spacing: 4
+                                                                        
+                                                                        Rectangle {
+                                                                            width: 8
+                                                                            height: 8
+                                                                            radius: 4
+                                                                            color: catChipRect.isEnabled ? themeRef.textOnAccent : themeRef.textMuted
+                                                                            anchors.verticalCenter: parent.verticalCenter
+                                                                            
+                                                                            scale: catChipRect.isEnabled ? 1.0 : 0.7
+                                                                            Behavior on scale { NumberAnimation { duration: 150 } }
+                                                                        }
+                                                                        
+                                                                        Text {
+                                                                            text: modelData
+                                                                            color: catChipRect.isEnabled ? themeRef.textOnAccent : themeRef.textSecondary
+                                                                            font.pixelSize: 11
+                                                                            font.family: themeRef.fontMono
+                                                                            font.weight: catChipRect.isEnabled ? Font.Medium : Font.Normal
+                                                                        }
+                                                                    }
+                                                                    
+                                                                    // Hover glow effect
+                                                                    Rectangle {
+                                                                        anchors.fill: parent
+                                                                        radius: parent.radius
+                                                                        color: "transparent"
+                                                                        border.width: 2
+                                                                        border.color: themeRef.accent
+                                                                        opacity: catChipRect.isHovered && !catChipRect.isEnabled ? 0.3 : 0
+                                                                        
+                                                                        Behavior on opacity { NumberAnimation { duration: 100 } }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                
+                                                // Hint text
+                                                Text {
+                                                    text: qsTr("Click to toggle. Only selected categories will be used for search.")
+                                                    color: themeRef.textMuted
+                                                    font.pixelSize: themeRef.fontSizeXs
+                                                    font.family: themeRef.fontSecondary
+                                                    font.italic: true
+                                                    opacity: 0.7
+                                                }
+                                            }
+                                        }
+                                        
+                                        // API Key input (for APIs that require auth)
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: themeRef.spacingXs
+                                            visible: apiDelegate.providerInfo.requiresAuth || false
+                                            
+                                            Rectangle {
+                                                Layout.fillWidth: true
+                                                height: 1
+                                                color: themeRef.border
+                                            }
+                                            
+                                            Text {
+                                                text: qsTr("API Key")
+                                                color: themeRef.textMuted
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontMono
+                                            }
+                                            
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: themeRef.spacingSm
+                                                
+                                                TextField {
+                                                    id: apiKeyInput
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 36
+                                                    
+                                                    placeholderText: qsTr("Enter API key...")
+                                                    placeholderTextColor: themeRef.textMuted
+                                                    color: themeRef.textPrimary
+                                                    font.pixelSize: themeRef.fontSizeSm
+                                                    font.family: themeRef.fontMono
+                                                    echoMode: showKey ? TextInput.Normal : TextInput.Password
+                                                    
+                                                    property bool showKey: false
+                                                    
+                                                    text: apiManager ? apiManager.getApiKey(model.apiId) : ""
+                                                    
+                                                    background: Rectangle {
+                                                        color: themeRef.surface
+                                                        radius: themeRef.radiusSm
+                                                        border.width: apiKeyInput.activeFocus ? 2 : 1
+                                                        border.color: apiKeyInput.activeFocus ? themeRef.accent : themeRef.border
+                                                    }
+                                                    
+                                                    leftPadding: themeRef.spacingSm
+                                                    rightPadding: 36
+                                                    
+                                                    Rectangle {
+                                                        anchors.right: parent.right
+                                                        anchors.rightMargin: 2
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: 32
+                                                        height: 32
+                                                        radius: themeRef.radiusSm
+                                                        color: keyEyeArea.containsMouse ? themeRef.surfaceHover : "transparent"
+                                                        
+                                                        MouseArea {
+                                                            id: keyEyeArea
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: apiKeyInput.showKey = !apiKeyInput.showKey
+                                                        }
+                                                        
+                                                        Icon {
+                                                            anchors.centerIn: parent
+                                                            size: 14
+                                                            source: apiKeyInput.showKey ? "resources/icons/eye.svg" : "resources/icons/eye-off.svg"
+                                                            color: themeRef.textMuted
+                                                        }
+                                                    }
+                                                }
+                                                
+                                                Rectangle {
+                                                    width: saveKeyBtnRow.width + themeRef.spacingMd * 2
+                                                    height: 36
+                                                    radius: themeRef.radiusSm
+                                                    color: saveKeyArea.containsMouse ? themeRef.accentHover : themeRef.accent
+                                                    
+                                                    MouseArea {
+                                                        id: saveKeyArea
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: {
+                                                            if (apiManager) {
+                                                                apiManager.setApiKey(model.apiId, apiKeyInput.text)
+                                                            }
+                                                        }
+                                                    }
+                                                    
+                                                    Row {
+                                                        id: saveKeyBtnRow
+                                                        anchors.centerIn: parent
+                                                        spacing: themeRef.spacingXs
+                                                        
+                                                        Icon {
+                                                            size: 14
+                                                            source: "resources/icons/save.svg"
+                                                            color: themeRef.textOnAccent
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                        }
+                                                        
+                                                        Text {
+                                                            text: qsTr("Save")
+                                                            color: themeRef.textOnAccent
+                                                            font.pixelSize: themeRef.fontSizeSm
+                                                            font.bold: true
+                                                            font.family: themeRef.fontSecondary
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        
+                                        // Edit button for custom APIs
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            visible: !model.isPredefined
+                                            spacing: themeRef.spacingSm
+                                            
+                                            Item { Layout.fillWidth: true }
+                                            
+                                            Rectangle {
+                                                width: editBtnContentRow.width + themeRef.spacingLg * 2
+                                                height: 36
+                                                radius: themeRef.radiusSm
+                                                color: editBtnArea.containsMouse ? themeRef.surfaceActive : themeRef.surface
+                                                border.width: 1
+                                                border.color: editBtnArea.containsMouse ? themeRef.accent : themeRef.border
+                                                
+                                                MouseArea {
+                                                    id: editBtnArea
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        root.editingApiId = model.apiId
+                                                        root.showApiEditor = true
+                                                        apiEditorLoader.active = true
+                                                    }
+                                                }
+                                                
+                                                Row {
+                                                    id: editBtnContentRow
+                                                    anchors.centerIn: parent
+                                                    spacing: themeRef.spacingSm
+                                                    
+                                                    Icon {
+                                                        size: 16
+                                                        source: "resources/icons/edit.svg"
+                                                        color: themeRef.textSecondary
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                    }
+                                                    
+                                                    Text {
+                                                        text: qsTr("Edit Configuration")
+                                                        color: themeRef.textSecondary
+                                                        font.pixelSize: themeRef.fontSizeSm
+                                                        font.family: themeRef.fontSecondary
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -382,16 +1258,22 @@ Item {
                                     ]
                                     
                                     Rectangle {
+                                        id: imgSizeBtn
                                         width: 80
                                         height: 38
                                         radius: themeRef.radiusMd
                                         color: settingsManager.imageSize === modelData.id ? themeRef.accent : 
-                                               (imgSizeHover.hovered ? themeRef.surfaceHover : themeRef.surface)
+                                               (imgSizeArea.containsMouse ? themeRef.surfaceHover : themeRef.surface)
                                         border.width: settingsManager.imageSize === modelData.id ? 0 : 1
                                         border.color: themeRef.border
                                         
-                                        HoverHandler { id: imgSizeHover }
-                                        TapHandler { onTapped: settingsManager.imageSize = modelData.id }
+                                        MouseArea {
+                                            id: imgSizeArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: settingsManager.imageSize = modelData.id
+                                        }
                                         
                                         Text {
                                             anchors.centerIn: parent
@@ -402,7 +1284,7 @@ Item {
                                             font.family: themeRef.fontSecondary
                                         }
                                         
-                                        scale: imgSizeHover.hovered ? 1.02 : 1.0
+                                        scale: imgSizeArea.containsMouse ? 1.02 : 1.0
                                         Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                                     }
                                 }
@@ -492,6 +1374,12 @@ Item {
                                         border.width: settingsManager.slideshowInterval === modelData ? 0 : 1
                                         border.color: themeRef.border
                                         
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: settingsManager.slideshowInterval = modelData
+                                        }
+                                        
                                         Text {
                                             anchors.centerIn: parent
                                             text: modelData + "s"
@@ -499,12 +1387,229 @@ Item {
                                             font.pixelSize: themeRef.fontSizeSm
                                             font.family: themeRef.fontMono
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                
+                // Auto-scan tags section
+                SettingsSection {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: themeRef.pageMargin
+                    Layout.rightMargin: themeRef.pageMargin
+                    themeRef: root.themeRef
+                    title: qsTr("Tag Auto-Scan")
+                    subtitle: qsTr("Automatically discover available tags from APIs")
+                    iconType: "refresh"
+                    
+                    ColumnLayout {
+                        spacing: themeRef.spacingMd
+                        width: parent.width
+                        
+                        // Main controls row
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: autoScanControlsCol.height + themeRef.spacingMd * 2
+                            color: themeRef.backgroundTertiary
+                            radius: themeRef.radiusMd
+                            
+                            ColumnLayout {
+                                id: autoScanControlsCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: themeRef.spacingMd
+                                spacing: themeRef.spacingMd
+                                
+                                // Toggle row
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    
+                                    Column {
+                                        Layout.fillWidth: true
+                                        spacing: 2
                                         
-                                        TapHandler {
-                                            onTapped: settingsManager.slideshowInterval = modelData
+                                        Text {
+                                            text: qsTr("Enable Auto-Scan")
+                                            color: themeRef.textPrimary
+                                            font.pixelSize: themeRef.fontSizeMd
+                                            font.family: themeRef.fontPrimary
+                                            font.weight: Font.Medium
+                                        }
+                                        
+                                        Text {
+                                            text: qsTr("Periodically check APIs for new tags")
+                                            color: themeRef.textMuted
+                                            font.pixelSize: themeRef.fontSizeXs
+                                            font.family: themeRef.fontSecondary
+                                        }
+                                    }
+                                    
+                                    ToggleSwitch {
+                                        themeRef: root.themeRef
+                                        checked: settingsManager.autoScanTags
+                                        onToggled: settingsManager.autoScanTags = checked
+                                    }
+                                }
+                                
+                                // Interval selector (visible when enabled)
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: themeRef.spacingSm
+                                    visible: settingsManager.autoScanTags
+                                    
+                                    Text {
+                                        text: qsTr("Scan interval")
+                                        color: themeRef.textSecondary
+                                        font.pixelSize: themeRef.fontSizeXs
+                                        font.family: themeRef.fontSecondary
+                                    }
+                                    
+                                    Row {
+                                        spacing: themeRef.spacingXs
+                                        
+                                        Repeater {
+                                            model: [
+                                                { value: 6, label: "6h" },
+                                                { value: 12, label: "12h" },
+                                                { value: 24, label: "24h" },
+                                                { value: 48, label: "2d" },
+                                                { value: 72, label: "3d" }
+                                            ]
+                                            
+                                            Rectangle {
+                                                width: 48
+                                                height: 32
+                                                radius: themeRef.radiusSm
+                                                color: settingsManager.autoScanTagsInterval === modelData.value 
+                                                    ? themeRef.accent 
+                                                    : (intervalArea.containsMouse ? themeRef.surfaceHover : themeRef.surface)
+                                                border.width: settingsManager.autoScanTagsInterval === modelData.value ? 0 : 1
+                                                border.color: intervalArea.containsMouse ? themeRef.accent : themeRef.border
+                                                
+                                                Behavior on color { ColorAnimation { duration: 100 } }
+                                                
+                                                MouseArea {
+                                                    id: intervalArea
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: settingsManager.autoScanTagsInterval = modelData.value
+                                                }
+                                                
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: modelData.label
+                                                    color: settingsManager.autoScanTagsInterval === modelData.value 
+                                                        ? themeRef.textOnAccent 
+                                                        : themeRef.textPrimary
+                                                    font.pixelSize: themeRef.fontSizeSm
+                                                    font.family: themeRef.fontMono
+                                                    font.weight: settingsManager.autoScanTagsInterval === modelData.value ? Font.Bold : Font.Normal
+                                                }
+                                            }
                                         }
                                     }
                                 }
+                            }
+                        }
+                        
+                        // Manual scan button
+                        Rectangle {
+                            id: scanAllBtn
+                            Layout.fillWidth: true
+                            height: 44
+                            radius: themeRef.radiusMd
+                            color: scanAllArea.containsMouse ? themeRef.accent : themeRef.secondary
+                            
+                            property bool isScanning: false
+                            
+                            Behavior on color { ColorAnimation { duration: 150 } }
+                            
+                            MouseArea {
+                                id: scanAllArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                enabled: !parent.isScanning
+                                onClicked: {
+                                    parent.isScanning = true
+                                    var providers = settingsManager.getAllProviders()
+                                    for (var i = 0; i < providers.length; i++) {
+                                        var p = providers[i]
+                                        if (apiManager.supportsTagsFetch(p.apiId)) {
+                                            apiManager.fetchTags(p.apiId)
+                                        }
+                                    }
+                                    scanResetTimer.start()
+                                }
+                            }
+                            
+                            Timer {
+                                id: scanResetTimer
+                                interval: 5000
+                                onTriggered: parent.isScanning = false
+                            }
+                            
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: themeRef.spacingMd
+                                anchors.rightMargin: themeRef.spacingMd
+                                spacing: themeRef.spacingSm
+                                
+                                Icon {
+                                    size: 20
+                                    source: "resources/icons/refresh.svg"
+                                    color: themeRef.textOnAccent
+                                    
+                                    RotationAnimation on rotation {
+                                        running: scanAllBtn.isScanning
+                                        loops: Animation.Infinite
+                                        from: 0
+                                        to: 360
+                                        duration: 800
+                                    }
+                                }
+                                
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: scanAllBtn.isScanning ? qsTr("Scanning...") : qsTr("Scan All APIs Now")
+                                    color: themeRef.textOnAccent
+                                    font.pixelSize: themeRef.fontSizeMd
+                                    font.family: themeRef.fontPrimary
+                                    font.weight: Font.Medium
+                                }
+                                
+                                Icon {
+                                    size: 16
+                                    source: "resources/icons/chevron-right.svg"
+                                    color: themeRef.textOnAccent
+                                    opacity: 0.7
+                                    visible: !scanAllBtn.isScanning
+                                }
+                            }
+                        }
+                        
+                        // Info message
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: themeRef.spacingSm
+                            
+                            Icon {
+                                size: 14
+                                source: "resources/icons/info.svg"
+                                color: themeRef.textMuted
+                            }
+                            
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("Scans APIs that support tag discovery. Minimum interval is 6 hours to prevent rate limiting.")
+                                color: themeRef.textMuted
+                                font.pixelSize: themeRef.fontSizeXs
+                                font.family: themeRef.fontSecondary
+                                wrapMode: Text.WordWrap
                             }
                         }
                     }
@@ -527,18 +1632,24 @@ Item {
                             model: settingsManager.getAvailableLanguages()
                             
                             Rectangle {
+                                id: langItemRect
                                 width: 110
                                 height: 44
                                 radius: themeRef.radiusMd
                                 color: settingsManager.language === modelData ? themeRef.accent : 
-                                       (langItemHover.hovered ? themeRef.surfaceHover : themeRef.surface)
+                                       (langItemArea.containsMouse ? themeRef.surfaceHover : themeRef.surface)
                                 border.width: settingsManager.language === modelData ? 0 : 1
-                                border.color: langItemHover.hovered ? Qt.rgba(1, 0.88, 0, 0.3) : themeRef.border
+                                border.color: langItemArea.containsMouse ? Qt.rgba(1, 0.88, 0, 0.3) : themeRef.border
                                 
                                 Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                                 
-                                HoverHandler { id: langItemHover }
-                                TapHandler { onTapped: settingsManager.language = modelData }
+                                MouseArea {
+                                    id: langItemArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: settingsManager.language = modelData
+                                }
                                 
                                 Text {
                                     anchors.centerIn: parent
@@ -550,7 +1661,7 @@ Item {
                                     font.family: themeRef.fontSecondary
                                 }
                                 
-                                scale: langItemHover.hovered ? 1.02 : 1.0
+                                scale: langItemArea.containsMouse ? 1.02 : 1.0
                                 Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                             }
                         }
@@ -574,18 +1685,24 @@ Item {
                             model: themeRef.availableThemes
                             
                             Rectangle {
+                                id: themeItemRect
                                 width: 140
                                 height: 70
                                 radius: themeRef.radiusMd
                                 color: themeRef.currentThemeId === modelData.id ? themeRef.accent : 
-                                       (themeItemHover.hovered ? themeRef.surfaceHover : themeRef.surface)
+                                       (themeItemArea.containsMouse ? themeRef.surfaceHover : themeRef.surface)
                                 border.width: themeRef.currentThemeId === modelData.id ? 0 : 1
-                                border.color: themeItemHover.hovered ? themeRef.accentGlow : themeRef.border
+                                border.color: themeItemArea.containsMouse ? themeRef.accentGlow : themeRef.border
                                 
                                 Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                                 
-                                HoverHandler { id: themeItemHover }
-                                TapHandler { onTapped: themeRef.setTheme(modelData.id) }
+                                MouseArea {
+                                    id: themeItemArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: themeRef.setTheme(modelData.id)
+                                }
                                 
                                 Column {
                                     anchors.centerIn: parent
@@ -620,7 +1737,7 @@ Item {
                                     visible: themeRef.currentThemeId === modelData.id
                                 }
                                 
-                                scale: themeItemHover.hovered ? 1.02 : 1.0
+                                scale: themeItemArea.containsMouse ? 1.02 : 1.0
                                 Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                             }
                         }
@@ -648,7 +1765,7 @@ Item {
                                 spacing: themeRef.spacingSm
                                 
                                 Text {
-                                    text: qsTr("Cached:")
+                                    text: qsTr("Saved:")
                                     color: themeRef.textSecondary
                                     font.pixelSize: themeRef.fontSizeMd
                                     font.family: themeRef.fontSecondary
@@ -659,6 +1776,13 @@ Item {
                                     color: themeRef.accent
                                     font.pixelSize: themeRef.fontSizeMd
                                     font.bold: true
+                                    font.family: themeRef.fontMono
+                                }
+                                
+                                Text {
+                                    text: "(" + imageManager.getCacheSizeMB().toFixed(2) + " " + qsTr("MB") + ")"
+                                    color: themeRef.textMuted
+                                    font.pixelSize: themeRef.fontSizeMd
                                     font.family: themeRef.fontMono
                                 }
                             }
@@ -691,38 +1815,43 @@ Item {
                         }
                         
                         Rectangle {
-                            width: clearCacheContent.width + themeRef.spacingXl * 2
+                            width: clearCacheContentRow.width + themeRef.spacingXl * 2
                             height: 40
                             radius: themeRef.radiusMd
-                            color: clearCacheHover.hovered ? themeRef.error : themeRef.surface
+                            color: clearCacheArea.containsMouse ? themeRef.error : themeRef.surface
                             border.width: 1
-                            border.color: clearCacheHover.hovered ? themeRef.error : themeRef.border
+                            border.color: clearCacheArea.containsMouse ? themeRef.error : themeRef.border
                             
-                            HoverHandler { id: clearCacheHover }
-                            TapHandler { onTapped: imageManager.clearCache() }
+                            MouseArea {
+                                id: clearCacheArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: imageManager.clearCache()
+                            }
                             
                             Row {
-                                id: clearCacheContent
+                                id: clearCacheContentRow
                                 anchors.centerIn: parent
                                 spacing: themeRef.spacingSm
                                 
                                 Icon {
                                     size: 16
                                     source: "resources/icons/delete.svg"
-                                    color: clearCacheHover.hovered ? themeRef.textPrimary : themeRef.textSecondary
+                                    color: clearCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                                 
                                 Text {
                                     text: qsTr("Clear cache")
-                                    color: clearCacheHover.hovered ? themeRef.textPrimary : themeRef.textSecondary
+                                    color: clearCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
                                     font.pixelSize: themeRef.fontSizeMd
                                     font.family: themeRef.fontSecondary
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                             }
                             
-                            scale: clearCacheHover.hovered ? 1.02 : 1.0
+                            scale: clearCacheArea.containsMouse ? 1.02 : 1.0
                             Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                         }
                     }
@@ -839,8 +1968,10 @@ Item {
             }
         }
         
-        TapHandler {
-            onTapped: {
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
                 toggle.checked = !toggle.checked
                 toggle.toggled()
             }

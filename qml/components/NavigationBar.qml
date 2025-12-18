@@ -89,6 +89,16 @@ Rectangle {
         
         NavItem {
             Layout.fillWidth: true
+            label: qsTr("History")
+            iconType: "history"
+            isActive: currentIndex === 4
+            expanded: root.expanded
+            themeRef: root.themeRef
+            onClicked: navigate(4)
+        }
+        
+        NavItem {
+            Layout.fillWidth: true
             label: qsTr("Settings")
             iconType: "settings"
             isActive: currentIndex === 2
@@ -177,8 +187,8 @@ Rectangle {
                     opacity: root.expanded ? 1 : 0
                     Behavior on opacity {
                         NumberAnimation { duration: themeRef.animFast }
-                    }
-                }
+            }
+        }
             }
         }
         
@@ -273,13 +283,14 @@ Rectangle {
             
             // Icon
             Icon {
-                size: themeRef.iconMd
-                source: {
-                    if (navItem.iconType === "home") return "resources/icons/home.svg"
-                    if (navItem.iconType === "gallery") return "resources/icons/layout-grid.svg"
-                    if (navItem.iconType === "settings") return "resources/icons/settings.svg"
-                    return ""
-                }
+                    size: themeRef.iconMd
+                    source: {
+                        if (navItem.iconType === "home") return "resources/icons/home.svg"
+                        if (navItem.iconType === "gallery") return "resources/icons/layout-grid.svg"
+                        if (navItem.iconType === "history") return "resources/icons/clock.svg"
+                        if (navItem.iconType === "settings") return "resources/icons/settings.svg"
+                        return ""
+                    }
                 color: navItem.isActive ? themeRef.textOnAccent : 
                        (itemHover.hovered ? themeRef.textPrimary : themeRef.textSecondary)
                 anchors.verticalCenter: parent.verticalCenter
