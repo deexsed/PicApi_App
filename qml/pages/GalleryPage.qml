@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Effects
 import "../components"
 
 Item {
@@ -12,10 +13,23 @@ Item {
     signal imageClicked(string imageId, int index)
     signal refreshRequested()
     
-    // Background
+    // Background with subtle gradient
     Rectangle {
         anchors.fill: parent
         color: themeRef.background
+        
+        // Subtle mesh gradient
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: themeRef.sidebarWidth
+            
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: themeRef.meshColor1 }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
     }
     
     RowLayout {
@@ -31,32 +45,65 @@ Item {
             // Header
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 64
+                Layout.preferredHeight: themeRef.pageHeaderHeight
                 color: "transparent"
                 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: themeRef.spacingXl
-                    anchors.rightMargin: themeRef.spacingXl
-                    spacing: themeRef.spacingMd
+                    anchors.leftMargin: themeRef.pageMargin
+                    anchors.rightMargin: themeRef.pageMargin
+                    spacing: themeRef.spacingLg
                     
                     // Title section
-                    Column {
-                        spacing: 2
+                    Row {
+                        spacing: themeRef.spacingMd
                         
-                        Text {
-                            text: qsTr("Gallery")
-                            color: "#ffffff"
-                            font.pixelSize: themeRef.fontSizeXl
-                            font.bold: true
-                            font.family: themeRef.fontFamily
+                        // Grid icon
+                        Icon {
+                            size: themeRef.iconLg
+                            source: "resources/icons/layout-grid.svg"
+                            color: themeRef.accent
+                            anchors.verticalCenter: parent.verticalCenter
                         }
                         
-                        Text {
-                            text: qsTr("%1 images").arg(imageModel.count)
-                            color: "#cccccc"
-                            font.pixelSize: themeRef.fontSizeSm
-                            font.family: themeRef.fontFamily
+                        Column {
+                            spacing: themeRef.spacingXxs
+                            
+                            Row {
+                                spacing: themeRef.spacingSm
+                                
+                                Text {
+                                    text: qsTr("Gallery")
+                                    color: themeRef.textPrimary
+                                    font.pixelSize: themeRef.fontSizeXxl
+                                    font.bold: true
+                                    font.family: themeRef.fontDisplay
+                                    font.letterSpacing: 1
+                                }
+                                
+                                // Status indicator
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: themeRef.spacingSm
+                                    height: themeRef.spacingSm
+                                    radius: themeRef.spacingSm / 2
+                                    color: apiManager.isLoading ? themeRef.warning : themeRef.success
+                                    
+                                    SequentialAnimation on opacity {
+                                        running: apiManager.isLoading
+                                        loops: Animation.Infinite
+                                        NumberAnimation { to: 0.3; duration: themeRef.animPage }
+                                        NumberAnimation { to: 1.0; duration: themeRef.animPage }
+                                    }
+                                }
+                            }
+                            
+                            Text {
+                                text: qsTr("%1 images").arg(imageModel.count)
+                                color: themeRef.textMuted
+                                font.pixelSize: themeRef.fontSizeSm
+                                font.family: themeRef.fontMono
+                            }
                         }
                     }
                     
@@ -66,174 +113,211 @@ Item {
                     Row {
                         spacing: themeRef.spacingXs
                         
-                        Repeater {
-                            model: [
-                                { id: "small", label: "S" },
-                                { id: "normal", label: "M" },
-                                { id: "large", label: "L" }
-                            ]
+                        Rectangle {
+                            width: row.width + themeRef.spacingSm
+                            height: themeRef.buttonHeightMd
+                            radius: themeRef.radiusMd
+                            color: themeRef.surface
+                            border.width: 1
+                            border.color: themeRef.border
                             
-                            Rectangle {
-                                width: 32
-                                height: 32
-                                radius: themeRef.radiusSm
-                                color: settingsManager.imageSize === modelData.id ? themeRef.accent : 
-                                       (sizeHover.hovered ? themeRef.backgroundHover : themeRef.backgroundTertiary)
+                            Row {
+                                id: row
+                                anchors.centerIn: parent
+                                spacing: themeRef.spacingXxs
                                 
-                                HoverHandler { id: sizeHover }
-                                TapHandler { onTapped: settingsManager.imageSize = modelData.id }
+                                Repeater {
+                                    model: [
+                                        { id: "small", label: qsTr("Small") },
+                                        { id: "normal", label: qsTr("Medium") },
+                                        { id: "large", label: qsTr("Large") }
+                                    ]
+                                    
+                                    Rectangle {
+                                        width: sizeText.implicitWidth + themeRef.spacingMd * 2
+                                        height: themeRef.buttonHeightSm
+                                        radius: themeRef.radiusSm
+                                        color: settingsManager.imageSize === modelData.id ? themeRef.accent : 
+                                               (sizeHover.hovered ? themeRef.surfaceHover : "transparent")
+                                        
+                                        HoverHandler { id: sizeHover }
+                                        TapHandler { onTapped: settingsManager.imageSize = modelData.id }
+                                        
+                                        Text {
+                                            id: sizeText
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            color: settingsManager.imageSize === modelData.id ? 
+                                                   themeRef.textOnAccent : themeRef.textSecondary
+                                            font.pixelSize: themeRef.fontSizeSm
+                                            font.family: themeRef.fontSecondary
+                                            font.weight: settingsManager.imageSize === modelData.id ? Font.DemiBold : Font.Normal
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    
+                    // Separator
+                    Rectangle { 
+                        width: 1
+                        height: themeRef.buttonHeightSm
+                        color: themeRef.border
+                    }
+                    
+                    // Action buttons row
+                    Row {
+                        spacing: themeRef.spacingSm
+                        
+                        // Refresh button
+                        Rectangle {
+                            width: refreshRow.width + themeRef.spacingLg * 2
+                            height: themeRef.buttonHeightMd
+                            radius: themeRef.radiusMd
+                            opacity: apiManager.isLoading ? 0.8 : 1
+                            
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0.0; color: refreshHover.hovered ? themeRef.accentHover : themeRef.accent }
+                                GradientStop { position: 1.0; color: refreshHover.hovered ? themeRef.accentHover : themeRef.gradientPrimaryEnd }
+                            }
+                            
+                            layer.enabled: refreshHover.hovered
+                            layer.effect: MultiEffect {
+                                shadowEnabled: true
+                                shadowColor: themeRef.accent
+                                shadowBlur: 0.4
+                                shadowOpacity: 0.3
+                                shadowVerticalOffset: 2
+                            }
+                            
+                            HoverHandler { id: refreshHover; enabled: !apiManager.isLoading }
+                            TapHandler { enabled: !apiManager.isLoading; onTapped: root.refreshRequested() }
+                            
+                            Row {
+                                id: refreshRow
+                                anchors.centerIn: parent
+                                spacing: themeRef.spacingSm
+                                
+                                Item {
+                                    width: themeRef.iconSm
+                                    height: themeRef.iconSm
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    
+                                    LoadingIndicator {
+                                        anchors.fill: parent
+                                        size: themeRef.iconSm
+                                        running: apiManager.isLoading
+                                        themeRef: root.themeRef
+                                        indicatorColor: themeRef.textOnAccent
+                                        visible: apiManager.isLoading
+                                    }
+                                    
+                                    Icon {
+                                        anchors.centerIn: parent
+                                        size: themeRef.iconSm
+                                        source: "resources/icons/refresh.svg"
+                                        color: themeRef.textOnAccent
+                                        visible: !apiManager.isLoading
+                                    }
+                                }
                                 
                                 Text {
-                                    anchors.centerIn: parent
-                                    text: modelData.label
-                                    color: "#ffffff"
+                                    text: apiManager.isLoading ? qsTr("Loading...") : qsTr("Refresh")
+                                    color: themeRef.textOnAccent
                                     font.pixelSize: themeRef.fontSizeSm
-                                    font.bold: true
-                                    font.family: themeRef.fontFamily
-                                }
-                            }
-                        }
-                    }
-                    
-                    Rectangle { width: 1; height: 24; color: themeRef.border }
-                    
-                    // Refresh button
-                    Rectangle {
-                        Layout.preferredWidth: refreshRow.width + themeRef.spacingLg * 2
-                        Layout.preferredHeight: 36
-                        radius: themeRef.radiusMd
-                        opacity: apiManager.isLoading ? 0.7 : 1
-                        
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: refreshHover.hovered ? themeRef.accentHover : themeRef.accent }
-                            GradientStop { position: 1.0; color: refreshHover.hovered ? "#ffaa00" : "#ff9500" }
-                        }
-                        
-                        HoverHandler { id: refreshHover; enabled: !apiManager.isLoading }
-                        TapHandler { enabled: !apiManager.isLoading; onTapped: root.refreshRequested() }
-                        
-                        Row {
-                            id: refreshRow
-                            anchors.centerIn: parent
-                            spacing: themeRef.spacingSm
-                            
-                            Item {
-                                width: 16; height: 16
-                                anchors.verticalCenter: parent.verticalCenter
-                                
-                                LoadingIndicator {
-                                    anchors.fill: parent
-                                    size: 16
-                                    running: apiManager.isLoading
-                                    themeRef: root.themeRef
-                                    indicatorColor: themeRef.textOnAccent
-                                    visible: apiManager.isLoading
-                                }
-                                
-                                // Refresh icon drawn
-                                Canvas {
-                                    anchors.fill: parent
-                                    visible: !apiManager.isLoading
-                                    onPaint: {
-                                        var ctx = getContext("2d")
-                                        ctx.reset()
-                                        ctx.strokeStyle = "#ffffff"
-                                        ctx.lineWidth = 2
-                                        ctx.lineCap = "round"
-                                        
-                                        ctx.beginPath()
-                                        ctx.arc(8, 8, 5, -0.5, 4)
-                                        ctx.stroke()
-                                        
-                                        // Arrow
-                                        ctx.beginPath()
-                                        ctx.moveTo(11, 2)
-                                        ctx.lineTo(14, 5)
-                                        ctx.lineTo(11, 8)
-                                        ctx.stroke()
-                                    }
-                                    Component.onCompleted: requestPaint()
+                                    font.weight: Font.DemiBold
+                                    font.family: themeRef.fontSecondary
+                                    anchors.verticalCenter: parent.verticalCenter
                                 }
                             }
                             
-                            Text {
-                                text: apiManager.isLoading ? qsTr("Loading...") : qsTr("Refresh")
-                                color: "#ffffff"
-                                font.pixelSize: themeRef.fontSizeSm
-                                font.bold: true
-                                font.family: themeRef.fontFamily
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
+                            scale: refreshHover.hovered ? 1.02 : 1.0
+                            Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                         }
-                    }
-                    
-                    // Clear button
-                    Rectangle {
-                        Layout.preferredWidth: 36
-                        Layout.preferredHeight: 36
-                        radius: themeRef.radiusMd
-                        color: clearHover.hovered ? themeRef.error : themeRef.backgroundTertiary
-                        visible: imageModel.count > 0
                         
-                        HoverHandler { id: clearHover }
-                        TapHandler { onTapped: imageManager.clearAllImages() }
-                        
-                        Text {
-                            anchors.centerIn: parent
-                            text: "×"
-                            color: "#ffffff"
-                            font.pixelSize: 18
-                            font.bold: true
-                        }
-                    }
-                    
-                    // Filter toggle
-                    Rectangle {
-                        Layout.preferredWidth: 36
-                        Layout.preferredHeight: 36
-                        radius: themeRef.radiusMd
-                        color: root.filtersVisible ? themeRef.accentMuted : 
-                               (filterHover.hovered ? themeRef.backgroundHover : themeRef.backgroundTertiary)
-                        border.width: root.filtersVisible ? 2 : 0
-                        border.color: themeRef.accent
-                        
-                        HoverHandler { id: filterHover }
-                        TapHandler { onTapped: root.filtersVisible = !root.filtersVisible }
-                        
-                        // Filter icon
-                        Column {
-                            anchors.centerIn: parent
-                            spacing: 2
+                        // Clear button
+                        Rectangle {
+                            width: themeRef.buttonHeightMd
+                            height: themeRef.buttonHeightMd
+                            radius: themeRef.radiusMd
+                            color: clearHover.hovered ? themeRef.error : themeRef.surface
+                            border.width: 1
+                            border.color: clearHover.hovered ? themeRef.error : themeRef.border
+                            visible: imageModel.count > 0
                             
-                            Repeater {
-                                model: 3
-                                Rectangle {
-                                    width: 12
-                                    height: 2
-                                    radius: 1
-                                    color: root.filtersVisible ? themeRef.accent : themeRef.textPrimary
-                                }
+                            HoverHandler { id: clearHover }
+                            TapHandler { onTapped: imageManager.clearAllImages() }
+                            
+                            Icon {
+                                anchors.centerIn: parent
+                                size: themeRef.iconSm
+                                source: "resources/icons/delete.svg"
+                                color: clearHover.hovered ? themeRef.textPrimary : themeRef.textSecondary
                             }
+                            
+                            scale: clearHover.hovered ? 1.05 : 1.0
+                            Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
+                        }
+                        
+                        // Filter toggle
+                        Rectangle {
+                            width: themeRef.buttonHeightMd
+                            height: themeRef.buttonHeightMd
+                            radius: themeRef.radiusMd
+                            color: root.filtersVisible ? themeRef.accentMuted : 
+                                   (filterHover.hovered ? themeRef.surfaceHover : themeRef.surface)
+                            border.width: root.filtersVisible ? 2 : 1
+                            border.color: root.filtersVisible ? themeRef.accent : themeRef.border
+                            
+                            HoverHandler { id: filterHover }
+                            TapHandler { onTapped: root.filtersVisible = !root.filtersVisible }
+                            
+                            Icon {
+                                anchors.centerIn: parent
+                                size: themeRef.iconSm
+                                source: root.filtersVisible ? "resources/icons/layers.svg" : "resources/icons/filter.svg"
+                                color: root.filtersVisible ? themeRef.accent : themeRef.textSecondary
+                            }
+                            
+                            scale: filterHover.hovered ? 1.05 : 1.0
+                            Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                         }
                     }
                 }
             }
             
-            // Separator
-            Rectangle {
+            // Header separator with gradient
+            Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 1
-                Layout.leftMargin: themeRef.spacingXl
-                Layout.rightMargin: themeRef.spacingXl
-                color: themeRef.border
+                
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.leftMargin: themeRef.pageMargin
+                    anchors.right: parent.right
+                    anchors.rightMargin: themeRef.pageMargin
+                    height: 1
+                    
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: themeRef.accent }
+                        GradientStop { position: 0.3; color: themeRef.border }
+                        GradientStop { position: 1.0; color: themeRef.border }
+                    }
+                    opacity: 0.5
+                }
             }
             
             // Image grid
             ImageGrid {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.margins: themeRef.spacingMd
+                Layout.leftMargin: themeRef.pageMargin
+                Layout.rightMargin: themeRef.pageMargin
+                Layout.topMargin: themeRef.spacingLg
+                Layout.bottomMargin: themeRef.spacingLg
                 model: imageModel
                 themeRef: root.themeRef
                 
@@ -248,19 +332,27 @@ Item {
             id: filterSidebar
             Layout.preferredWidth: root.filtersVisible ? themeRef.filterPanelWidth : 0
             Layout.fillHeight: true
-            color: themeRef.backgroundSecondary
+            color: themeRef.glass
             clip: true
             
             Behavior on Layout.preferredWidth {
                 NumberAnimation { duration: themeRef.animNormal; easing.type: Easing.OutCubic }
             }
             
+            // Left border with gradient
             Rectangle {
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 width: 1
-                color: themeRef.border
+                
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: themeRef.accent }
+                    GradientStop { position: 0.2; color: themeRef.border }
+                    GradientStop { position: 0.8; color: themeRef.border }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+                opacity: 0.6
             }
             
             TagSelector {
@@ -269,13 +361,12 @@ Item {
                 visible: root.filtersVisible
                 themeRef: root.themeRef
                 
-                // Filtering only applies to already loaded images, no API requests
                 onTagSelected: function(tag) {
-                    imageModel.filterTag = tag  // Only filters existing images
+                    imageModel.filterTag = tag
                 }
                 
                 onApiSelected: function(api) {
-                    imageModel.filterApi = api  // Only filters existing images
+                    imageModel.filterApi = api
                 }
             }
         }
@@ -286,9 +377,12 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        height: 3
-        color: themeRef.backgroundTertiary
-        visible: imageManager.isDownloading
+        height: imageManager.isDownloading ? themeRef.spacingXs : 0
+        color: themeRef.surface
+        
+        Behavior on height {
+            NumberAnimation { duration: themeRef.animFast }
+        }
         
         Rectangle {
             anchors.left: parent.left
@@ -301,7 +395,95 @@ Item {
                 GradientStop { position: 0.0; color: themeRef.accent }
                 GradientStop { position: 1.0; color: themeRef.secondary }
             }
+            
+            Behavior on width {
+                NumberAnimation { duration: themeRef.animFast }
+            }
+        }
+        
+        // Glow effect
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.top
+            height: themeRef.spacingXl
+            visible: imageManager.isDownloading
+            
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 1.0; color: themeRef.accentMuted }
+            }
+        }
+    }
+    
+    // Empty state
+    Column {
+        anchors.centerIn: parent
+        spacing: themeRef.spacingXl
+        visible: imageModel.count === 0 && !apiManager.isLoading
+        
+        Icon {
+            size: themeRef.iconXxl + themeRef.iconXl
+            source: "resources/icons/image.svg"
+            color: themeRef.textMuted
+            anchors.horizontalCenter: parent.horizontalCenter
+        }
+        
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: qsTr("No images yet")
+            color: themeRef.textSecondary
+            font.pixelSize: themeRef.fontSizeXl
+            font.family: themeRef.fontSecondary
+        }
+        
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: qsTr("Click Refresh to load images from APIs")
+            color: themeRef.textMuted
+            font.pixelSize: themeRef.fontSizeMd
+            font.family: themeRef.fontSecondary
+        }
+        
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: loadEmptyRow.width + themeRef.spacingXxl * 2
+            height: themeRef.buttonHeightLg
+            radius: themeRef.radiusMd
+            
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: emptyLoadHover.hovered ? themeRef.accentHover : themeRef.accent }
+                GradientStop { position: 1.0; color: emptyLoadHover.hovered ? themeRef.accentHover : themeRef.gradientPrimaryEnd }
+            }
+            
+            HoverHandler { id: emptyLoadHover }
+            TapHandler { onTapped: root.refreshRequested() }
+            
+            Row {
+                id: loadEmptyRow
+                anchors.centerIn: parent
+                spacing: themeRef.spacingMd
+                
+                Icon {
+                    size: themeRef.iconMd
+                    source: "resources/icons/refresh.svg"
+                    color: themeRef.textOnAccent
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                
+                Text {
+                    text: qsTr("Load Images")
+                    color: themeRef.textOnAccent
+                    font.pixelSize: themeRef.fontSizeMd
+                    font.bold: true
+                    font.family: themeRef.fontSecondary
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+            
+            scale: emptyLoadHover.hovered ? 1.03 : 1.0
+            Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
         }
     }
 }
-

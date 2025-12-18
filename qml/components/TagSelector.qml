@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 Rectangle {
     id: root
-    color: themeRef.backgroundSecondary
+    color: "transparent"
     
     required property QtObject themeRef
     property string selectedTag: ""
@@ -16,32 +16,64 @@ Rectangle {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: themeRef.spacingLg
-        spacing: themeRef.spacingMd
+        spacing: themeRef.spacingLg
         
         // Header
         RowLayout {
             Layout.fillWidth: true
             spacing: themeRef.spacingMd
             
+            // Filter icon
+            Icon {
+                size: themeRef.iconMd
+                source: "resources/icons/filter.svg"
+                color: themeRef.accent
+            }
+            
             Text {
                 text: qsTr("Filters")
-                color: "#ffffff"
-                font.pixelSize: themeRef.fontSizeXl
+                color: themeRef.textPrimary
+                font.pixelSize: themeRef.fontSizeLg
                 font.bold: true
-                font.family: themeRef.fontFamily
+                font.family: themeRef.fontDisplay
+                font.letterSpacing: 1
             }
             
             Item { Layout.fillWidth: true }
             
+            // View toggle (list/grid style)
+            Rectangle {
+                Layout.preferredWidth: themeRef.buttonHeightSm
+                Layout.preferredHeight: themeRef.buttonHeightSm
+                radius: themeRef.radiusSm
+                color: listViewHover.hovered ? themeRef.surfaceHover : "transparent"
+                border.width: listViewHover.hovered ? 1 : 0
+                border.color: themeRef.border
+                
+                property bool listView: false
+                
+                HoverHandler { id: listViewHover }
+                TapHandler { onTapped: parent.listView = !parent.listView }
+                
+                Icon {
+                    anchors.centerIn: parent
+                    size: themeRef.iconSm
+                    source: parent.listView ? "resources/icons/grid.svg" : "resources/icons/list.svg"
+                    color: listViewHover.hovered ? themeRef.accent : themeRef.textSecondary
+                }
+            }
+            
             // Clear filters button
             Rectangle {
-                Layout.preferredWidth: 80
-                Layout.preferredHeight: 32
+                Layout.preferredWidth: resetRow.width + themeRef.spacingMd * 2
+                Layout.preferredHeight: themeRef.buttonHeightSm
                 radius: themeRef.radiusSm
-                color: clearHover.hovered ? themeRef.backgroundHover : "transparent"
+                color: clearHover.hovered ? themeRef.surfaceHover : themeRef.surface
                 border.width: 1
-                border.color: themeRef.border
+                border.color: clearHover.hovered ? themeRef.accent : themeRef.border
                 visible: root.selectedTag.length > 0 || root.selectedApi.length > 0
+                
+                Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
                 
                 HoverHandler { id: clearHover }
                 TapHandler {
@@ -53,30 +85,66 @@ Rectangle {
                     }
                 }
                 
-                Text {
+                Row {
+                    id: resetRow
                     anchors.centerIn: parent
-                    text: qsTr("Reset")
-                    color: "#ffffff"
-                    font.pixelSize: themeRef.fontSizeSm
-                    font.family: themeRef.fontFamily
+                    spacing: themeRef.spacingXs
+                    
+                    Icon {
+                        size: themeRef.iconXs
+                        source: "resources/icons/close.svg"
+                        color: themeRef.textSecondary
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    
+                    Text {
+                        text: qsTr("Reset")
+                        color: themeRef.textSecondary
+                        font.pixelSize: themeRef.fontSizeSm
+                        font.family: themeRef.fontSecondary
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
                 }
             }
         }
         
-        // Separator
-        Rectangle {
+        // Separator with gradient
+        Item {
             Layout.fillWidth: true
             height: 1
-            color: themeRef.border
+            
+            Rectangle {
+                anchors.fill: parent
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: themeRef.accent }
+                    GradientStop { position: 0.3; color: themeRef.border }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+                opacity: 0.5
+            }
         }
         
-        // API filter
-        Text {
-            text: qsTr("Source")
-            color: "#cccccc"
-            font.pixelSize: themeRef.fontSizeSm
-            font.family: themeRef.fontFamily
-            Layout.topMargin: themeRef.spacingSm
+        Item { height: themeRef.spacingXs }
+        
+        // API filter section
+        Row {
+            spacing: themeRef.spacingSm
+            
+            Icon {
+                size: themeRef.iconXs
+                source: "resources/icons/link.svg"
+                color: themeRef.textMuted
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            
+            Text {
+                text: qsTr("Source")
+                color: themeRef.textSecondary
+                font.pixelSize: themeRef.fontSizeSm
+                font.family: themeRef.fontMono
+                font.letterSpacing: 0.5
+            }
         }
         
         Flow {
@@ -88,14 +156,15 @@ Rectangle {
                 
                 delegate: Rectangle {
                     width: chipText.implicitWidth + themeRef.spacingLg
-                    height: 34
-                    radius: themeRef.radiusMd
+                    height: themeRef.buttonHeightSm
+                    radius: themeRef.radiusSm
                     color: root.selectedApi === modelData ? themeRef.accent : 
-                           (chipHover.hovered ? themeRef.backgroundHover : themeRef.backgroundTertiary)
+                           (chipHover.hovered ? themeRef.surfaceHover : themeRef.surface)
+                    border.width: root.selectedApi === modelData ? 0 : 1
+                    border.color: chipHover.hovered ? Qt.rgba(1, 0.88, 0, 0.4) : themeRef.border
                     
-                    Behavior on color {
-                        ColorAnimation { duration: themeRef.animFast }
-                    }
+                    Behavior on color { ColorAnimation { duration: themeRef.animFast } }
+                    Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
                     
                     HoverHandler { id: chipHover }
                     TapHandler {
@@ -114,21 +183,69 @@ Rectangle {
                         id: chipText
                         anchors.centerIn: parent
                         text: modelData
-                        color: root.selectedApi === modelData ? "#0a0a0a" : "#ffffff"
+                        color: root.selectedApi === modelData ? themeRef.textOnAccent : themeRef.textPrimary
                         font.pixelSize: themeRef.fontSizeSm
-                        font.family: themeRef.fontFamily
+                        font.family: themeRef.fontMono
+                        font.bold: root.selectedApi === modelData
                     }
+                    
+                    scale: chipHover.hovered ? 1.02 : 1.0
+                    Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                 }
             }
         }
         
-        // Tag filter
-        Text {
-            text: qsTr("Tags")
-            color: "#cccccc"
-            font.pixelSize: themeRef.fontSizeSm
-            font.family: themeRef.fontFamily
-            Layout.topMargin: themeRef.spacingMd
+        Item { height: themeRef.spacingSm }
+        
+        // Tag filter section
+        Row {
+            spacing: themeRef.spacingSm
+            
+            Icon {
+                size: themeRef.iconXs
+                source: "resources/icons/tag.svg"
+                color: themeRef.textMuted
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            
+            Text {
+                text: qsTr("Tags")
+                color: themeRef.textSecondary
+                font.pixelSize: themeRef.fontSizeSm
+                font.family: themeRef.fontMono
+                font.letterSpacing: 0.5
+            }
+            
+            // Tag count badge
+            Rectangle {
+                width: tagCountRow.width + themeRef.spacingSm
+                height: 20
+                radius: themeRef.radiusXs
+                color: themeRef.accentMuted
+                visible: tagModel.count > 0
+                
+                Row {
+                    id: tagCountRow
+                    anchors.centerIn: parent
+                    spacing: themeRef.spacingXxs
+                    
+                    Icon {
+                        size: 10
+                        source: "resources/icons/hash.svg"
+                        color: themeRef.accent
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    
+                    Text {
+                        id: tagCountText
+                        text: tagModel.count
+                        color: themeRef.accent
+                        font.pixelSize: themeRef.fontSizeXs
+                        font.family: themeRef.fontMono
+                        font.bold: true
+                    }
+                }
+            }
         }
         
         // Tags scroll area
@@ -142,13 +259,13 @@ Rectangle {
                 policy: ScrollBar.AsNeeded
                 
                 background: Rectangle {
-                    implicitWidth: 6
+                    implicitWidth: themeRef.scrollbarWidth
                     color: "transparent"
                 }
                 
                 contentItem: Rectangle {
-                    implicitWidth: 6
-                    radius: 3
+                    implicitWidth: themeRef.scrollbarWidth
+                    radius: themeRef.scrollbarWidth / 2
                     color: parent.hovered ? themeRef.scrollbarHandleHover : themeRef.scrollbarHandle
                 }
             }
@@ -162,14 +279,15 @@ Rectangle {
                     
                     delegate: Rectangle {
                         width: tagChipText.implicitWidth + themeRef.spacingLg
-                        height: 34
-                        radius: themeRef.radiusMd
+                        height: 36
+                        radius: themeRef.radiusSm
                         color: root.selectedTag === model.name ? themeRef.accent : 
-                               (tagChipHover.hovered ? themeRef.backgroundHover : themeRef.backgroundTertiary)
+                               (tagChipHover.hovered ? themeRef.surfaceHover : themeRef.surface)
+                        border.width: root.selectedTag === model.name ? 0 : 1
+                        border.color: tagChipHover.hovered ? Qt.rgba(1, 0.88, 0, 0.4) : themeRef.border
                         
-                        Behavior on color {
-                            ColorAnimation { duration: themeRef.animFast }
-                        }
+                        Behavior on color { ColorAnimation { duration: themeRef.animFast } }
+                        Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
                         
                         HoverHandler { id: tagChipHover }
                         TapHandler {
@@ -188,23 +306,44 @@ Rectangle {
                             id: tagChipText
                             anchors.centerIn: parent
                             text: model.name
-                            color: root.selectedTag === model.name ? "#0a0a0a" : "#ffffff"
+                            color: root.selectedTag === model.name ? themeRef.textOnAccent : themeRef.textPrimary
                             font.pixelSize: themeRef.fontSizeSm
-                            font.family: themeRef.fontFamily
+                            font.family: themeRef.fontMono
+                            font.bold: root.selectedTag === model.name
                         }
+                        
+                        scale: tagChipHover.hovered ? 1.02 : 1.0
+                        Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                     }
                 }
             }
         }
         
-        // Info text
-        Text {
+        // Bottom info
+        Rectangle {
             Layout.fillWidth: true
-            text: qsTr("%1 tags loaded").arg(tagModel.count)
-            color: "#999999"
-            font.pixelSize: themeRef.fontSizeXs
-            font.family: themeRef.fontFamily
-            horizontalAlignment: Text.AlignRight
+            height: 1
+            color: themeRef.border
+            opacity: 0.5
+        }
+        
+        Row {
+            Layout.alignment: Qt.AlignRight
+            spacing: themeRef.spacingXs
+            
+            Text {
+                text: qsTr("Loaded:")
+                color: themeRef.textMuted
+                font.pixelSize: themeRef.fontSizeXs
+                font.family: themeRef.fontMono
+            }
+            
+            Text {
+                text: tagModel.count + " " + qsTr("tags")
+                color: themeRef.textSecondary
+                font.pixelSize: themeRef.fontSizeXs
+                font.family: themeRef.fontMono
+            }
         }
     }
 }

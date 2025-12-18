@@ -11,6 +11,14 @@
         <source>Loading images...</source>
         <translation>Загрузка изображений...</translation>
     </message>
+    <message>
+        <source>Loading...</source>
+        <translation>Загрузка...</translation>
+    </message>
+    <message>
+        <source>Please wait</source>
+        <translation>Пожалуйста, подождите</translation>
+    </message>
 </context>
 <context>
     <name>NavigationBar</name>
@@ -30,6 +38,18 @@
         <source>Collapse</source>
         <translation>Свернуть</translation>
     </message>
+    <message>
+        <source>GALLERY</source>
+        <translation>ГАЛЕРЕЯ</translation>
+    </message>
+    <message>
+        <source>Dark</source>
+        <translation>Тёмная</translation>
+    </message>
+    <message>
+        <source>Light</source>
+        <translation>Светлая</translation>
+    </message>
 </context>
 <context>
     <name>WelcomePage</name>
@@ -48,6 +68,10 @@
     <message>
         <source>Load Images</source>
         <translation>Загрузить</translation>
+    </message>
+    <message>
+        <source>Loading...</source>
+        <translation>Загрузка...</translation>
     </message>
     <message>
         <source>Images</source>
@@ -97,6 +121,10 @@
         <source>Random</source>
         <translation>Случайное</translation>
     </message>
+    <message>
+        <source>IMAGE GALLERY</source>
+        <translation>ГАЛЕРЕЯ ИЗОБРАЖЕНИЙ</translation>
+    </message>
 </context>
 <context>
     <name>GalleryPage</name>
@@ -116,6 +144,30 @@
         <source>Refresh</source>
         <translation>Обновить</translation>
     </message>
+    <message>
+        <source>Small</source>
+        <translation>Маленький</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Средний</translation>
+    </message>
+    <message>
+        <source>Large</source>
+        <translation>Большой</translation>
+    </message>
+    <message>
+        <source>No images yet</source>
+        <translation>Пока нет изображений</translation>
+    </message>
+    <message>
+        <source>Click Refresh to load images from APIs</source>
+        <translation>Нажмите Обновить для загрузки изображений</translation>
+    </message>
+    <message>
+        <source>Load Images</source>
+        <translation>Загрузить изображения</translation>
+    </message>
 </context>
 <context>
     <name>ImageGrid</name>
@@ -126,6 +178,13 @@
     <message>
         <source>Click the refresh button to load images</source>
         <translation>Нажмите кнопку обновления для загрузки изображений</translation>
+    </message>
+</context>
+<context>
+    <name>ImageCard</name>
+    <message>
+        <source>Failed</source>
+        <translation>Ошибка</translation>
     </message>
 </context>
 <context>
@@ -150,6 +209,10 @@
         <source>%1 tags loaded</source>
         <translation>%1 тегов загружено</translation>
     </message>
+    <message>
+        <source>tags</source>
+        <translation>тегов</translation>
+    </message>
 </context>
 <context>
     <name>ApiEditor</name>
@@ -160,6 +223,14 @@
     <message>
         <source>Add API</source>
         <translation>Добавить API</translation>
+    </message>
+    <message>
+        <source>Modify existing source</source>
+        <translation>Изменить существующий источник</translation>
+    </message>
+    <message>
+        <source>Add a new image source</source>
+        <translation>Добавить новый источник изображений</translation>
     </message>
     <message>
         <source>Name</source>
@@ -191,6 +262,10 @@
     <message>
         <source>Settings</source>
         <translation>Настройки</translation>
+    </message>
+    <message>
+        <source>Configure your preferences</source>
+        <translation>Настройте параметры приложения</translation>
     </message>
     <message>
         <source>API Sources</source>
@@ -261,6 +336,22 @@
         <translation>Автоматически воспроизводить GIF анимации</translation>
     </message>
     <message>
+        <source>Slideshow</source>
+        <translation>Слайдшоу</translation>
+    </message>
+    <message>
+        <source>Automatically switch images</source>
+        <translation>Автоматически переключать изображения</translation>
+    </message>
+    <message>
+        <source>Slideshow Interval</source>
+        <translation>Интервал слайдшоу</translation>
+    </message>
+    <message>
+        <source>Time between images (seconds)</source>
+        <translation>Время между изображениями (секунды)</translation>
+    </message>
+    <message>
         <source>Cache</source>
         <translation>Кэш</translation>
     </message>
@@ -269,12 +360,16 @@
         <translation>Управление кэшированными изображениями</translation>
     </message>
     <message>
-        <source>Cached: %1 images</source>
-        <translation>Кэшировано: %1 изображений</translation>
+        <source>Cached:</source>
+        <translation>Кэшировано:</translation>
     </message>
     <message>
-        <source>Total loaded: %1</source>
-        <translation>Всего загружено: %1</translation>
+        <source>images</source>
+        <translation>изображений</translation>
+    </message>
+    <message>
+        <source>Total loaded:</source>
+        <translation>Всего загружено:</translation>
     </message>
     <message>
         <source>Clear cache</source>
@@ -292,16 +387,24 @@
         <translation>Не удалось загрузить изображение</translation>
     </message>
     <message>
-        <source>Cached</source>
-        <translation>В кэше</translation>
-    </message>
-    <message>
-        <source>Loading</source>
-        <translation>Загрузка</translation>
-    </message>
-    <message>
         <source>Select folder to save image</source>
         <translation>Выберите папку для сохранения</translation>
+    </message>
+    <message>
+        <source>Save image</source>
+        <translation>Сохранить изображение</translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation>Выбрать папку</translation>
+    </message>
+    <message>
+        <source>Rotate 90</source>
+        <translation>Повернуть на 90°</translation>
+    </message>
+    <message>
+        <source>Copy URL</source>
+        <translation>Копировать URL</translation>
     </message>
     <message>
         <source>Playing</source>
@@ -312,28 +415,12 @@
         <translation>Пауза</translation>
     </message>
     <message>
-        <source>Slideshow: %1s</source>
-        <translation>Слайдшоу: %1с</translation>
-    </message>
-    <message>
         <source>Slideshow</source>
         <translation>Слайдшоу</translation>
     </message>
     <message>
-        <source>Automatically switch images</source>
-        <translation>Автоматически переключать изображения</translation>
-    </message>
-    <message>
-        <source>Slideshow Interval</source>
-        <translation>Интервал слайдшоу</translation>
-    </message>
-    <message>
-        <source>Time between images (seconds)</source>
-        <translation>Время между изображениями (секунды)</translation>
-    </message>
-    <message>
-        <source>Image Information</source>
-        <translation>Информация об изображении</translation>
+        <source>Image Info</source>
+        <translation>Информация</translation>
     </message>
     <message>
         <source>Resolution</source>
@@ -348,16 +435,8 @@
         <translation>Источник</translation>
     </message>
     <message>
-        <source>Primary Tag</source>
-        <translation>Основной тег</translation>
-    </message>
-    <message>
         <source>Tags</source>
         <translation>Теги</translation>
-    </message>
-    <message>
-        <source>Status</source>
-        <translation>Статус</translation>
     </message>
     <message>
         <source>Cached</source>
@@ -374,6 +453,13 @@
     <message>
         <source>Unknown</source>
         <translation>Неизвестно</translation>
+    </message>
+</context>
+<context>
+    <name>SearchBar</name>
+    <message>
+        <source>Search...</source>
+        <translation>Поиск...</translation>
     </message>
 </context>
 </TS>

@@ -4,11 +4,11 @@ import QtQuick.Layouts
 
 Rectangle {
     id: root
-    height: 48
-    color: themeRef.backgroundTertiary
+    height: themeRef.inputHeight
+    color: themeRef.surface
     radius: themeRef.radiusLg
-    border.width: searchField.activeFocus ? 2 : 0
-    border.color: themeRef.accent
+    border.width: searchField.activeFocus ? 2 : 1
+    border.color: searchField.activeFocus ? themeRef.accent : themeRef.border
     
     required property QtObject themeRef
     property alias text: searchField.text
@@ -17,9 +17,8 @@ Rectangle {
     signal searchRequested(string query)
     signal textChanged(string text)
     
-    Behavior on border.width {
-        NumberAnimation { duration: themeRef.animFast }
-    }
+    Behavior on border.width { NumberAnimation { duration: themeRef.animFast } }
+    Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
     
     RowLayout {
         anchors.fill: parent
@@ -28,16 +27,13 @@ Rectangle {
         spacing: themeRef.spacingMd
         
         // Search icon
-        Image {
-            Layout.preferredWidth: 24
-            Layout.preferredHeight: 24
-            source: "qrc:/qt/qml/picapiApp/resources/icons/search.svg"
-            sourceSize.width: 24
-            sourceSize.height: 24
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-            mipmap: true
-            opacity: 0.8
+        Icon {
+            Layout.preferredWidth: 20
+            Layout.preferredHeight: 20
+            source: "resources/icons/search.svg"
+            color: searchField.activeFocus ? themeRef.accent : themeRef.textMuted
+            
+            Behavior on color { ColorAnimation { duration: themeRef.animFast } }
         }
         
         // Search input
@@ -47,10 +43,10 @@ Rectangle {
             Layout.fillHeight: true
             
             placeholderText: qsTr("Search...")
-            placeholderTextColor: "#999999"
-            color: "#ffffff"
+            placeholderTextColor: themeRef.textMuted
+            color: themeRef.textPrimary
             font.pixelSize: themeRef.fontSizeMd
-            font.family: themeRef.fontFamily
+            font.family: themeRef.fontSecondary
             
             background: Rectangle {
                 color: "transparent"
@@ -64,28 +60,20 @@ Rectangle {
         Rectangle {
             Layout.preferredWidth: 32
             Layout.preferredHeight: 32
-            radius: themeRef.radiusRound
-            color: clearHover.hovered ? themeRef.backgroundHover : "transparent"
+            radius: themeRef.radiusSm
+            color: clearHover.hovered ? themeRef.surfaceHover : "transparent"
             visible: searchField.text.length > 0
             
-            HoverHandler {
-                id: clearHover
-            }
+            HoverHandler { id: clearHover }
+            TapHandler { onTapped: searchField.clear() }
             
-            TapHandler {
-                onTapped: searchField.clear()
-            }
-            
-            Image {
+            Icon {
                 anchors.centerIn: parent
-                width: 16
-                height: 16
-                source: "qrc:/qt/qml/picapiApp/resources/icons/close.svg"
-                sourceSize.width: 16
-                sourceSize.height: 16
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-                opacity: 0.8
+                size: 14
+                source: "resources/icons/close.svg"
+                color: clearHover.hovered ? themeRef.textPrimary : themeRef.textMuted
+                
+                Behavior on color { ColorAnimation { duration: themeRef.animFast } }
             }
         }
     }

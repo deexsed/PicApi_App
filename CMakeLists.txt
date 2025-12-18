@@ -20,6 +20,7 @@ set(SOURCES
     src/models/ImageModel.cpp
     src/models/TagModel.cpp
     src/providers/ImageProvider.cpp
+    src/utils/WindowHelper.cpp
 )
 
 set(HEADERS
@@ -30,6 +31,7 @@ set(HEADERS
     src/models/ImageModel.h
     src/models/TagModel.h
     src/providers/ImageProvider.h
+    src/utils/WindowHelper.h
 )
 
 qt_add_executable(picapiApp
@@ -53,7 +55,11 @@ qt_add_qml_module(picapiApp
         qml/components/NavigationBar.qml
         qml/components/LoadingIndicator.qml
         qml/components/SearchBar.qml
+        qml/components/Icon.qml
         qml/styles/Theme.qml
+        qml/styles/ThemeColors.qml
+        qml/styles/themes/DarkTheme.qml
+        qml/styles/themes/LightTheme.qml
     RESOURCES
         resources/icons/home.svg
         resources/icons/settings.svg
@@ -68,6 +74,65 @@ qt_add_qml_module(picapiApp
         resources/icons/fullscreen.svg
         resources/icons/heart.svg
         resources/icons/filter.svg
+        resources/icons/image.svg
+        resources/icons/warning.svg
+        resources/icons/grid.svg
+        resources/icons/play.svg
+        resources/icons/pause.svg
+        resources/icons/chevron-left.svg
+        resources/icons/chevron-right.svg
+        resources/icons/chevron-up.svg
+        resources/icons/chevron-down.svg
+        resources/icons/info.svg
+        resources/icons/cache.svg
+        resources/icons/language.svg
+        resources/icons/check.svg
+        resources/icons/minus.svg
+        resources/icons/slideshow.svg
+        resources/icons/zoom-in.svg
+        resources/icons/zoom-out.svg
+        resources/icons/save.svg
+        resources/icons/copy.svg
+        resources/icons/external-link.svg
+        resources/icons/folder.svg
+        resources/icons/eye.svg
+        resources/icons/eye-off.svg
+        resources/icons/loader.svg
+        resources/icons/menu.svg
+        resources/icons/more.svg
+        resources/icons/star.svg
+        resources/icons/tag.svg
+        resources/icons/clock.svg
+        resources/icons/calendar.svg
+        resources/icons/link.svg
+        resources/icons/unlink.svg
+        resources/icons/layers.svg
+        resources/icons/layout-grid.svg
+        resources/icons/monitor.svg
+        resources/icons/moon.svg
+        resources/icons/sun.svg
+        resources/icons/palette.svg
+        resources/icons/sliders.svg
+        resources/icons/square.svg
+        resources/icons/circle.svg
+        resources/icons/move.svg
+        resources/icons/rotate.svg
+        resources/icons/skip-back.svg
+        resources/icons/skip-forward.svg
+        resources/icons/volume.svg
+        resources/icons/volume-mute.svg
+        resources/icons/list.svg
+        resources/icons/hash.svg
+        resources/icons/at.svg
+        resources/icons/code.svg
+        resources/icons/terminal.svg
+        resources/icons/file-image.svg
+        resources/icons/image-plus.svg
+        resources/icons/sparkles.svg
+        resources/icons/zap.svg
+        resources/icons/shield.svg
+        resources/icons/lock.svg
+        resources/icons/unlock.svg
 )
 
 set_target_properties(picapiApp PROPERTIES
@@ -82,6 +147,7 @@ target_include_directories(picapiApp PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/managers
     ${CMAKE_CURRENT_SOURCE_DIR}/src/models
     ${CMAKE_CURRENT_SOURCE_DIR}/src/providers
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/utils
 )
 
 target_link_libraries(picapiApp PRIVATE
@@ -90,6 +156,11 @@ target_link_libraries(picapiApp PRIVATE
     Qt6::Network
     Qt6::Concurrent
 )
+
+# Windows-specific libraries for Aero Snap support
+if(WIN32)
+    target_link_libraries(picapiApp PRIVATE dwmapi)
+endif()
 
 # Translations
 set(TRANSLATION_FILES

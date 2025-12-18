@@ -1,6 +1,7 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QtQml>
 #include <QQuickStyle>
 #include <QDir>
 #include <QStandardPaths>
@@ -14,6 +15,7 @@
 #include "models/ImageModel.h"
 #include "models/TagModel.h"
 #include "providers/ImageProvider.h"
+#include "utils/WindowHelper.h"
 
 int main(int argc, char *argv[])
 {
@@ -113,6 +115,9 @@ int main(int argc, char *argv[])
     
     // Create QML engine
     QQmlApplicationEngine engine;
+    
+    // Register WindowHelper for QML
+    qmlRegisterType<WindowHelper>("picapiApp", 1, 0, "WindowHelper");
     
     // Register image provider
     ImageProvider *imageProvider = new ImageProvider(&imageManager);

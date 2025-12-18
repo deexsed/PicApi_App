@@ -29,15 +29,11 @@ Item {
         contentHeight: gridView.height
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        
-        // Faster scrolling
         flickDeceleration: 1500
         maximumFlickVelocity: 4000
-        
-        // Disable horizontal scroll completely
         flickableDirection: Flickable.VerticalFlick
         
-        // Middle mouse button scrolling (like browser)
+        // Middle mouse button scrolling
         property bool middleMouseScrolling: false
         property point middleMouseStartPos: Qt.point(0, 0)
         property real middleMouseStartContentY: 0
@@ -72,19 +68,21 @@ Item {
             // Visual indicator for middle mouse scrolling
             Rectangle {
                 anchors.centerIn: parent
-                width: 40
-                height: 40
-                radius: 20
-                color: Qt.rgba(0, 0, 0, 0.7)
+                width: 48
+                height: 48
+                radius: 24
+                color: themeRef.glass
+                border.width: 1
+                border.color: themeRef.glassBorder
                 visible: flickable.middleMouseScrolling
                 z: 1000
                 
-                Text {
+                Icon {
                     anchors.centerIn: parent
-                    text: flickable.contentY < flickable.middleMouseStartContentY ? "↑" : "↓"
-                    color: "#ffffff"
-                    font.pixelSize: 20
-                    font.bold: true
+                    size: 20
+                    source: flickable.contentY < flickable.middleMouseStartContentY ? 
+                            "resources/icons/chevron-up.svg" : "resources/icons/chevron-down.svg"
+                    color: themeRef.accent
                 }
             }
         }
@@ -93,23 +91,18 @@ Item {
             policy: ScrollBar.AsNeeded
             
             background: Rectangle {
-                implicitWidth: 6
+                implicitWidth: themeRef.scrollbarWidth
                 color: "transparent"
             }
             
             contentItem: Rectangle {
-                implicitWidth: 6
-                radius: 3
+                implicitWidth: themeRef.scrollbarWidth
+                radius: themeRef.scrollbarWidth / 2
                 color: parent.hovered ? themeRef.scrollbarHandleHover : themeRef.scrollbarHandle
                 opacity: parent.active ? 1 : 0.6
                 
-                Behavior on color {
-                    ColorAnimation { duration: themeRef.animFast }
-                }
-                
-                Behavior on opacity {
-                    NumberAnimation { duration: themeRef.animFast }
-                }
+                Behavior on color { ColorAnimation { duration: themeRef.animFast } }
+                Behavior on opacity { NumberAnimation { duration: themeRef.animFast } }
             }
         }
         
@@ -146,50 +139,6 @@ Item {
                         onClicked: root.imageClicked(model.imageId, index)
                         onFavoriteClicked: imageManager.toggleFavorite(model.imageId)
                     }
-                }
-            }
-        }
-        
-        // Empty state
-        Item {
-            anchors.centerIn: parent
-            width: 400
-            height: 300
-            visible: (!gridView.model || gridView.model.count === 0) && !apiManager.isLoading
-            
-            Column {
-                anchors.centerIn: parent
-                spacing: themeRef.spacingXl
-                
-                // Animated emoji
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "✨"
-                    color: "#999999"
-                    font.pixelSize: 64
-                    
-                    SequentialAnimation on scale {
-                        loops: Animation.Infinite
-                        NumberAnimation { to: 1.1; duration: 1000; easing.type: Easing.InOutQuad }
-                        NumberAnimation { to: 1.0; duration: 1000; easing.type: Easing.InOutQuad }
-                    }
-                }
-                
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("No images yet")
-                    color: "#ffffff"
-                    font.pixelSize: themeRef.fontSizeXl
-                    font.bold: true
-                    font.family: themeRef.fontFamily
-                }
-                
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("Click the refresh button to load images")
-                    color: "#cccccc"
-                    font.pixelSize: themeRef.fontSizeMd
-                    font.family: themeRef.fontFamily
                 }
             }
         }
