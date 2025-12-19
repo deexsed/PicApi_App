@@ -161,6 +161,42 @@
         <source>Surprise me with something</source>
         <translation>Surprise me with something</translation>
     </message>
+    <message>
+        <source>Discover beautiful anime artwork from multiple sources. Browse, search, and organize your favorite images.</source>
+        <translation>Discover beautiful anime artwork from multiple sources. Browse, search, and organize your favorite images.</translation>
+    </message>
+    <message>
+        <source>Features</source>
+        <translation>Features</translation>
+    </message>
+    <message>
+        <source>Multiple APIs</source>
+        <translation>Multiple APIs</translation>
+    </message>
+    <message>
+        <source>Connect to various image sources</source>
+        <translation>Connect to various image sources</translation>
+    </message>
+    <message>
+        <source>Smart Search</source>
+        <translation>Smart Search</translation>
+    </message>
+    <message>
+        <source>Find images by tags and filters</source>
+        <translation>Find images by tags and filters</translation>
+    </message>
+    <message>
+        <source>Save your favorite images</source>
+        <translation>Save your favorite images</translation>
+    </message>
+    <message>
+        <source>Track your viewing history</source>
+        <translation>Track your viewing history</translation>
+    </message>
+    <message>
+        <source>Connected APIs</source>
+        <translation>Connected APIs</translation>
+    </message>
 </context>
 <context>
     <name>HistoryPage</name>

@@ -24,10 +24,10 @@ public:
     explicit ImageManager(QObject *parent = nullptr);
     ~ImageManager() override = default;
     
-    int cachedCount() const { return m_cachedImages.count(); }
-    int totalCount() const { return m_images.size(); }
-    bool isDownloading() const { return m_isDownloading; }
-    double downloadProgress() const { return m_downloadProgress; }
+    int cachedCount() const;
+    int totalCount() const;
+    bool isDownloading() const;
+    double downloadProgress() const;
     
     Q_INVOKABLE void downloadImage(const QString &imageId);
     Q_INVOKABLE void downloadAllPending();
@@ -106,6 +106,7 @@ private:
     QStringList m_downloadQueue;  // Queue of images waiting to be downloaded
     
     mutable QMutex m_mutex;
+    mutable QMutex m_stateMutex;  // Separate mutex for state variables
     bool m_isDownloading = false;
     double m_downloadProgress = 0.0;
     int m_completedDownloads = 0;

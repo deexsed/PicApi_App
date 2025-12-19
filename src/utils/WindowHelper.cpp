@@ -88,7 +88,9 @@ void WindowHelper::enableAeroSnap()
     }
     
     // Get window handle - проверяем валидность окна
-    HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
+    WId wid = m_window->winId();
+    if (wid == 0) return;
+    HWND hwnd = reinterpret_cast<HWND>(wid);
     if (!hwnd || !IsWindow(hwnd)) return;
     
     // Enable shadow and DWM effects
@@ -122,7 +124,9 @@ void WindowHelper::toggleMaximize()
 #ifdef Q_OS_WIN
     if (!m_window) return;
     
-    HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
+    WId wid = m_window->winId();
+    if (wid == 0) return;
+    HWND hwnd = reinterpret_cast<HWND>(wid);
     if (!hwnd || !IsWindow(hwnd)) return;
     
     WINDOWPLACEMENT wp;
@@ -152,7 +156,9 @@ bool WindowHelper::isMaximized() const
 #ifdef Q_OS_WIN
     if (!m_window) return false;
     
-    HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
+    WId wid = m_window->winId();
+    if (wid == 0) return false;
+    HWND hwnd = reinterpret_cast<HWND>(wid);
     if (!hwnd || !IsWindow(hwnd)) return false;
     
     WINDOWPLACEMENT wp;
@@ -174,7 +180,9 @@ bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message,
         return false;
     
     MSG* msg = static_cast<MSG*>(message);
-    HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
+    WId wid = m_window->winId();
+    if (wid == 0) return false;
+    HWND hwnd = reinterpret_cast<HWND>(wid);
     
     // Проверяем валидность окна перед обработкой событий
     if (!hwnd || !IsWindow(hwnd))

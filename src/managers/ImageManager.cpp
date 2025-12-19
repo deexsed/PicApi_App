@@ -35,16 +35,17 @@ ImageManager::ImageManager(QObject *parent)
 
 void ImageManager::addImage(const ImageInfo &info)
 {
-    // Check for duplicates
-    if (isDuplicate(info.url)) {
+    QMutexLocker locker(&m_mutex);
+    
+    // Check for duplicates (mutex already locked)
+    QByteArray hash = QCryptographicHash::hash(info.url.toUtf8(), QCryptographicHash::Sha256);
+    QString hashStr = QString(hash.toHex());
+    if (m_urlHashes.contains(hashStr)) {
         return;
     }
     
-    QMutexLocker locker(&m_mutex);
-    
     // Add URL hash for duplicate detection
-    QByteArray hash = QCryptographicHash::hash(info.url.toUtf8(), QCryptographicHash::Sha256);
-    m_urlHashes.insert(QString(hash.toHex()));
+    m_urlHashes.insert(hashStr);
     
     m_images.append(info);
     
@@ -72,8 +73,8 @@ void ImageManager::addImage(const ImageInfo &info)
 
 bool ImageManager::isDuplicate(const QString &url) const
 {
-    QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256);
     QMutexLocker locker(&m_mutex);
+    QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256);
     return m_urlHashes.contains(QString(hash.toHex()));
 }
 
@@ -321,11 +322,10 @@ void ImageManager::onDownloadFinished(QNetworkReply *reply)
         if (reader.canRead()) {
             // Save to cache
             if (saveToCache(imageId, data)) {
-                // Enforce memory limits before adding
-                enforceMemoryLimits();
-                
                 // Track size before adding
                 QMutexLocker locker(&m_mutex);
+                
+                // Enforce memory limits before adding (mutex already locked)
                 qint64 dataSize = data.size();
                 
                 // Проверить, не превысит ли добавление лимит
@@ -339,6 +339,9 @@ void ImageManager::onDownloadFinished(QNetworkReply *reply)
                         m_memoryCacheSize -= oldSize;
                     }
                 }
+                
+                // Enforce memory limits (mutex already locked)
+                enforceMemoryLimits();
                 
                 // Also keep in memory cache
                 QByteArray *imageData = new QByteArray(data);
@@ -397,18 +400,46 @@ void ImageManager::onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
 
 void ImageManager::setIsDownloading(bool downloading)
 {
+    QMutexLocker locker(&m_stateMutex);
     if (m_isDownloading != downloading) {
         m_isDownloading = downloading;
+        locker.unlock();
         emit isDownloadingChanged();
     }
 }
 
 void ImageManager::setDownloadProgress(double progress)
 {
+    QMutexLocker locker(&m_stateMutex);
     if (qAbs(m_downloadProgress - progress) > 0.001) {
         m_downloadProgress = progress;
+        locker.unlock();
         emit downloadProgressChanged();
     }
+}
+
+int ImageManager::cachedCount() const
+{
+    QMutexLocker locker(&m_mutex);
+    return m_cachedImages.count();
+}
+
+int ImageManager::totalCount() const
+{
+    QMutexLocker locker(&m_mutex);
+    return m_images.size();
+}
+
+bool ImageManager::isDownloading() const
+{
+    QMutexLocker locker(&m_stateMutex);
+    return m_isDownloading;
+}
+
+double ImageManager::downloadProgress() const
+{
+    QMutexLocker locker(&m_stateMutex);
+    return m_downloadProgress;
 }
 
 bool ImageManager::saveToCache(const QString &imageId, const QByteArray &data)
@@ -741,8 +772,7 @@ void ImageManager::loadCachedImages()
 
 void ImageManager::enforceMemoryLimits()
 {
-    QMutexLocker locker(&m_mutex);
-    
+    // NOTE: This method assumes m_mutex is already locked by the caller
     // Если размер кэша превышает лимит, удаляем самые старые изображения
     while (m_memoryCacheSize > MAX_MEMORY_CACHE_SIZE && !m_imageSizes.isEmpty()) {
         // Найти самое старое изображение (первое в списке, которое есть в кэше)

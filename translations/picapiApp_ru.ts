@@ -129,6 +129,42 @@
         <source>IMAGE GALLERY</source>
         <translation>ГАЛЕРЕЯ ИЗОБРАЖЕНИЙ</translation>
     </message>
+    <message>
+        <source>Discover beautiful anime artwork from multiple sources. Browse, search, and organize your favorite images.</source>
+        <translation>Откройте для себя красивые аниме-арты из разных источников. Просматривайте, ищите и организуйте свои любимые изображения.</translation>
+    </message>
+    <message>
+        <source>Features</source>
+        <translation>Возможности</translation>
+    </message>
+    <message>
+        <source>Multiple APIs</source>
+        <translation>Несколько API</translation>
+    </message>
+    <message>
+        <source>Connect to various image sources</source>
+        <translation>Подключение к различным источникам изображений</translation>
+    </message>
+    <message>
+        <source>Smart Search</source>
+        <translation>Умный поиск</translation>
+    </message>
+    <message>
+        <source>Find images by tags and filters</source>
+        <translation>Поиск изображений по тегам и фильтрам</translation>
+    </message>
+    <message>
+        <source>Save your favorite images</source>
+        <translation>Сохраняйте свои любимые изображения</translation>
+    </message>
+    <message>
+        <source>Track your viewing history</source>
+        <translation>Отслеживайте историю просмотра</translation>
+    </message>
+    <message>
+        <source>Connected APIs</source>
+        <translation>Подключенные API</translation>
+    </message>
 </context>
 <context>
     <name>HistoryPage</name>

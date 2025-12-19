@@ -119,6 +119,16 @@ ApplicationWindow {
         color: theme.glass
         z: theme.zMax
         
+        // Shadow effect
+        layer.enabled: true
+        layer.effect: MultiEffect {
+            shadowEnabled: true
+            shadowColor: theme.shadowColor
+            shadowBlur: theme.shadowSm.blur
+            shadowOpacity: theme.shadowSm.opacity * theme.shadowOpacity
+            shadowVerticalOffset: theme.shadowSm.y
+        }
+        
         // Bottom border with gradient
         Rectangle {
             anchors.left: parent.left
@@ -133,7 +143,7 @@ ApplicationWindow {
                 GradientStop { position: 0.85; color: theme.border }
                 GradientStop { position: 1.0; color: theme.border }
             }
-            opacity: 0.5
+            opacity: theme.overlayOpacity * 0.5
         }
         
         // Drag area - startSystemMove handles Aero Snap automatically
@@ -164,8 +174,17 @@ ApplicationWindow {
                 
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: theme.accent }
+                    GradientStop { position: 0.0; color: theme.gradientPrimaryStart }
                     GradientStop { position: 1.0; color: theme.gradientPrimaryEnd }
+                }
+                
+                // Glow effect
+                layer.enabled: true
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    shadowColor: theme.shadowAccent
+                    shadowBlur: theme.shadowGlow.blur * 0.3
+                    shadowOpacity: theme.shadowGlow.opacity * 0.5
                 }
                 
                 Text {
@@ -173,7 +192,7 @@ ApplicationWindow {
                     text: "P"
                     color: theme.textOnAccent
                     font.pixelSize: theme.fontSizeSm
-                    font.bold: true
+                    font.weight: theme.fontWeightBold
                     font.family: theme.fontDisplay
                 }
             }
@@ -183,19 +202,21 @@ ApplicationWindow {
                 text: "PICAPI"
                 color: theme.textPrimary
                 font.pixelSize: theme.fontSizeSm
-                font.bold: true
+                font.weight: theme.fontWeightBold
                 font.family: theme.fontDisplay
-                font.letterSpacing: 2
+                font.letterSpacing: theme.trackingWide * 8
             }
             
             // Version badge
             Rectangle {
                 Layout.preferredWidth: versionText.width + theme.spacingSm * 2
-                Layout.preferredHeight: theme.iconSm + 2
+                Layout.preferredHeight: theme.iconSm + theme.spacingXxs
                 radius: theme.radiusXs
                 color: theme.surface
                 border.width: 1
-                border.color: theme.border
+                border.color: theme.surfaceBorder
+                
+                opacity: 0.8
                 
                 Text {
                     id: versionText
@@ -209,9 +230,9 @@ ApplicationWindow {
             
             Item { Layout.fillWidth: true }
             
-            Item { Layout.preferredWidth: theme.spacingMd }
+            Item { Layout.preferredWidth: theme.spacingLg }
             
-            // Window controls - standard Windows style (instant color change, no animation)
+            // Window controls - standard Windows style
             Row {
                 spacing: 0
                 
@@ -219,7 +240,11 @@ ApplicationWindow {
                 Rectangle {
                     width: theme.windowControlWidth
                     height: theme.titleBarHeight
-                    color: minHover.hovered ? theme.surfaceHover : "transparent"
+                    color: minHover.hovered ? theme.backgroundHover : "transparent"
+                    
+                    Behavior on color {
+                        ColorAnimation { duration: theme.animInstant }
+                    }
                     
                     HoverHandler { id: minHover }
                     TapHandler { onTapped: root.showMinimized() }
@@ -236,7 +261,11 @@ ApplicationWindow {
                 Rectangle {
                     width: theme.windowControlWidth
                     height: theme.titleBarHeight
-                    color: maxHover.hovered ? theme.surfaceHover : "transparent"
+                    color: maxHover.hovered ? theme.backgroundHover : "transparent"
+                    
+                    Behavior on color {
+                        ColorAnimation { duration: theme.animInstant }
+                    }
                     
                     HoverHandler { id: maxHover }
                     TapHandler { onTapped: root.toggleMaximize() }
@@ -257,7 +286,7 @@ ApplicationWindow {
                         
                         // Two overlapping squares for maximized state
                         Rectangle {
-                            x: 2
+                            x: theme.spacingXxs
                             y: 0
                             width: theme.spacingSm
                             height: theme.spacingSm
@@ -266,13 +295,13 @@ ApplicationWindow {
                             border.color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
                             visible: root.isMaximized
                         }
-                            Rectangle {
+                        Rectangle {
                             x: 0
-                            y: 2
+                            y: theme.spacingXxs
                             width: theme.spacingSm
                             height: theme.spacingSm
                             color: theme.glass
-                                border.width: 1
+                            border.width: 1
                             border.color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
                             visible: root.isMaximized
                         }
@@ -284,6 +313,10 @@ ApplicationWindow {
                     width: theme.windowControlWidth
                     height: theme.titleBarHeight
                     color: closeHover.hovered ? theme.closeButtonHover : "transparent"
+                    
+                    Behavior on color {
+                        ColorAnimation { duration: theme.animInstant }
+                    }
                     
                     HoverHandler { id: closeHover }
                     TapHandler { onTapped: root.close() }
@@ -300,6 +333,10 @@ ApplicationWindow {
                             height: 1
                             rotation: 45
                             color: closeHover.hovered ? theme.closeButtonIcon : theme.textSecondary
+                            
+                            Behavior on color {
+                                ColorAnimation { duration: theme.animInstant }
+                            }
                         }
                         Rectangle {
                             anchors.centerIn: parent
@@ -307,6 +344,10 @@ ApplicationWindow {
                             height: 1
                             rotation: -45
                             color: closeHover.hovered ? theme.closeButtonIcon : theme.textSecondary
+                            
+                            Behavior on color {
+                                ColorAnimation { duration: theme.animInstant }
+                            }
                         }
                     }
                 }
@@ -345,14 +386,39 @@ ApplicationWindow {
         Item {
             id: mainContent
             anchors.left: parent.left
-            anchors.leftMargin: navBar.width
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             clip: true
             
-            Behavior on anchors.leftMargin {
-                NumberAnimation { duration: theme.animNormal; easing.type: Easing.OutCubic }
+            // Промежуточное свойство для синхронизированной анимации
+            property real contentLeftMargin: navBar.expanded ? theme.navBarWidthExpanded : theme.navBarWidth
+            
+            anchors.leftMargin: contentLeftMargin
+            
+            // Синхронизированная анимация - запускается одновременно с изменением expanded
+            // Используем PropertyAnimation напрямую для точной синхронизации
+            Connections {
+                target: navBar
+                function onExpandedChanged() {
+                    // Запускаем анимацию одновременно с изменением expanded
+                    // Используем те же параметры, что и в NavigationBar
+                    marginAnim.to = navBar.expanded ? theme.navBarWidthExpanded : theme.navBarWidth
+                    marginAnim.start()
+                }
+            }
+            
+            PropertyAnimation {
+                id: marginAnim
+                target: mainContent
+                property: "contentLeftMargin"
+                duration: theme.animNormal
+                easing.type: theme.easingSmooth
+            }
+            
+            // Инициализация при загрузке
+            Component.onCompleted: {
+                contentLeftMargin = navBar.expanded ? theme.navBarWidthExpanded : theme.navBarWidth
             }
             
             StackLayout {
@@ -424,7 +490,10 @@ ApplicationWindow {
         z: theme.zMax + theme.zMax
         
         Behavior on opacity {
-            NumberAnimation { duration: theme.animNormal }
+            NumberAnimation { 
+                duration: theme.animNormal
+                easing.type: theme.easingSmooth
+            }
         }
         
         Column {
@@ -456,8 +525,16 @@ ApplicationWindow {
                     SequentialAnimation on scale {
                         loops: Animation.Infinite
                         running: loadingOverlay.visible
-                        NumberAnimation { to: 1.2; duration: theme.animVerySlow * 2; easing.type: Easing.InOutSine }
-                        NumberAnimation { to: 1.0; duration: theme.animVerySlow * 2; easing.type: Easing.InOutSine }
+                        NumberAnimation { 
+                            to: 1.2
+                            duration: theme.animVerySlow * 2
+                            easing.type: Easing.InOutSine
+                        }
+                        NumberAnimation { 
+                            to: 1.0
+                            duration: theme.animVerySlow * 2
+                            easing.type: Easing.InOutSine
+                        }
                     }
                 }
                 
@@ -469,7 +546,7 @@ ApplicationWindow {
                     
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: theme.accent }
+                        GradientStop { position: 0.0; color: theme.gradientPrimaryStart }
                         GradientStop { position: 1.0; color: theme.gradientPrimaryEnd }
                     }
                     
@@ -478,7 +555,7 @@ ApplicationWindow {
                         text: "P"
                         color: theme.textOnAccent
                         font.pixelSize: theme.fontSize4xl
-                        font.bold: true
+                        font.weight: theme.fontWeightBold
                         font.family: theme.fontDisplay
                     }
                 }
@@ -495,11 +572,11 @@ ApplicationWindow {
                 spacing: theme.spacingXs
                 anchors.horizontalCenter: parent.horizontalCenter
                 
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: qsTr("Loading images...")
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: qsTr("Loading images...")
                     color: theme.textPrimary
-                font.pixelSize: theme.fontSizeLg
+                    font.pixelSize: theme.fontSizeLg
                     font.family: theme.fontSecondary
                 }
                 
@@ -563,7 +640,12 @@ ApplicationWindow {
     // Timer for auto-scanning tags
     Timer {
         id: autoScanTagsTimer
-        interval: settingsManager.autoScanTagsInterval * 60 * 60 * 1000 // hours to ms
+        readonly property int msPerSecond: 1000
+        readonly property int secondsPerMinute: 60
+        readonly property int minutesPerHour: 60
+        readonly property int msPerHour: msPerSecond * secondsPerMinute * minutesPerHour
+        
+        interval: settingsManager.autoScanTagsInterval * msPerHour
         repeat: true
         running: settingsManager.autoScanTags
         onTriggered: {
@@ -574,11 +656,16 @@ ApplicationWindow {
     // Function to scan tags for all supported APIs
     function scanAllApiTags() {
         var providers = settingsManager.getAllProviders()
+        var msPerSecond = 1000
+        var secondsPerMinute = 60
+        var minutesPerHour = 60
+        var msPerHour = msPerSecond * secondsPerMinute * minutesPerHour
+        
         for (var i = 0; i < providers.length; i++) {
             var p = providers[i]
             if (apiManager.supportsTagsFetch(p.apiId)) {
                 var lastScan = settingsManager.lastTagsScanTime(p.apiId)
-                var intervalMs = settingsManager.autoScanTagsInterval * 60 * 60 * 1000
+                var intervalMs = settingsManager.autoScanTagsInterval * msPerHour
                 // Only scan if enough time has passed
                 if (Date.now() - lastScan > intervalMs) {
                     apiManager.fetchTags(p.apiId)

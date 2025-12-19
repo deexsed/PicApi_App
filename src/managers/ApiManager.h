@@ -184,6 +184,16 @@ private:
     void setErrorMessage(const QString &error);
     
     /**
+     * Шифрование пароля для безопасного хранения
+     */
+    QByteArray encryptPassword(const QString &password) const;
+    
+    /**
+     * Дешифрование пароля
+     */
+    QString decryptPassword(const QByteArray &encrypted) const;
+    
+    /**
      * Универсальный метод запроса к любому API
      */
     void fetchFromProvider(const QString &apiId, const QString &category, bool nsfw);

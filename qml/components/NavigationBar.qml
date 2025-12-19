@@ -15,7 +15,10 @@ Rectangle {
     signal navigate(int index)
     
     Behavior on width {
-        NumberAnimation { duration: themeRef.animNormal; easing.type: Easing.OutCubic }
+        NumberAnimation { 
+            duration: themeRef.animNormal
+            easing.type: themeRef.easingSmooth
+        }
     }
     
     // Background with glass effect
@@ -172,8 +175,15 @@ Rectangle {
                     color: themeToggleHover.hovered ? themeRef.accent : themeRef.textSecondary
                     anchors.verticalCenter: parent.verticalCenter
                     
-                    rotation: themeRef.isDark ? 0 : 180
-                    Behavior on rotation { NumberAnimation { duration: themeRef.animMedium; easing.type: Easing.OutBack } }
+                    // Плавная анимация переключения между иконками
+                    rotation: 0
+                    scale: themeToggleHover.hovered ? 1.1 : 1.0
+                    Behavior on scale { 
+                        NumberAnimation { 
+                            duration: themeRef.animFast
+                            easing.type: themeRef.easingSmooth
+                        }
+                    }
                 }
                 
                 Text {
@@ -273,7 +283,10 @@ Rectangle {
             }
             
             Behavior on width {
-                NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic }
+                NumberAnimation { 
+                    duration: themeRef.animNormal
+                    easing.type: themeRef.easingSmooth
+                }
             }
         }
         

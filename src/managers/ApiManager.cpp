@@ -456,17 +456,35 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
     }
     
     QByteArray data = reply->readAll();
+    
+    // Проверяем, что данные не пустые
+    if (data.isEmpty()) {
+        setErrorMessage(QString("Empty response from %1").arg(reqInfo.apiId));
+        emit requestFinished();
+        return;
+    }
+    
     QJsonParseError parseError;
     QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
     
     if (parseError.error != QJsonParseError::NoError) {
-        setErrorMessage(QString("JSON parse error (%1): %2").arg(reqInfo.apiId, parseError.errorString()));
+        setErrorMessage(QString("JSON parse error (%1): %2 at position %3")
+                        .arg(reqInfo.apiId, parseError.errorString())
+                        .arg(parseError.offset));
+        emit requestFinished();
+        return;
+    }
+    
+    // Проверяем, что документ не пустой
+    if (doc.isNull() || (doc.isObject() && doc.object().isEmpty() && !doc.isArray())) {
+        setErrorMessage(QString("Empty JSON document from %1").arg(reqInfo.apiId));
         emit requestFinished();
         return;
     }
     
     const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(reqInfo.apiId);
     if (!provider) {
+        setErrorMessage(QString("Unknown provider: %1").arg(reqInfo.apiId));
         emit requestFinished();
         return;
     }
@@ -662,16 +680,25 @@ bool ApiManager::isValidImageUrl(const QString &url)
     QString scheme = qurl.scheme().toLower();
     if (scheme != "http" && scheme != "https") return false;
     
-    // Проверяем расширение
+    // Проверяем, что URL имеет host
+    if (qurl.host().isEmpty()) return false;
+    
+    // Проверяем расширение (если есть)
     QString path = qurl.path().toLower();
-    QStringList validExtensions = {".jpg", ".jpeg", ".png", ".gif", ".webp"};
+    QStringList validExtensions = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg"};
     
     for (const QString &ext : validExtensions) {
         if (path.endsWith(ext)) return true;
     }
     
     // Некоторые API возвращают URL без расширения, но это валидные изображения
-    return true;
+    // Проверяем наличие пути (хотя бы "/" или параметры запроса)
+    if (!path.isEmpty() || !qurl.query().isEmpty()) {
+        return true;
+    }
+    
+    // Если нет пути и нет query - вероятно невалидный URL для изображения
+    return false;
 }
 
 // ========== Управление API ключами ==========
@@ -723,7 +750,13 @@ QString ApiManager::getPassword(const QString &apiId) const
     if (!provider || provider->auth.passwordSettingsKey.isEmpty()) return QString();
     
     QSettings settings;
-    return settings.value(provider->auth.passwordSettingsKey).toString();
+    QByteArray encrypted = settings.value(provider->auth.passwordSettingsKey).toByteArray();
+    
+    if (encrypted.isEmpty()) {
+        return QString();
+    }
+    
+    return decryptPassword(encrypted);
 }
 
 void ApiManager::setPassword(const QString &apiId, const QString &password)
@@ -732,7 +765,54 @@ void ApiManager::setPassword(const QString &apiId, const QString &password)
     if (!provider || provider->auth.passwordSettingsKey.isEmpty()) return;
     
     QSettings settings;
-    settings.setValue(provider->auth.passwordSettingsKey, password);
+    if (password.isEmpty()) {
+        settings.remove(provider->auth.passwordSettingsKey);
+    } else {
+        QByteArray encrypted = encryptPassword(password);
+        settings.setValue(provider->auth.passwordSettingsKey, encrypted);
+    }
+}
+
+QByteArray ApiManager::encryptPassword(const QString &password) const
+{
+    // Простое XOR шифрование с ключом на основе имени приложения
+    // В продакшене лучше использовать QKeychain или более сильное шифрование
+    QByteArray data = password.toUtf8();
+    QByteArray key = QCryptographicHash::hash(
+        QByteArray("PicAPI_SecretKey_2024"), 
+        QCryptographicHash::Sha256
+    );
+    
+    QByteArray encrypted;
+    encrypted.resize(data.size());
+    
+    for (int i = 0; i < data.size(); ++i) {
+        encrypted[i] = data[i] ^ key[i % key.size()];
+    }
+    
+    // Кодируем в Base64 для безопасного хранения
+    return encrypted.toBase64();
+}
+
+QString ApiManager::decryptPassword(const QByteArray &encrypted) const
+{
+    // Декодируем из Base64
+    QByteArray data = QByteArray::fromBase64(encrypted);
+    
+    // XOR дешифрование
+    QByteArray key = QCryptographicHash::hash(
+        QByteArray("PicAPI_SecretKey_2024"), 
+        QCryptographicHash::Sha256
+    );
+    
+    QByteArray decrypted;
+    decrypted.resize(data.size());
+    
+    for (int i = 0; i < data.size(); ++i) {
+        decrypted[i] = data[i] ^ key[i % key.size()];
+    }
+    
+    return QString::fromUtf8(decrypted);
 }
 
 bool ApiManager::hasValidCredentials(const QString &apiId) const

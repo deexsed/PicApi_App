@@ -39,7 +39,7 @@ int main(int argc, char *argv[])
     // Setup translations
     QTranslator *translator = new QTranslator(&app);
     
-    // Function to load translation
+    // Function to load translation (reusable)
     auto loadTranslation = [&app, translator](const QString &lang) -> bool {
         app.removeTranslator(translator);
         
@@ -118,7 +118,9 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     
     // Set custom network access manager factory for User-Agent headers
-    engine.setNetworkAccessManagerFactory(new NetworkAccessManagerFactory());
+    // QQmlApplicationEngine takes ownership of the factory
+    auto *factory = new NetworkAccessManagerFactory();
+    engine.setNetworkAccessManagerFactory(factory);
     
     // Register WindowHelper for QML
     qmlRegisterType<WindowHelper>("picapiApp", 1, 0, "WindowHelper");
@@ -146,29 +148,8 @@ int main(int argc, char *argv[])
     
     // Connect language change to retranslate
     QObject::connect(&settingsManager, &SettingsManager::languageChanged, 
-                     [&app, &engine, translator](const QString &lang) {
-        app.removeTranslator(translator);
-        
-        if (lang == "auto") {
-            const QStringList uiLanguages = QLocale::system().uiLanguages();
-            for (const QString &locale : uiLanguages) {
-                const QString baseName = "picapiApp_" + QLocale(locale).name();
-                if (translator->load(":/i18n/" + baseName)) {
-                    app.installTranslator(translator);
-                    break;
-                }
-            }
-            if (!translator->isEmpty()) {
-                // Already loaded
-            } else if (translator->load(":/i18n/picapiApp_ru")) {
-                app.installTranslator(translator);
-            }
-        } else {
-            const QString baseName = "picapiApp_" + lang;
-            if (translator->load(":/i18n/" + baseName)) {
-                app.installTranslator(translator);
-            }
-        }
+                     [&app, &engine, translator, loadTranslation](const QString &lang) {
+        loadTranslation(lang);
         engine.retranslate();
     });
     
