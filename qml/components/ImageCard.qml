@@ -112,7 +112,11 @@ Item {
     Image {
         id: staticImage
         anchors.fill: parent
-                source: (!root.isGif || !settingsManager.autoplayGif) ? (root.thumbnailUrl || root.imageUrl) : ""
+                // Используем кэшированный провайдер для оптимизации
+                // ImageProvider сам определит приоритет: временный кэш -> постоянный кэш -> сеть
+                // Если кэшированный провайдер не может загрузить, используем оригинальный URL как fallback
+                source: (!root.isGif || !settingsManager.autoplayGif) ? 
+                        (root.thumbnailUrl || root.imageUrl) : ""
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true
@@ -139,7 +143,21 @@ Item {
     AnimatedImage {
         id: animatedImage
         anchors.fill: parent
-        source: (root.isGif && settingsManager.autoplayGif) ? root.imageUrl : ""
+        // Для GIF используем локальный путь из временного кэша, если есть, иначе оригинальный URL
+        // AnimatedImage не поддерживает image:// провайдеры, но поддерживает локальные файлы
+        source: {
+            if (!root.isGif || !settingsManager.autoplayGif) {
+                return ""
+            }
+            // Сначала пробуем локальный путь из временного кэша
+            var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
+            if (localPath && localPath.length > 0) {
+                // Преобразуем путь в file:// URL для QML
+                return "file:///" + localPath.replace(/\\/g, "/")
+            }
+            // Fallback на оригинальный URL
+            return root.imageUrl
+        }
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true

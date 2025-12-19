@@ -1,10 +1,13 @@
 #include "ImageManager.h"
+#include "CacheManager.h"
+#include "LockManager.h"
 #include <QStandardPaths>
 #include <QDir>
 #include <QFile>
 #include <QCryptographicHash>
 #include <QMutexLocker>
 #include <QImageReader>
+#include <QImageWriter>
 #include <QBuffer>
 #include <QSettings>
 #include <QDateTime>
@@ -12,34 +15,82 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTimer>
+#include <algorithm>
 
 ImageManager::ImageManager(QObject *parent)
     : QObject(parent)
     , m_networkManager(std::make_unique<QNetworkAccessManager>(this))
-    , m_cachedImages(100)  // Cache up to 100 images in memory (by count)
     , m_cleanupTimer(new QTimer(this))
 {
     connect(m_networkManager.get(), &QNetworkAccessManager::finished,
             this, &ImageManager::onDownloadFinished);
     
     // Настроить таймер для периодической очистки старых изображений
-    m_cleanupTimer->setInterval(5 * 60 * 1000);  // Каждые 5 минут
+    // Увеличено до 10 минут для баланса между очисткой и производительностью
+    m_cleanupTimer->setInterval(10 * 60 * 1000);  // Каждые 10 минут
     m_cleanupTimer->setSingleShot(false);
     connect(m_cleanupTimer, &QTimer::timeout, this, &ImageManager::cleanupOldImages);
     m_cleanupTimer->start();
     
+    // Принудительная очистка памяти каждые 5 минут
+    QTimer *forceCleanupTimer = new QTimer(this);
+    forceCleanupTimer->setInterval(5 * 60 * 1000);  // Каждые 5 минут
+    forceCleanupTimer->setSingleShot(false);
+    connect(forceCleanupTimer, &QTimer::timeout, this, [this]() {
+        QMutexLocker locker(getMutex());
+        // Очистить старые изображения из списка
+        if (m_images.size() > MAX_IMAGES_IN_MEMORY * 0.8) {
+            int removeCount = m_images.size() - static_cast<int>(MAX_IMAGES_IN_MEMORY * 0.7);
+            if (removeCount > 0) {
+                // Удалить самые старые (первые в списке), которые не в избранном
+                QList<int> toRemove;
+                for (int i = 0; i < m_images.size() && toRemove.size() < removeCount; ++i) {
+                    const ImageInfo &img = m_images.at(i);
+                    if (!m_favorites.contains(img.id) && !m_history.contains(img.id)) {
+                        toRemove.append(i);
+                    }
+                }
+                // Удалить в обратном порядке
+                std::sort(toRemove.begin(), toRemove.end());
+                std::reverse(toRemove.begin(), toRemove.end());
+                for (int idx : toRemove) {
+                    const ImageInfo &img = m_images.at(idx);
+                    QString hashStr = img.urlHash.isEmpty() 
+                        ? QString(QCryptographicHash::hash(img.url.toUtf8(), QCryptographicHash::Sha256).toHex())
+                        : img.urlHash;
+                    m_urlHashes.remove(hashStr);
+                    m_imageIndexMap.remove(img.id);
+                    m_images.removeAt(idx);
+                }
+                // Пересоздать индекс
+                m_imageIndexMap.clear();
+                for (int i = 0; i < m_images.size(); ++i) {
+                    m_imageIndexMap[m_images.at(i).id] = i;
+                }
+            }
+        }
+    });
+    forceCleanupTimer->start();
+    
     loadFavorites();
     loadHistory();
-    loadCachedImages();  // Загрузить метаданные кэшированных изображений при старте
+    // loadCachedImages() будет вызван после установки CacheManager через setCacheManager
 }
 
 void ImageManager::addImage(const ImageInfo &info)
 {
-    QMutexLocker locker(&m_mutex);
+    QMutexLocker locker(getMutex());
+    
+    // Вычислить хэш URL один раз (кэшируем в структуре)
+    QString hashStr;
+    if (info.urlHash.isEmpty()) {
+        QByteArray hash = QCryptographicHash::hash(info.url.toUtf8(), QCryptographicHash::Sha256);
+        hashStr = QString(hash.toHex());
+    } else {
+        hashStr = info.urlHash;
+    }
     
     // Check for duplicates (mutex already locked)
-    QByteArray hash = QCryptographicHash::hash(info.url.toUtf8(), QCryptographicHash::Sha256);
-    QString hashStr = QString(hash.toHex());
     if (m_urlHashes.contains(hashStr)) {
         return;
     }
@@ -47,47 +98,112 @@ void ImageManager::addImage(const ImageInfo &info)
     // Add URL hash for duplicate detection
     m_urlHashes.insert(hashStr);
     
-    m_images.append(info);
+    // Создать копию с кэшированным хэшем
+    ImageInfo infoWithHash = info;
+    infoWithHash.urlHash = hashStr;
     
-    // Ограничить количество изображений в памяти
-    if (m_images.size() > MAX_IMAGES_IN_MEMORY) {
-        // Удалить самые старые изображения (первые в списке)
-        int removeCount = m_images.size() - MAX_IMAGES_IN_MEMORY;
-        for (int i = 0; i < removeCount; ++i) {
+    int newIndex = m_images.size();
+    m_images.append(infoWithHash);
+    
+    // Добавить в индекс для быстрого поиска
+    m_imageIndexMap[info.id] = newIndex;
+    
+    // Ограничить количество изображений в памяти (оптимизированная логика)
+    // Начинаем очистку заранее, когда достигли 80% лимита, для более агрессивной экономии памяти
+    int cleanupThreshold = static_cast<int>(MAX_IMAGES_IN_MEMORY * 0.8);
+    if (m_images.size() > cleanupThreshold) {
+        // Удалить самые старые изображения, которые не в избранном и не в истории
+        // Удаляем до 70% лимита для более агрессивной экономии памяти
+        int targetSize = static_cast<int>(MAX_IMAGES_IN_MEMORY * 0.7);
+        int removeCount = m_images.size() - targetSize;
+        QList<int> indicesToRemove;
+        QSet<int> indicesToRemoveSet;  // Для O(1) проверки вместо O(n) contains()
+        
+        // Сначала пытаемся удалить изображения, которые не важны (не в избранном, не в истории)
+        for (int i = 0; i < m_images.size() && indicesToRemove.size() < removeCount; ++i) {
             const ImageInfo &oldInfo = m_images.at(i);
-            // Удалить хэш URL
-            QByteArray oldHash = QCryptographicHash::hash(oldInfo.url.toUtf8(), QCryptographicHash::Sha256);
-            m_urlHashes.remove(QString(oldHash.toHex()));
+            // Пропустить избранные и недавно просмотренные
+            if (m_favorites.contains(oldInfo.id) || m_history.contains(oldInfo.id)) {
+                continue;
+            }
+            indicesToRemove.append(i);
+            indicesToRemoveSet.insert(i);
         }
-        m_images.remove(0, removeCount);
+        
+        // Если не набрали достаточно, удаляем самые старые (первые в списке)
+        // Используем QSet для быстрой проверки O(1) вместо O(n)
+        for (int i = 0; i < m_images.size() && indicesToRemove.size() < removeCount; ++i) {
+            if (!indicesToRemoveSet.contains(i)) {
+                indicesToRemove.append(i);
+                indicesToRemoveSet.insert(i);
+            }
+        }
+        
+        // Удалить в обратном порядке, чтобы индексы не сдвигались
+        // Сортируем по убыванию (от большего к меньшему)
+        std::sort(indicesToRemove.begin(), indicesToRemove.end());
+        std::reverse(indicesToRemove.begin(), indicesToRemove.end());
+        
+        // Обновить индексы инкрементально вместо полного пересоздания
+        for (int idx : indicesToRemove) {
+            const ImageInfo &oldInfo = m_images.at(idx);
+            // Использовать кэшированный хэш вместо пересчета
+            QString oldHashStr = oldInfo.urlHash.isEmpty() 
+                ? QString(QCryptographicHash::hash(oldInfo.url.toUtf8(), QCryptographicHash::Sha256).toHex())
+                : oldInfo.urlHash;
+            m_urlHashes.remove(oldHashStr);
+            m_imageIndexMap.remove(oldInfo.id);
+        }
+        
+        // Удалить элементы из списка
+        for (int idx : indicesToRemove) {
+            m_images.removeAt(idx);
+        }
+        
+        // Обновить индексы только для оставшихся элементов (инкрементально)
+        // Сместить индексы для элементов после удаленных
+        for (int i = 0; i < m_images.size(); ++i) {
+            m_imageIndexMap[m_images.at(i).id] = i;
+        }
     }
     
     locker.unlock();
     
     emit totalCountChanged();
-    emit imageAdded(info);
+    emit imageAdded(infoWithHash);
     
-    // NOTE: Не кэшируем автоматически - изображения показываются по URL
-    // Кэширование происходит только при добавлении в избранное или явном сохранении
+    // Автоматически запустить загрузку во временный кэш (асинхронно, не блокирует UI)
+    // Это обеспечит быстрое отображение при повторном показе
+    // Проверяем, что менеджер кэша установлен перед запуском
+    if (m_cacheManager) {
+        QTimer::singleShot(0, this, [this, imageId = infoWithHash.id]() {
+            if (m_cacheManager) {  // Дополнительная проверка на случай удаления
+                ensureTemporaryCached(imageId);
+            }
+        });
+    }
 }
 
 bool ImageManager::isDuplicate(const QString &url) const
 {
-    QMutexLocker locker(&m_mutex);
+    QMutexLocker locker(getMutex());
+    // Вычисляем хэш только один раз
     QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256);
-    return m_urlHashes.contains(QString(hash.toHex()));
+    QString hashStr = QString(hash.toHex());
+    return m_urlHashes.contains(hashStr);
 }
 
 void ImageManager::downloadImage(const QString &imageId)
 {
-    // Find the image info
+    // Find the image info using index for O(1) lookup
     ImageInfo info;
     {
-        QMutexLocker locker(&m_mutex);
-        for (const auto &img : m_images) {
-            if (img.id == imageId) {
-                info = img;
-                break;
+        QMutexLocker locker(getMutex());
+        auto it = m_imageIndexMap.find(imageId);
+        if (it != m_imageIndexMap.end()) {
+            int index = it.value();
+            if (index >= 0 && index < m_images.size()) {
+                info = m_images.at(index);
             }
         }
     }
@@ -100,13 +216,17 @@ void ImageManager::downloadImage(const QString &imageId)
         return;
     }
     
+    // Check if already downloading or in queue (with mutex protection)
+    QMutexLocker locker(getMutex());
+    
     // Check if already downloading
     for (const QString &id : m_pendingDownloads.values()) {
-        if (id == imageId) return;
+        if (id == imageId) {
+            return;
+        }
     }
     
     // Check if already in queue
-    QMutexLocker locker(&m_mutex);
     if (m_downloadQueue.contains(imageId)) {
         return;
     }
@@ -114,7 +234,6 @@ void ImageManager::downloadImage(const QString &imageId)
     // Если достигнут лимит одновременных загрузок, добавить в очередь
     if (m_pendingDownloads.size() >= MAX_CONCURRENT_DOWNLOADS) {
         m_downloadQueue.append(imageId);
-        locker.unlock();
         return;
     }
     locker.unlock();
@@ -124,40 +243,54 @@ void ImageManager::downloadImage(const QString &imageId)
     request.setRawHeader("User-Agent", "PicAPI/1.0");
     
     QNetworkReply *reply = m_networkManager->get(request);
+    
     {
-        QMutexLocker locker(&m_mutex);
+        QMutexLocker locker(getMutex());
         m_pendingDownloads.insert(reply, imageId);
     }
     
     connect(reply, &QNetworkReply::downloadProgress,
             this, &ImageManager::onDownloadProgress);
     
-    if (!m_isDownloading) {
-        ++m_totalDownloads;
-        setIsDownloading(true);
+    {
+        QMutexLocker stateLocker(getStateMutex());
+        if (!m_isDownloading) {
+            ++m_totalDownloads;
+            stateLocker.unlock();
+            setIsDownloading(true);
+        }
     }
 }
 
 void ImageManager::downloadAllPending()
 {
-    m_completedDownloads = 0;
-    m_totalDownloads = 0;
+    {
+        QMutexLocker stateLocker(getStateMutex());
+        m_completedDownloads = 0;
+        m_totalDownloads = 0;
+    }
     
-    QMutexLocker locker(&m_mutex);
+    QMutexLocker locker(getMutex());
     m_downloadQueue.clear();
     
+    int totalCount = 0;
     for (const auto &img : m_images) {
         if (!isImageCached(img.id)) {
-            ++m_totalDownloads;
             // Добавить в очередь вместо немедленной загрузки
             if (!m_downloadQueue.contains(img.id)) {
                 m_downloadQueue.append(img.id);
+                ++totalCount;
             }
         }
     }
     locker.unlock();
     
-    if (m_totalDownloads == 0) return;
+    if (totalCount == 0) return;
+    
+    {
+        QMutexLocker stateLocker(getStateMutex());
+        m_totalDownloads = totalCount;
+    }
     
     setIsDownloading(true);
     
@@ -173,20 +306,60 @@ void ImageManager::downloadAllPending()
     }
 }
 
+void ImageManager::setCacheManager(CacheManager *cacheManager)
+{
+    m_cacheManager = cacheManager;
+    
+    // Загрузить метаданные кэшированных изображений после установки CacheManager
+    if (m_cacheManager) {
+        loadCachedImages();
+    }
+}
+
+void ImageManager::setLockManager(LockManager *lockManager)
+{
+    m_lockManager = lockManager;
+    // Сбросить кэш мьютексов при изменении LockManager
+    m_cachedMutex = nullptr;
+    m_cachedStateMutex = nullptr;
+}
+
+QMutex* ImageManager::getMutex() const
+{
+    // Кэшируем мьютекс для оптимизации (избегаем частых вызовов LockManager)
+    if (m_cachedMutex) {
+        return m_cachedMutex;
+    }
+    
+    if (m_lockManager) {
+        m_cachedMutex = m_lockManager->getMutex("image");
+        return m_cachedMutex;
+    }
+    m_cachedMutex = const_cast<QMutex*>(&m_mutex);
+    return m_cachedMutex;
+}
+
+QMutex* ImageManager::getStateMutex() const
+{
+    // Кэшируем мьютекс для оптимизации (избегаем частых вызовов LockManager)
+    if (m_cachedStateMutex) {
+        return m_cachedStateMutex;
+    }
+    
+    if (m_lockManager) {
+        m_cachedStateMutex = m_lockManager->getMutex("image_state");
+        return m_cachedStateMutex;
+    }
+    m_cachedStateMutex = const_cast<QMutex*>(&m_stateMutex);
+    return m_cachedStateMutex;
+}
+
 void ImageManager::clearCache()
 {
-    QMutexLocker locker(&m_mutex);
-    m_cachedImages.clear();
-    m_imageSizes.clear();
-    m_memoryCacheSize = 0;
-    locker.unlock();
-    
-    // Also clear disk cache
-    QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/images";
-    QDir dir(cacheDir);
-    if (dir.exists()) {
-        dir.removeRecursively();
-        dir.mkpath(".");
+    if (m_cacheManager) {
+        // Очистить весь кэш, включая временный
+        m_cacheManager->clearAllCache();
+        m_cacheManager->clearTemporaryCache();
     }
     
     // Очистить метаданные кэшированных изображений
@@ -196,14 +369,36 @@ void ImageManager::clearCache()
     emit cachedCountChanged();
 }
 
+void ImageManager::clearMemoryCache()
+{
+    // Очистить только кэш в памяти, не трогая диск
+    if (m_cacheManager) {
+        m_cacheManager->clearMemoryCache();
+    }
+    
+    emit cachedCountChanged();
+}
+
+void ImageManager::clearTemporaryCache()
+{
+    // Очистить временный кэш галереи
+    if (m_cacheManager) {
+        m_cacheManager->clearTemporaryCache();
+    }
+    
+    emit cachedCountChanged();
+}
+
 void ImageManager::clearAllImages()
 {
-    QMutexLocker locker(&m_mutex);
+    QMutexLocker locker(getMutex());
     m_images.clear();
     m_urlHashes.clear();
-    m_cachedImages.clear();
-    
     locker.unlock();
+    
+    if (m_cacheManager) {
+        m_cacheManager->clearAllCache();
+    }
     
     // Очистить метаданные кэшированных изображений
     QSettings settings;
@@ -216,48 +411,67 @@ void ImageManager::clearAllImages()
 
 bool ImageManager::isImageCached(const QString &imageId) const
 {
-    // Check memory cache
-    if (m_cachedImages.contains(imageId)) {
-        return true;
+    if (!m_cacheManager) {
+        return false;
     }
-    
-    // Check disk cache
-    QString path = getCachePath(imageId);
-    return QFile::exists(path);
+    return m_cacheManager->isCached(imageId);
 }
 
 double ImageManager::getCacheSizeMB() const
 {
-    QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/images";
-    QDir dir(cacheDir);
-    
-    if (!dir.exists()) {
+    if (!m_cacheManager) {
         return 0.0;
     }
-    
-    qint64 totalSize = 0;
-    QFileInfoList files = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
-    
-    for (const QFileInfo &fileInfo : files) {
-        totalSize += fileInfo.size();
-    }
-    
-    // Convert bytes to megabytes
-    return static_cast<double>(totalSize) / (1024.0 * 1024.0);
+    return m_cacheManager->diskCacheSizeMB();
 }
 
 QString ImageManager::getLocalPath(const QString &imageId) const
 {
-    return getCachePath(imageId);
+    if (!m_cacheManager) {
+        return QString();
+    }
+    return m_cacheManager->getCachePath(imageId);
+}
+
+QString ImageManager::getTemporaryLocalPath(const QString &imageId) const
+{
+    if (!m_cacheManager) {
+        return QString();
+    }
+    
+    // Получить информацию об изображении для определения типа
+    bool isGif = false;
+    {
+        QMutexLocker locker(getMutex());
+        auto it = m_imageIndexMap.find(imageId);
+        if (it != m_imageIndexMap.end()) {
+            int index = it.value();
+            if (index >= 0 && index < m_images.size()) {
+                isGif = m_images.at(index).isGif;
+            }
+        }
+    }
+    
+    // Проверить, есть ли во временном кэше
+    if (m_cacheManager->isTemporaryCached(imageId, isGif)) {
+        return m_cacheManager->getTemporaryCachePath(imageId, isGif);
+    }
+    
+    // Если нет, вернуть пустую строку
+    return QString();
 }
 
 QVariantMap ImageManager::getImageInfo(const QString &imageId) const
 {
     QVariantMap result;
-    QMutexLocker locker(&m_mutex);
+    QMutexLocker locker(getMutex());
     
-    for (const auto &img : m_images) {
-        if (img.id == imageId) {
+    // Использовать индекс для O(1) поиска вместо O(n)
+    auto it = m_imageIndexMap.find(imageId);
+    if (it != m_imageIndexMap.end()) {
+        int index = it.value();
+        if (index >= 0 && index < m_images.size()) {
+            const ImageInfo &img = m_images.at(index);
             result["id"] = img.id;
             result["url"] = img.url;
             result["sourceApi"] = img.sourceApi;
@@ -268,7 +482,6 @@ QVariantMap ImageManager::getImageInfo(const QString &imageId) const
             result["height"] = img.height;
             result["localPath"] = getLocalPath(imageId);
             result["isCached"] = isImageCached(imageId);
-            break;
         }
     }
     
@@ -287,27 +500,82 @@ QImage ImageManager::getImage(const QString &imageId) const
 
 QByteArray ImageManager::getImageData(const QString &imageId) const
 {
-    // Check memory cache first
-    QByteArray *cached = m_cachedImages.object(imageId);
-    if (cached) {
-        return *cached;
+    if (!m_cacheManager) {
+        return QByteArray();
     }
     
-    // Load from disk cache
-    return loadFromCache(imageId);
+    // Получить информацию об изображении для определения типа
+    bool isGif = false;
+    {
+        QMutexLocker locker(getMutex());
+        auto it = m_imageIndexMap.find(imageId);
+        if (it != m_imageIndexMap.end()) {
+            int index = it.value();
+            if (index >= 0 && index < m_images.size()) {
+                isGif = m_images.at(index).isGif;
+            }
+        }
+    }
+    
+    // Приоритет 1: временный кэш (для галереи)
+    // Проверяем правильный вариант в зависимости от типа
+    QByteArray tempCached = m_cacheManager->loadFromTemporaryCache(imageId, isGif);
+    if (!tempCached.isEmpty()) {
+        return tempCached;
+    }
+    
+    // Приоритет 2: кэш в памяти (миниатюры)
+    QByteArray cached = m_cacheManager->loadFromMemoryCache(imageId);
+    if (!cached.isEmpty()) {
+        return cached;
+    }
+    
+    // Приоритет 3: миниатюра на диске
+    QByteArray thumbnail = m_cacheManager->loadThumbnailFromCache(imageId);
+    if (!thumbnail.isEmpty()) {
+        return thumbnail;
+    }
+    
+    // Приоритет 4: полное изображение на диске (fallback)
+    if (m_cacheManager) {
+        return m_cacheManager->loadFromCache(imageId);
+    }
+    return QByteArray();
+}
+
+QList<ImageInfo> ImageManager::getAllImages() const
+{
+    QMutexLocker locker(getMutex());
+    return m_images;
 }
 
 void ImageManager::onDownloadFinished(QNetworkReply *reply)
 {
-    reply->deleteLater();
+    // Проверить, не является ли это временной загрузкой
+    {
+        QMutexLocker locker(getMutex());
+        if (m_temporaryDownloads.contains(reply)) {
+            // Это временная загрузка, она обрабатывается в своей лямбде
+            // Не вызываем deleteLater здесь, это сделает лямбда
+            return;
+        }
+    }
     
     auto it = m_pendingDownloads.find(reply);
-    if (it == m_pendingDownloads.end()) return;
+    if (it == m_pendingDownloads.end()) {
+        reply->deleteLater();
+        return;
+    }
+    
+    reply->deleteLater();
     
     QString imageId = it.value();
     m_pendingDownloads.erase(it);
     
-    ++m_completedDownloads;
+    {
+        QMutexLocker stateLocker(getStateMutex());
+        ++m_completedDownloads;
+    }
     
     if (reply->error() != QNetworkReply::NoError) {
         emit downloadError(imageId, reply->errorString());
@@ -321,36 +589,13 @@ void ImageManager::onDownloadFinished(QNetworkReply *reply)
         
         if (reader.canRead()) {
             // Save to cache
-            if (saveToCache(imageId, data)) {
-                // Track size before adding
-                QMutexLocker locker(&m_mutex);
-                
-                // Enforce memory limits before adding (mutex already locked)
-                qint64 dataSize = data.size();
-                
-                // Проверить, не превысит ли добавление лимит
-                if (m_memoryCacheSize + dataSize > MAX_MEMORY_CACHE_SIZE) {
-                    // Удалить старые изображения до освобождения места
-                    while (m_memoryCacheSize + dataSize > MAX_MEMORY_CACHE_SIZE && !m_imageSizes.isEmpty()) {
-                        QString oldestId = m_imageSizes.firstKey();
-                        qint64 oldSize = m_imageSizes.value(oldestId, 0);
-                        m_cachedImages.remove(oldestId);
-                        m_imageSizes.remove(oldestId);
-                        m_memoryCacheSize -= oldSize;
-                    }
+            if (m_cacheManager && m_cacheManager->saveToCache(imageId, data)) {
+                // Загрузить миниатюру для кэширования в памяти
+                QByteArray thumbnailData = m_cacheManager->loadThumbnailFromCache(imageId);
+                if (!thumbnailData.isEmpty()) {
+                    // Добавить миниатюру в кэш памяти
+                    m_cacheManager->addToMemoryCache(imageId, thumbnailData);
                 }
-                
-                // Enforce memory limits (mutex already locked)
-                enforceMemoryLimits();
-                
-                // Also keep in memory cache
-                QByteArray *imageData = new QByteArray(data);
-                m_cachedImages.insert(imageId, imageData);
-                
-                // Track size
-                m_imageSizes[imageId] = dataSize;
-                m_memoryCacheSize += dataSize;
-                locker.unlock();
                 
                 emit cachedCountChanged();
                 emit imageCached(imageId);
@@ -364,30 +609,48 @@ void ImageManager::onDownloadFinished(QNetworkReply *reply)
     }
     
     // Update progress
-    if (m_totalDownloads > 0) {
-        setDownloadProgress(static_cast<double>(m_completedDownloads) / m_totalDownloads);
+    {
+        QMutexLocker stateLocker(getStateMutex());
+        if (m_totalDownloads > 0) {
+            setDownloadProgress(static_cast<double>(m_completedDownloads) / m_totalDownloads);
+        }
     }
     
-    // Check if all downloads complete
-    if (m_pendingDownloads.isEmpty()) {
-        setIsDownloading(false);
-        setDownloadProgress(1.0);
+    // Check if all downloads complete and process queue
+    QStringList nextIds;
+    {
+        QMutexLocker locker(getMutex());
+        bool allComplete = m_pendingDownloads.isEmpty();
+        bool hasQueueItems = !m_downloadQueue.isEmpty();
+        bool canStartMore = m_pendingDownloads.size() < MAX_CONCURRENT_DOWNLOADS;
         
-        // Запустить следующую загрузку из очереди
-        QMutexLocker locker(&m_mutex);
-        if (!m_downloadQueue.isEmpty()) {
-            QString nextId = m_downloadQueue.takeFirst();
-            locker.unlock();
-            downloadImage(nextId);
+        if (allComplete) {
+            {
+                QMutexLocker stateLocker(getStateMutex());
+                setIsDownloading(false);
+                setDownloadProgress(1.0);
+            }
+            
+            // Запустить все доступные загрузки из очереди
+            while (hasQueueItems && m_pendingDownloads.size() < MAX_CONCURRENT_DOWNLOADS) {
+                nextIds.append(m_downloadQueue.takeFirst());
+                hasQueueItems = !m_downloadQueue.isEmpty();
+            }
+        } else if (canStartMore && hasQueueItems) {
+            // Запустить следующую загрузку из очереди, если есть место
+            while (canStartMore && hasQueueItems && m_pendingDownloads.size() < MAX_CONCURRENT_DOWNLOADS) {
+                nextIds.append(m_downloadQueue.takeFirst());
+                hasQueueItems = !m_downloadQueue.isEmpty();
+                canStartMore = m_pendingDownloads.size() < MAX_CONCURRENT_DOWNLOADS;
+            }
         }
-    } else {
-        // Запустить следующую загрузку из очереди, если есть место
-        QMutexLocker locker(&m_mutex);
-        if (m_pendingDownloads.size() < MAX_CONCURRENT_DOWNLOADS && !m_downloadQueue.isEmpty()) {
-            QString nextId = m_downloadQueue.takeFirst();
-            locker.unlock();
+    }
+    
+    // Запустить загрузки вне мьютекса (используем Qt::QueuedConnection для асинхронности)
+    for (const QString &nextId : nextIds) {
+        QTimer::singleShot(0, this, [this, nextId]() {
             downloadImage(nextId);
-        }
+        });
     }
 }
 
@@ -400,7 +663,7 @@ void ImageManager::onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal)
 
 void ImageManager::setIsDownloading(bool downloading)
 {
-    QMutexLocker locker(&m_stateMutex);
+    QMutexLocker locker(getStateMutex());
     if (m_isDownloading != downloading) {
         m_isDownloading = downloading;
         locker.unlock();
@@ -410,7 +673,7 @@ void ImageManager::setIsDownloading(bool downloading)
 
 void ImageManager::setDownloadProgress(double progress)
 {
-    QMutexLocker locker(&m_stateMutex);
+    QMutexLocker locker(getStateMutex());
     if (qAbs(m_downloadProgress - progress) > 0.001) {
         m_downloadProgress = progress;
         locker.unlock();
@@ -420,58 +683,28 @@ void ImageManager::setDownloadProgress(double progress)
 
 int ImageManager::cachedCount() const
 {
-    QMutexLocker locker(&m_mutex);
-    return m_cachedImages.count();
+    if (!m_cacheManager) {
+        return 0;
+    }
+    return m_cacheManager->memoryCacheCount();
 }
 
 int ImageManager::totalCount() const
 {
-    QMutexLocker locker(&m_mutex);
+    QMutexLocker locker(getMutex());
     return m_images.size();
 }
 
 bool ImageManager::isDownloading() const
 {
-    QMutexLocker locker(&m_stateMutex);
+    QMutexLocker locker(getStateMutex());
     return m_isDownloading;
 }
 
 double ImageManager::downloadProgress() const
 {
-    QMutexLocker locker(&m_stateMutex);
+    QMutexLocker locker(getStateMutex());
     return m_downloadProgress;
-}
-
-bool ImageManager::saveToCache(const QString &imageId, const QByteArray &data)
-{
-    QString path = getCachePath(imageId);
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    
-    QFile file(path);
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(data);
-        file.close();
-        return true;
-    }
-    return false;
-}
-
-QByteArray ImageManager::loadFromCache(const QString &imageId) const
-{
-    QString path = getCachePath(imageId);
-    QFile file(path);
-    
-    if (file.open(QIODevice::ReadOnly)) {
-        return file.readAll();
-    }
-    
-    return QByteArray();
-}
-
-QString ImageManager::getCachePath(const QString &imageId) const
-{
-    QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    return QString("%1/images/%2").arg(cacheDir, imageId);
 }
 
 // Favorites implementation
@@ -492,12 +725,13 @@ void ImageManager::toggleFavorite(const QString &imageId)
         }
     }
     
-    // Update the image info
-    QMutexLocker locker(&m_mutex);
-    for (auto &img : m_images) {
-        if (img.id == imageId) {
-            img.isFavorite = nowFavorite;
-            break;
+    // Update the image info using index for O(1) lookup
+    QMutexLocker locker(getMutex());
+    auto it = m_imageIndexMap.find(imageId);
+    if (it != m_imageIndexMap.end()) {
+        int index = it.value();
+        if (index >= 0 && index < m_images.size()) {
+            m_images[index].isFavorite = nowFavorite;
         }
     }
     locker.unlock();
@@ -544,12 +778,13 @@ void ImageManager::addToHistory(const QString &imageId)
         m_history.removeLast();
     }
     
-    // Update timestamp
-    QMutexLocker locker(&m_mutex);
-    for (auto &img : m_images) {
-        if (img.id == imageId) {
-            img.timestamp = QDateTime::currentMSecsSinceEpoch();
-            break;
+    // Update timestamp using index for O(1) lookup
+    QMutexLocker locker(getMutex());
+    auto it = m_imageIndexMap.find(imageId);
+    if (it != m_imageIndexMap.end()) {
+        int index = it.value();
+        if (index >= 0 && index < m_images.size()) {
+            m_images[index].timestamp = QDateTime::currentMSecsSinceEpoch();
         }
     }
     locker.unlock();
@@ -584,20 +819,15 @@ void ImageManager::loadHistory()
     
     QJsonArray array = doc.array();
     
-    QMutexLocker locker(&m_mutex);
+    QMutexLocker locker(getMutex());
     for (const auto &val : array) {
         QJsonObject obj = val.toObject();
         QString id = obj["id"].toString();
         
-        // Пропускаем если уже есть в списке (например, из кэша избранных)
-        bool exists = false;
-        for (const auto &img : m_images) {
-            if (img.id == id) {
-                exists = true;
-                break;
-            }
+        // Пропускаем если уже есть в списке (используем индекс для O(1) проверки)
+        if (m_imageIndexMap.contains(id)) {
+            continue;
         }
-        if (exists) continue;
         
         // Пропускаем если нет в истории
         if (!m_history.contains(id)) continue;
@@ -619,11 +849,15 @@ void ImageManager::loadHistory()
             info.tags.append(tagVal.toString());
         }
         
-        // Добавляем хэш URL
+        // Вычисляем и кэшируем хэш URL
         QByteArray hash = QCryptographicHash::hash(info.url.toUtf8(), QCryptographicHash::Sha256);
-        m_urlHashes.insert(QString(hash.toHex()));
+        QString hashStr = QString(hash.toHex());
+        info.urlHash = hashStr;
+        m_urlHashes.insert(hashStr);
         
+        int newIndex = m_images.size();
         m_images.append(info);
+        m_imageIndexMap[info.id] = newIndex;
         
         locker.unlock();
         emit imageAdded(info);
@@ -639,10 +873,14 @@ void ImageManager::saveHistory()
     // Сохраняем метаданные изображений из истории
     QJsonArray array;
     
-    QMutexLocker locker(&m_mutex);
+    QMutexLocker locker(getMutex());
     for (const QString &id : m_history) {
-        for (const auto &img : m_images) {
-            if (img.id == id) {
+        // Используем индекс для O(1) поиска вместо O(n)
+        auto it = m_imageIndexMap.find(id);
+        if (it != m_imageIndexMap.end()) {
+            int index = it.value();
+            if (index >= 0 && index < m_images.size()) {
+                const ImageInfo &img = m_images.at(index);
                 QJsonObject obj;
                 obj["id"] = img.id;
                 obj["url"] = img.url;
@@ -655,7 +893,6 @@ void ImageManager::saveHistory()
                 obj["height"] = img.height;
                 obj["timestamp"] = img.timestamp;
                 array.append(obj);
-                break;
             }
         }
     }
@@ -667,21 +904,70 @@ void ImageManager::saveHistory()
 // Save image to file
 void ImageManager::saveImageToFile(const QString &imageId, const QString &filePath)
 {
-    QByteArray data = getImageData(imageId);
+    // Для сохранения используем исходный URL для получения полноразмерного изображения
+    ImageInfo info;
+    {
+        QMutexLocker locker(getMutex());
+        auto it = m_imageIndexMap.find(imageId);
+        if (it != m_imageIndexMap.end()) {
+            int index = it.value();
+            if (index >= 0 && index < m_images.size()) {
+                info = m_images.at(index);
+            }
+        }
+    }
     
-    if (data.isEmpty()) {
-        emit downloadError(imageId, "Image not cached");
+    if (info.url.isEmpty()) {
+        emit downloadError(imageId, "Image info not found");
         return;
     }
     
-    QFile file(filePath);
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(data);
-        file.close();
-        emit imageSaved(imageId, filePath);
-    } else {
-        emit downloadError(imageId, "Cannot write to file: " + file.errorString());
-    }
+    // Загрузить полноразмерное изображение из сети
+    QNetworkRequest request(info.url);
+    request.setRawHeader("User-Agent", "PicAPI/1.0");
+    
+    QNetworkReply *reply = m_networkManager->get(request);
+    
+    connect(reply, &QNetworkReply::finished, this, [this, imageId, filePath, reply]() {
+        // Сохранить данные и ошибку до deleteLater
+        QNetworkReply::NetworkError error = reply->error();
+        QString errorString = reply->errorString();
+        QByteArray data;
+        if (error == QNetworkReply::NoError) {
+            data = reply->readAll();
+        }
+        reply->deleteLater();
+        
+        if (error != QNetworkReply::NoError) {
+            emit downloadError(imageId, errorString);
+            return;
+        }
+        
+        if (data.isEmpty()) {
+            emit downloadError(imageId, "Empty response");
+            return;
+        }
+        
+        // Валидация изображения
+        QBuffer buffer(&data);
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer);
+        
+        if (!reader.canRead()) {
+            emit downloadError(imageId, "Invalid image data");
+            return;
+        }
+        
+        // Сохранить файл
+        QFile file(filePath);
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(data);
+            file.close();
+            emit imageSaved(imageId, filePath);
+        } else {
+            emit downloadError(imageId, "Cannot write to file: " + file.errorString());
+        }
+    });
 }
 
 // Cached images metadata persistence
@@ -690,7 +976,7 @@ void ImageManager::saveCachedImagesMeta()
     QSettings settings;
     QJsonArray array;
     
-    QMutexLocker locker(&m_mutex);
+    QMutexLocker locker(getMutex());
     for (const auto &img : m_images) {
         // Сохраняем только метаданные кэшированных изображений (избранные)
         if (!isImageCached(img.id)) continue;
@@ -724,14 +1010,14 @@ void ImageManager::loadCachedImages()
     
     QJsonArray array = doc.array();
     
-    QMutexLocker locker(&m_mutex);
+    QMutexLocker locker(getMutex());
     for (const auto &val : array) {
         QJsonObject obj = val.toObject();
         
         QString id = obj["id"].toString();
         
         // Проверяем что файл кэша существует
-        if (!QFile::exists(getCachePath(id))) continue;
+        if (!m_cacheManager || !m_cacheManager->isCached(id)) continue;
         
         ImageInfo info;
         info.id = id;
@@ -751,11 +1037,15 @@ void ImageManager::loadCachedImages()
             info.tags.append(tagVal.toString());
         }
         
-        // Добавляем хэш URL для предотвращения дубликатов
+        // Вычисляем и кэшируем хэш URL
         QByteArray hash = QCryptographicHash::hash(info.url.toUtf8(), QCryptographicHash::Sha256);
-        m_urlHashes.insert(QString(hash.toHex()));
+        QString hashStr = QString(hash.toHex());
+        info.urlHash = hashStr;
+        m_urlHashes.insert(hashStr);
         
+        int newIndex = m_images.size();
         m_images.append(info);
+        m_imageIndexMap[info.id] = newIndex;
         
         // Разблокируем мьютекс для эмиссии сигнала
         locker.unlock();
@@ -770,39 +1060,178 @@ void ImageManager::loadCachedImages()
     }
 }
 
-void ImageManager::enforceMemoryLimits()
+
+void ImageManager::ensureTemporaryCached(const QString &imageId)
 {
-    // NOTE: This method assumes m_mutex is already locked by the caller
-    // Если размер кэша превышает лимит, удаляем самые старые изображения
-    while (m_memoryCacheSize > MAX_MEMORY_CACHE_SIZE && !m_imageSizes.isEmpty()) {
-        // Найти самое старое изображение (первое в списке, которое есть в кэше)
-        QString oldestId;
-        for (const ImageInfo &img : m_images) {
-            if (m_imageSizes.contains(img.id)) {
-                oldestId = img.id;
-                break;
+    if (!m_cacheManager) {
+        return;
+    }
+    
+    // Получить информацию об изображении для проверки типа
+    ImageInfo info;
+    {
+        QMutexLocker locker(getMutex());
+        auto it = m_imageIndexMap.find(imageId);
+        if (it != m_imageIndexMap.end()) {
+            int index = it.value();
+            if (index >= 0 && index < m_images.size()) {
+                info = m_images.at(index);
+            }
+        }
+    }
+    
+    // Проверить, есть ли уже во временном кэше (проверяем оба варианта)
+    if (m_cacheManager && (m_cacheManager->isTemporaryCached(imageId, info.isGif) || 
+                           m_cacheManager->isTemporaryCached(imageId, !info.isGif))) {
+        return;
+    }
+    
+    // Проверить, не загружается ли уже
+    {
+        QMutexLocker locker(getMutex());
+        // Проверить основные загрузки
+        for (const QString &id : m_pendingDownloads.values()) {
+            if (id == imageId) {
+                return;  // Уже загружается
+            }
+        }
+        // Проверить временные загрузки - они не в m_pendingDownloads, но могут быть активны
+        // Просто проверяем, не загружается ли уже этот imageId где-то
+        // (детальная проверка временных загрузок сложна, так как у нас нет обратного маппинга)
+        if (m_downloadQueue.contains(imageId)) {
+            return;  // Уже в очереди
+        }
+    }
+    
+    // Запустить загрузку во временный кэш
+    downloadToTemporaryCache(imageId);
+}
+
+void ImageManager::downloadToTemporaryCache(const QString &imageId)
+{
+    // Найти информацию об изображении
+    ImageInfo info;
+    {
+        QMutexLocker locker(getMutex());
+        auto it = m_imageIndexMap.find(imageId);
+        if (it != m_imageIndexMap.end()) {
+            int index = it.value();
+            if (index >= 0 && index < m_images.size()) {
+                info = m_images.at(index);
+            }
+        }
+    }
+    
+    if (info.url.isEmpty()) {
+        return;
+    }
+    
+    // Если уже есть в постоянном кэше (не во временном), скопировать во временный
+    // Проверяем напрямую постоянный кэш, а не isCached (который включает временный)
+    if (!m_cacheManager) {
+        return;
+    }
+    
+    QByteArray cachedData;
+    // Сначала проверить миниатюру
+    if (m_cacheManager->isThumbnailCached(imageId)) {
+        cachedData = m_cacheManager->loadThumbnailFromCache(imageId);
+    }
+    // Если миниатюры нет, проверить полное изображение
+    if (cachedData.isEmpty()) {
+        QString cachePath = m_cacheManager->getCachePath(imageId);
+        if (QFile::exists(cachePath)) {
+            cachedData = m_cacheManager->loadFromCache(imageId);
+        }
+    }
+    if (!cachedData.isEmpty()) {
+        // Сохранить во временный кэш с учетом типа изображения
+        m_cacheManager->saveToTemporaryCache(imageId, cachedData, info.isGif);
+        // Постоянный кэш уже есть (мы его только что загрузили), не нужно сохранять снова
+        return;
+    }
+    
+    // Загрузить из сети
+    QNetworkRequest request(info.url);
+    request.setRawHeader("User-Agent", "PicAPI/1.0");
+    
+    // Сохранить isGif для использования в лямбде
+    bool isGif = info.isGif;
+    
+    QNetworkReply *reply = m_networkManager->get(request);
+    
+    {
+        QMutexLocker locker(getMutex());
+        // Добавить во временные загрузки (отдельно от основных)
+        m_temporaryDownloads.insert(reply);
+    }
+    
+    // Обработчик завершения загрузки для временного кэша
+    // Используем прямой connect, чтобы не попасть в onDownloadFinished
+    connect(reply, &QNetworkReply::finished, this, [this, imageId, reply, isGif]() {
+        // Проверить, что это временная загрузка
+        bool isTemporary = false;
+        {
+            QMutexLocker locker(getMutex());
+            isTemporary = m_temporaryDownloads.contains(reply);
+            if (isTemporary) {
+                m_temporaryDownloads.remove(reply);
             }
         }
         
-        if (oldestId.isEmpty()) {
-            // Если не нашли в списке, удалить первое из m_imageSizes
-            oldestId = m_imageSizes.firstKey();
+        if (!isTemporary) {
+            // Это не временная загрузка, пусть обработает onDownloadFinished
+            return;
         }
         
-        if (!oldestId.isEmpty()) {
-            qint64 size = m_imageSizes.value(oldestId, 0);
-            m_cachedImages.remove(oldestId);
-            m_imageSizes.remove(oldestId);
-            m_memoryCacheSize -= size;
-        } else {
-            break;  // Нечего удалять
+        // Сохранить данные и ошибку до deleteLater
+        QNetworkReply::NetworkError error = reply->error();
+        QByteArray data;
+        if (error == QNetworkReply::NoError) {
+            data = reply->readAll();
         }
-    }
+        reply->deleteLater();
+        
+        if (error != QNetworkReply::NoError) {
+            // Ошибка загрузки - не критично для временного кэша
+            return;
+        }
+        
+        if (data.isEmpty()) {
+            return;
+        }
+        
+        // Для GIF сохраняем как есть, для обычных изображений валидируем
+        bool isValid = false;
+        if (isGif) {
+            // Для GIF проверяем заголовок файла
+            isValid = (data.size() > 6 && (data.startsWith("GIF87a") || data.startsWith("GIF89a")));
+        } else {
+            // Валидация обычного изображения
+            QBuffer buffer(&data);
+            buffer.open(QIODevice::ReadOnly);
+            QImageReader reader(&buffer);
+            isValid = reader.canRead();
+        }
+        
+        if (isValid && m_cacheManager) {
+            // Сохранить во временный кэш с учетом типа изображения
+            m_cacheManager->saveToTemporaryCache(imageId, data, isGif);
+            // Также сохранить в постоянный кэш для будущего использования
+            if (!m_cacheManager->isCached(imageId)) {
+                if (m_cacheManager->saveToCache(imageId, data)) {
+                    // Обновить счетчик кэшированных изображений
+                    emit cachedCountChanged();
+                    emit imageCached(imageId);
+                }
+            }
+        }
+    }, Qt::QueuedConnection);
 }
 
 void ImageManager::cleanupOldImages()
 {
-    QMutexLocker locker(&m_mutex);
+    QMutexLocker locker(getMutex());
     
     // Удалить изображения, которые не в избранном и не в истории
     // и которые старше определенного времени (например, 24 часа)
@@ -810,8 +1239,20 @@ void ImageManager::cleanupOldImages()
     qint64 maxAge = 24 * 60 * 60 * 1000;  // 24 часа в миллисекундах
     
     QList<QString> toRemove;
-    for (auto it = m_imageSizes.begin(); it != m_imageSizes.end(); ++it) {
-        const QString &imageId = it.key();
+    // Ограничиваем количество проверяемых элементов за один вызов для снижения нагрузки
+    const int MAX_CHECK_PER_CLEANUP = 300;  // Максимум проверок за один вызов (уменьшено с 500 для экономии ОЗУ)
+    int checked = 0;
+    
+    for (int i = 0; i < m_images.size() && checked < MAX_CHECK_PER_CLEANUP; ++i) {
+        const ImageInfo &img = m_images.at(i);
+        const QString &imageId = img.id;
+        
+        // Пропустить, если нет в кэше (не загружено)
+        if (!m_cacheManager || !m_cacheManager->isCached(imageId)) {
+            continue;
+        }
+        
+        ++checked;
         
         // Не удалять избранные
         if (m_favorites.contains(imageId)) {
@@ -824,27 +1265,41 @@ void ImageManager::cleanupOldImages()
         }
         
         // Проверить возраст изображения
-        bool isOld = false;
-        for (const ImageInfo &img : m_images) {
-            if (img.id == imageId) {
-                if (currentTime - img.timestamp > maxAge) {
-                    isOld = true;
-                }
-                break;
-            }
-        }
-        
-        if (isOld) {
+        if (currentTime - img.timestamp > maxAge) {
             toRemove.append(imageId);
         }
     }
     
-    // Удалить старые изображения
+    // Удалить старые изображения из кэша
+    if (m_cacheManager) {
+        for (const QString &imageId : toRemove) {
+            m_cacheManager->removeFromMemoryCache(imageId);
+        }
+    }
+    
+    // Также удалить из m_images и обновить индекс
     for (const QString &imageId : toRemove) {
-        qint64 size = m_imageSizes.value(imageId, 0);
-        m_cachedImages.remove(imageId);
-        m_imageSizes.remove(imageId);
-        m_memoryCacheSize -= size;
+        auto indexIt = m_imageIndexMap.find(imageId);
+        if (indexIt != m_imageIndexMap.end()) {
+            int index = indexIt.value();
+            if (index >= 0 && index < m_images.size()) {
+                const ImageInfo &img = m_images.at(index);
+                QString oldHashStr = img.urlHash.isEmpty() 
+                    ? QString(QCryptographicHash::hash(img.url.toUtf8(), QCryptographicHash::Sha256).toHex())
+                    : img.urlHash;
+                m_urlHashes.remove(oldHashStr);
+                m_images.removeAt(index);
+            }
+        }
+    }
+    
+    // Пересоздать индекс после удаления элементов
+    if (!toRemove.isEmpty()) {
+        m_imageIndexMap.clear();
+        for (int i = 0; i < m_images.size(); ++i) {
+            m_imageIndexMap[m_images.at(i).id] = i;
+        }
+        emit totalCountChanged();
     }
 }
 

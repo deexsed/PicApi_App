@@ -11,7 +11,7 @@ Item {
     property bool isLoading: false  // Whether more images are being loaded
     
     // Calculate cell size based on image size setting
-    property int targetCellSize: {
+    readonly property int targetCellSize: {
         var size = settingsManager.imageSize
         if (size === "small") return themeRef.imageSizeSmall
         if (size === "large") return themeRef.imageSizeLarge
@@ -19,26 +19,35 @@ Item {
     }
     
     // Calculate columns based on available width and target cell size
-    property int columns: {
+    readonly property int columns: {
         if (width <= 0) return 1
-        return Math.max(1, Math.floor(width / (targetCellSize + themeRef.spacingMd)))
-    }
-    property int cellSize: {
-        if (columns <= 0) return targetCellSize
-        return Math.floor((width - themeRef.spacingMd * (columns + 1)) / columns)
+        var spacing = themeRef.spacingMd
+        var targetSize = targetCellSize
+        return Math.max(1, Math.floor(width / (targetSize + spacing)))
     }
     
-    // Check for more content when layout changes
+    // Calculate cell size
+    readonly property int cellSize: {
+        if (columns <= 0) return targetCellSize
+        var spacing = themeRef.spacingMd
+        return Math.floor((width - spacing * (columns + 1)) / columns)
+    }
+    
+    // Дебаунс таймер для оптимизации частых вызовов checkLoadMore
+    // Увеличена задержка для снижения нагрузки на CPU
+    Timer {
+        id: loadMoreDebounce
+        interval: 300  // 300ms задержка (увеличено с 200ms)
+        onTriggered: checkLoadMore()
+    }
+    
+    // Check for more content when layout changes (с дебаунсом)
     onColumnsChanged: {
-        Qt.callLater(function() {
-            checkLoadMore()
-        })
+        loadMoreDebounce.restart()
     }
     
     onWidthChanged: {
-        Qt.callLater(function() {
-            checkLoadMore()
-        })
+        loadMoreDebounce.restart()
     }
     
     signal imageClicked(string imageId, int index)
@@ -83,11 +92,9 @@ Item {
         }
     }
     
-    // Check on component completion
+    // Check on component completion (с дебаунсом)
     Component.onCompleted: {
-        Qt.callLater(function() {
-            checkLoadMore()
-        })
+        loadMoreDebounce.restart()
     }
     
     GridView {
@@ -97,19 +104,19 @@ Item {
         cellWidth: root.cellSize + themeRef.spacingMd
         cellHeight: root.cellSize + themeRef.spacingMd
         clip: true
-        cacheBuffer: (root.cellSize + themeRef.spacingMd) * 3  // Кэшировать 3 экрана вперед и назад
+        cacheBuffer: (root.cellSize + themeRef.spacingMd) * 1  // Кэшировать 1 экран вперед и назад (уменьшено для экономии ОЗУ)
         boundsBehavior: Flickable.StopAtBounds
         flickDeceleration: 1500
         maximumFlickVelocity: 4000
         
-        // Infinite scroll: detect when user is near the end
+        // Infinite scroll: detect when user is near the end (с дебаунсом)
         onContentYChanged: {
-            checkLoadMore()
+            loadMoreDebounce.restart()
         }
         
-        // Check when content height changes (new images loaded)
+        // Check when content height changes (new images loaded) (с дебаунсом)
         onContentHeightChanged: {
-            checkLoadMore()
+            loadMoreDebounce.restart()
         }
         
         // Middle mouse button scrolling
@@ -212,11 +219,9 @@ Item {
             }
         }
         
-        // Check for more content when model changes
+        // Check for more content when model changes (с дебаунсом)
         onModelChanged: {
-            Qt.callLater(function() {
-                checkLoadMore()
-            })
+            loadMoreDebounce.restart()
         }
         
         // Also check when count changes (new items added)

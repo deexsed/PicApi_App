@@ -77,6 +77,7 @@ private:
     QPointer<ImageManager> m_imageManager;
     QList<ImageInfo> m_allImages;
     QList<ImageInfo> m_filteredImages;
+    QMap<QString, int> m_filteredIndexMap;  // imageId -> index в m_filteredImages для O(1) поиска
     QString m_filterTag;
     QString m_filterApi;
 };

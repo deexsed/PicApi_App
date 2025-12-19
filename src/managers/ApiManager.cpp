@@ -79,6 +79,7 @@ void ApiManager::cancelAllRequests()
         it.key()->abort();
     }
     m_pendingRequests.clear();
+    m_requestQueue.clear();  // Очистить очередь запросов
     m_activeRequests = 0;
     setIsLoading(false);
 }
@@ -149,30 +150,20 @@ void ApiManager::fetchTags(const QString &apiId)
         return;
     }
     
-    QUrl url(provider->baseUrl + provider->tagsEndpoint);
-    QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::UserAgentHeader, "PicAPI/1.0");
-    
-    // Применяем аутентификацию если требуется
-    if (provider->requiresAuth()) {
-        QString apiKey = getApiKey(apiId);
-        QString username = getUsername(apiId);
-        QString password = getPassword(apiId);
-        provider->applyAuth(request, apiKey, username, password);
+    // Запросы тегов также используют очередь для контроля параллельных запросов
+    if (m_activeRequests >= MAX_CONCURRENT_REQUESTS) {
+        QueuedRequest queued;
+        queued.apiId = apiId;
+        queued.category = QString();
+        queued.nsfw = false;
+        queued.type = RequestType::Tags;
+        m_requestQueue.append(queued);
+        setIsLoading(true);
+        return;
     }
     
-    QNetworkReply *reply = m_networkManager->get(request);
-    
-    RequestInfo info;
-    info.apiId = apiId;
-    info.type = RequestType::Tags;
-    m_pendingRequests[reply] = info;
-    
-    ++m_activeRequests;
-    setIsLoading(true);
-    emit requestStarted();
-    
-    qDebug() << "Fetching tags from" << provider->name << ":" << url.toString();
+    // Выполнить запрос тегов сразу
+    executeTagsRequest(apiId);
 }
 
 void ApiManager::discoverTags(const QString &baseUrl)
@@ -307,13 +298,33 @@ QVariantMap ApiManager::getProviderInfo(const QString &apiId) const
 
 void ApiManager::fetchFromProvider(const QString &apiId, const QString &category, bool nsfw)
 {
+    // Если достигнут лимит параллельных запросов, добавить в очередь
+    if (m_activeRequests >= MAX_CONCURRENT_REQUESTS) {
+        QueuedRequest queued;
+        queued.apiId = apiId;
+        queued.category = category;
+        queued.nsfw = nsfw;
+        queued.type = RequestType::Image;
+        m_requestQueue.append(queued);
+        setIsLoading(true);
+        return;
+    }
+    
+    // Иначе выполнить запрос сразу
+    executeRequest(apiId, category, nsfw);
+}
+
+void ApiManager::executeRequest(const QString &apiId, const QString &category, bool nsfw)
+{
     const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
     if (!provider) {
         setErrorMessage(QString("Unknown API provider: %1").arg(apiId));
+        // Не вызывать processRequestQueue здесь - он будет вызван из onNetworkReply
         return;
     }
     
     if (!provider->enabled) {
+        // Не вызывать processRequestQueue здесь - он будет вызван из onNetworkReply
         return;
     }
     
@@ -329,10 +340,12 @@ void ApiManager::fetchFromProvider(const QString &apiId, const QString &category
             password = getPassword(apiId);
             if (username.isEmpty()) {
                 setErrorMessage(QString("API %1 requires authentication. Please set credentials in settings.").arg(provider->name));
+                // Не вызывать processRequestQueue здесь - он будет вызван из onNetworkReply
                 return;
             }
         } else if (apiKey.isEmpty()) {
             setErrorMessage(QString("API %1 requires an API key. Please set it in settings.").arg(provider->name));
+            // Не вызывать processRequestQueue здесь - он будет вызван из onNetworkReply
             return;
         }
     }
@@ -396,15 +409,99 @@ void ApiManager::fetchFromProvider(const QString &apiId, const QString &category
     emit requestStarted();
 }
 
+void ApiManager::processRequestQueue()
+{
+    // Защита от рекурсивных вызовов
+    if (m_processingQueue) {
+        return;
+    }
+    m_processingQueue = true;
+    
+    // Обработать очередь запросов, пока есть место и запросы в очереди
+    // Ограничиваем количество обрабатываемых запросов за один вызов, чтобы не блокировать поток
+    int processed = 0;
+    const int MAX_PROCESS_PER_CALL = 5;  // Максимум запросов за один вызов
+    
+    while (m_activeRequests < MAX_CONCURRENT_REQUESTS && !m_requestQueue.isEmpty() && processed < MAX_PROCESS_PER_CALL) {
+        QueuedRequest queued = m_requestQueue.takeFirst();
+        if (queued.type == RequestType::Tags) {
+            executeTagsRequest(queued.apiId);
+        } else {
+            executeRequest(queued.apiId, queued.category, queued.nsfw);
+        }
+        ++processed;
+    }
+    
+    m_processingQueue = false;
+    
+    // Если очередь пуста и нет активных запросов, сбросить флаг загрузки
+    if (m_activeRequests == 0 && m_requestQueue.isEmpty()) {
+        setIsLoading(false);
+    }
+    
+    // Если в очереди еще есть запросы, запланировать следующую обработку через QTimer::singleShot
+    // Это предотвратит блокировку потока и рекурсивные вызовы
+    if (!m_requestQueue.isEmpty() && m_activeRequests < MAX_CONCURRENT_REQUESTS) {
+        QTimer::singleShot(10, this, [this]() {
+            processRequestQueue();
+        });
+    }
+}
+
+void ApiManager::executeTagsRequest(const QString &apiId)
+{
+    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
+    if (!provider) {
+        setErrorMessage(QString("Unknown API provider: %1").arg(apiId));
+        // Не вызывать processRequestQueue здесь - он будет вызван из onNetworkReply
+        return;
+    }
+    
+    if (provider->tagsEndpoint.isEmpty()) {
+        // Провайдер не поддерживает загрузку тегов, возвращаем хардкоженные
+        emit tagsReceived(apiId, provider->categories);
+        // Не вызывать processRequestQueue здесь - он будет вызван из onNetworkReply
+        return;
+    }
+    
+    // Выполнить запрос тегов
+    QUrl url(provider->baseUrl + provider->tagsEndpoint);
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader, "PicAPI/1.0");
+    
+    // Применяем аутентификацию если требуется
+    if (provider->requiresAuth()) {
+        QString apiKey = getApiKey(apiId);
+        QString username = getUsername(apiId);
+        QString password = getPassword(apiId);
+        provider->applyAuth(request, apiKey, username, password);
+    }
+    
+    QNetworkReply *reply = m_networkManager->get(request);
+    
+    RequestInfo info;
+    info.apiId = apiId;
+    info.type = RequestType::Tags;
+    m_pendingRequests[reply] = info;
+    
+    ++m_activeRequests;
+    setIsLoading(true);
+    emit requestStarted();
+    
+    qDebug() << "Fetching tags from" << provider->name << ":" << url.toString();
+}
+
 void ApiManager::onNetworkReply(QNetworkReply *reply)
 {
     reply->deleteLater();
     
     --m_activeRequests;
-    if (m_activeRequests <= 0) {
+    if (m_activeRequests < 0) {
         m_activeRequests = 0;
-        setIsLoading(false);
     }
+    
+    // Попробовать обработать очередь после завершения запроса
+    processRequestQueue();
     
     auto it = m_pendingRequests.find(reply);
     if (it == m_pendingRequests.end()) {

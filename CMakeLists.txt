@@ -16,6 +16,9 @@ set(SOURCES
     src/managers/ApiManager.cpp
     src/managers/ImageManager.cpp
     src/managers/SettingsManager.cpp
+    src/managers/ResourceManager.cpp
+    src/managers/CacheManager.cpp
+    src/managers/LockManager.cpp
     src/models/ApiModel.cpp
     src/models/ImageModel.cpp
     src/models/TagModel.cpp
@@ -27,6 +30,9 @@ set(HEADERS
     src/managers/ApiManager.h
     src/managers/ImageManager.h
     src/managers/SettingsManager.h
+    src/managers/ResourceManager.h
+    src/managers/CacheManager.h
+    src/managers/LockManager.h
     src/models/ApiModel.h
     src/models/ImageModel.h
     src/models/TagModel.h
@@ -160,9 +166,9 @@ target_link_libraries(picapiApp PRIVATE
     Qt6::Concurrent
 )
 
-# Windows-specific libraries for Aero Snap support
+# Windows-specific libraries for Aero Snap support and resource monitoring
 if(WIN32)
-    target_link_libraries(picapiApp PRIVATE dwmapi)
+    target_link_libraries(picapiApp PRIVATE dwmapi psapi)
 endif()
 
 # Translations

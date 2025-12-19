@@ -55,9 +55,12 @@ QVariant ImageModel::data(const QModelIndex &index, int role) const
     case WidthRole: return image.width;
     case HeightRole: return image.height;
     case ThumbnailUrlRole:
+        // Используем кэшированный провайдер, если изображение кэшировано
+        // Иначе используем оригинальный URL для прямого доступа
         if (m_imageManager && m_imageManager->isImageCached(image.id)) {
             return QString("image://cached/%1").arg(image.id);
         }
+        // Fallback на оригинальный URL, если не кэшировано
         return image.url;
     case TimestampRole: return image.timestamp;
     default: return QVariant();
@@ -142,10 +145,10 @@ QVariantMap ImageModel::getImage(int index) const
 
 int ImageModel::indexOf(const QString &imageId) const
 {
-    for (int i = 0; i < m_filteredImages.size(); ++i) {
-        if (m_filteredImages.at(i).id == imageId) {
-            return i;
-        }
+    // Используем индекс для O(1) поиска вместо O(n)
+    auto it = m_filteredIndexMap.find(imageId);
+    if (it != m_filteredIndexMap.end()) {
+        return it.value();
     }
     return -1;
 }
@@ -155,10 +158,12 @@ void ImageModel::addImage(const ImageInfo &info)
     bool hadNsfw = hasNsfwImages();
     m_allImages.append(info);
     
+    // Инкрементальная фильтрация - добавляем только если соответствует фильтрам
     if (matchesFilters(info)) {
         int row = m_filteredImages.size();
         beginInsertRows(QModelIndex(), row, row);
         m_filteredImages.append(info);
+        m_filteredIndexMap[info.id] = row;  // Обновляем индекс
         endInsertRows();
         emit countChanged();
     }
@@ -175,6 +180,7 @@ void ImageModel::clear()
     beginResetModel();
     m_allImages.clear();
     m_filteredImages.clear();
+    m_filteredIndexMap.clear();  // Очищаем индекс
     endResetModel();
     emit countChanged();
     if (hadNsfw) {
@@ -189,12 +195,13 @@ void ImageModel::refresh()
 
 void ImageModel::onImageCached(const QString &imageId)
 {
-    // Find the image in filtered list and notify change
-    for (int i = 0; i < m_filteredImages.size(); ++i) {
-        if (m_filteredImages.at(i).id == imageId) {
-            QModelIndex idx = index(i);
+    // Find the image in filtered list using index for O(1) lookup
+    auto it = m_filteredIndexMap.find(imageId);
+    if (it != m_filteredIndexMap.end()) {
+        int row = it.value();
+        if (row >= 0 && row < m_filteredImages.size()) {
+            QModelIndex idx = index(row);
             emit dataChanged(idx, idx, {IsCachedRole, ThumbnailUrlRole, LocalPathRole});
-            break;
         }
     }
 }
@@ -205,10 +212,14 @@ void ImageModel::applyFilters()
     // It does NOT make any API requests - filtering is purely local
     beginResetModel();
     m_filteredImages.clear();
+    m_filteredIndexMap.clear();  // Пересоздаем индекс
     
-    for (const ImageInfo &info : m_allImages) {
+    for (int i = 0; i < m_allImages.size(); ++i) {
+        const ImageInfo &info = m_allImages.at(i);
         if (matchesFilters(info)) {
+            int row = m_filteredImages.size();
             m_filteredImages.append(info);
+            m_filteredIndexMap[info.id] = row;  // Обновляем индекс
         }
     }
     

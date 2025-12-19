@@ -1754,43 +1754,297 @@ Item {
                     subtitle: qsTr("Manage cached images")
                     iconType: "cache"
                     
-                    RowLayout {
+                    ColumnLayout {
                         width: parent.width
+                        spacing: themeRef.spacingLg
                         
+                        // Statistics
                         Column {
                             Layout.fillWidth: true
-                            spacing: 4
+                            spacing: themeRef.spacingSm
                             
-                            Row {
-                                spacing: themeRef.spacingSm
+                            // Permanent cache info
+                            Rectangle {
+                                width: parent.width
+                                height: cachePermanentRow.height + themeRef.spacingMd * 2
+                                radius: themeRef.radiusMd
+                                color: themeRef.backgroundTertiary
+                                border.width: 1
+                                border.color: themeRef.border
                                 
-                                Text {
-                                    text: qsTr("Saved:")
-                                    color: themeRef.textSecondary
-                                    font.pixelSize: themeRef.fontSizeMd
-                                    font.family: themeRef.fontSecondary
-                                }
-                                
-                                Text {
-                                    text: imageManager.cachedCount + " " + qsTr("images")
-                                    color: themeRef.accent
-                                    font.pixelSize: themeRef.fontSizeMd
-                                    font.bold: true
-                                    font.family: themeRef.fontMono
-                                }
-                                
-                                Text {
-                                    text: "(" + imageManager.getCacheSizeMB().toFixed(2) + " " + qsTr("MB") + ")"
-                                    color: themeRef.textMuted
-                                    font.pixelSize: themeRef.fontSizeMd
-                                    font.family: themeRef.fontMono
+                                RowLayout {
+                                    id: cachePermanentRow
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.margins: themeRef.spacingMd
+                                    spacing: themeRef.spacingMd
+                                    
+                                    Column {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+                                        
+                                        Row {
+                                            spacing: themeRef.spacingSm
+                                            
+                                            Text {
+                                                text: qsTr("Permanent cache:")
+                                                color: themeRef.textSecondary
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontSecondary
+                                            }
+                                            
+                                            Text {
+                                                text: imageManager.cachedCount + " " + qsTr("images")
+                                                color: themeRef.accent
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.bold: true
+                                                font.family: themeRef.fontMono
+                                            }
+                                            
+                                            Text {
+                                                text: "(" + imageManager.getCacheSizeMB().toFixed(2) + " " + qsTr("MB") + ")"
+                                                color: themeRef.textMuted
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontMono
+                                            }
+                                        }
+                                        
+                                        // Cache path
+                                        Row {
+                                            spacing: themeRef.spacingXs
+                                            
+                                            Icon {
+                                                size: 12
+                                                source: "resources/icons/folder.svg"
+                                                color: themeRef.textMuted
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                            
+                                            Text {
+                                                text: cacheManager ? cacheManager.getCacheBasePath() : ""
+                                                color: themeRef.textMuted
+                                                font.pixelSize: themeRef.fontSizeXs
+                                                font.family: themeRef.fontMono
+                                                elide: Text.ElideMiddle
+                                                width: 300
+                                            }
+                                            
+                                            Rectangle {
+                                                width: 24
+                                                height: 24
+                                                radius: themeRef.radiusSm
+                                                color: openPermCacheArea.containsMouse ? themeRef.surfaceHover : "transparent"
+                                                
+                                                MouseArea {
+                                                    id: openPermCacheArea
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        if (cacheManager) {
+                                                            cacheManager.openCacheFolder()
+                                                        }
+                                                    }
+                                                }
+                                                
+                                                Icon {
+                                                    anchors.centerIn: parent
+                                                    size: 14
+                                                    source: "resources/icons/external-link.svg"
+                                                    color: themeRef.textMuted
+                                                }
+                                            }
+                                        }
+                                    }
+                                    
+                                    Rectangle {
+                                        width: clearPermCacheRow.width + themeRef.spacingMd * 2
+                                        height: 32
+                                        radius: themeRef.radiusSm
+                                        color: clearPermCacheArea.containsMouse ? themeRef.error : themeRef.surface
+                                        border.width: 1
+                                        border.color: clearPermCacheArea.containsMouse ? themeRef.error : themeRef.border
+                                        
+                                        MouseArea {
+                                            id: clearPermCacheArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: imageManager.clearCache()
+                                        }
+                                        
+                                        Row {
+                                            id: clearPermCacheRow
+                                            anchors.centerIn: parent
+                                            spacing: themeRef.spacingXs
+                                            
+                                            Icon {
+                                                size: 12
+                                                source: "resources/icons/delete.svg"
+                                                color: clearPermCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                            
+                                            Text {
+                                                text: qsTr("Clear")
+                                                color: clearPermCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
+                                                font.pixelSize: themeRef.fontSizeXs
+                                                font.family: themeRef.fontSecondary
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             
+                            // Temporary cache info
+                            Rectangle {
+                                width: parent.width
+                                height: cacheTempRow.height + themeRef.spacingMd * 2
+                                radius: themeRef.radiusMd
+                                color: themeRef.backgroundTertiary
+                                border.width: 1
+                                border.color: themeRef.border
+                                
+                                RowLayout {
+                                    id: cacheTempRow
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.margins: themeRef.spacingMd
+                                    spacing: themeRef.spacingMd
+                                    
+                                    Column {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+                                        
+                                        Row {
+                                            spacing: themeRef.spacingSm
+                                            
+                                            Text {
+                                                text: qsTr("Temporary cache:")
+                                                color: themeRef.textSecondary
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontSecondary
+                                            }
+                                            
+                                            Text {
+                                                text: (cacheManager ? cacheManager.temporaryCacheCount : 0) + " " + qsTr("files")
+                                                color: themeRef.secondary
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.bold: true
+                                                font.family: themeRef.fontMono
+                                            }
+                                            
+                                            Text {
+                                                text: "(" + (cacheManager ? cacheManager.temporaryCacheSizeMB.toFixed(2) : "0.00") + " " + qsTr("MB") + ")"
+                                                color: themeRef.textMuted
+                                                font.pixelSize: themeRef.fontSizeSm
+                                                font.family: themeRef.fontMono
+                                            }
+                                        }
+                                        
+                                        // Temporary cache path
+                                        Row {
+                                            spacing: themeRef.spacingXs
+                                            
+                                            Icon {
+                                                size: 12
+                                                source: "resources/icons/folder.svg"
+                                                color: themeRef.textMuted
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                            
+                                            Text {
+                                                text: cacheManager ? cacheManager.getTemporaryCacheBasePath() : ""
+                                                color: themeRef.textMuted
+                                                font.pixelSize: themeRef.fontSizeXs
+                                                font.family: themeRef.fontMono
+                                                elide: Text.ElideMiddle
+                                                width: 300
+                                            }
+                                            
+                                            Rectangle {
+                                                width: 24
+                                                height: 24
+                                                radius: themeRef.radiusSm
+                                                color: openTempCacheArea.containsMouse ? themeRef.surfaceHover : "transparent"
+                                                
+                                                MouseArea {
+                                                    id: openTempCacheArea
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        if (cacheManager) {
+                                                            cacheManager.openTemporaryCacheFolder()
+                                                        }
+                                                    }
+                                                }
+                                                
+                                                Icon {
+                                                    anchors.centerIn: parent
+                                                    size: 14
+                                                    source: "resources/icons/external-link.svg"
+                                                    color: themeRef.textMuted
+                                                }
+                                            }
+                                        }
+                                        
+                                        Text {
+                                            text: qsTr("Cleared automatically on exit")
+                                            color: themeRef.textMuted
+                                            font.pixelSize: themeRef.fontSizeXxs
+                                            font.family: themeRef.fontSecondary
+                                            font.italic: true
+                                        }
+                                    }
+                                    
+                                    Rectangle {
+                                        width: clearTempCacheRow.width + themeRef.spacingMd * 2
+                                        height: 32
+                                        radius: themeRef.radiusSm
+                                        color: clearTempCacheArea.containsMouse ? themeRef.warning : themeRef.surface
+                                        border.width: 1
+                                        border.color: clearTempCacheArea.containsMouse ? themeRef.warning : themeRef.border
+                                        
+                                        MouseArea {
+                                            id: clearTempCacheArea
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: imageManager.clearTemporaryCache()
+                                        }
+                                        
+                                        Row {
+                                            id: clearTempCacheRow
+                                            anchors.centerIn: parent
+                                            spacing: themeRef.spacingXs
+                                            
+                                            Icon {
+                                                size: 12
+                                                source: "resources/icons/delete.svg"
+                                                color: clearTempCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                            
+                                            Text {
+                                                text: qsTr("Clear")
+                                                color: clearTempCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
+                                                font.pixelSize: themeRef.fontSizeXs
+                                                font.family: themeRef.fontSecondary
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            
+                            // Total loaded info
                             Row {
                                 spacing: themeRef.spacingSm
                                 
-                                // Status circle indicator
                                 Icon {
                                     size: 10
                                     source: "resources/icons/circle.svg"
@@ -1809,50 +2063,10 @@ Item {
                                     text: imageManager.totalCount.toString()
                                     color: themeRef.textSecondary
                                     font.pixelSize: themeRef.fontSizeSm
+                                    font.bold: true
                                     font.family: themeRef.fontMono
                                 }
                             }
-                        }
-                        
-                        Rectangle {
-                            width: clearCacheContentRow.width + themeRef.spacingXl * 2
-                            height: 40
-                            radius: themeRef.radiusMd
-                            color: clearCacheArea.containsMouse ? themeRef.error : themeRef.surface
-                            border.width: 1
-                            border.color: clearCacheArea.containsMouse ? themeRef.error : themeRef.border
-                            
-                            MouseArea {
-                                id: clearCacheArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: imageManager.clearCache()
-                            }
-                            
-                            Row {
-                                id: clearCacheContentRow
-                                anchors.centerIn: parent
-                                spacing: themeRef.spacingSm
-                                
-                                Icon {
-                                    size: 16
-                                    source: "resources/icons/delete.svg"
-                                    color: clearCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                                
-                                Text {
-                                    text: qsTr("Clear cache")
-                                    color: clearCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
-                                    font.pixelSize: themeRef.fontSizeMd
-                                    font.family: themeRef.fontSecondary
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                            }
-                            
-                            scale: clearCacheArea.containsMouse ? 1.02 : 1.0
-                            Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                         }
                     }
                 }

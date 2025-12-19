@@ -5,12 +5,14 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QImage>
-#include <QCache>
 #include <QSet>
 #include <QMutex>
 #include <QTimer>
 #include <memory>
 #include "ApiManager.h"
+
+class CacheManager;
+class LockManager;
 
 class ImageManager : public QObject
 {
@@ -32,11 +34,18 @@ public:
     Q_INVOKABLE void downloadImage(const QString &imageId);
     Q_INVOKABLE void downloadAllPending();
     Q_INVOKABLE void clearCache();
+    Q_INVOKABLE void clearMemoryCache();  // Очистить только кэш в памяти, не трогая диск
+    Q_INVOKABLE void clearTemporaryCache();  // Очистить временный кэш галереи
     Q_INVOKABLE void clearAllImages();
     Q_INVOKABLE bool isImageCached(const QString &imageId) const;
-    Q_INVOKABLE QString getLocalPath(const QString &imageId) const;
+    Q_INVOKABLE QString getLocalPath(const QString &imageId) const;  // Путь к постоянному кэшу
+    Q_INVOKABLE QString getTemporaryLocalPath(const QString &imageId) const;  // Путь к временному кэшу (для GIF)
     Q_INVOKABLE QVariantMap getImageInfo(const QString &imageId) const;
     Q_INVOKABLE double getCacheSizeMB() const;
+    
+    // Установить менеджеры
+    void setCacheManager(CacheManager *cacheManager);
+    void setLockManager(LockManager *lockManager);
     
     // Favorites
     Q_INVOKABLE void toggleFavorite(const QString &imageId);
@@ -56,10 +65,13 @@ public:
     // Image data access
     QImage getImage(const QString &imageId) const;
     QByteArray getImageData(const QString &imageId) const;
-    QList<ImageInfo> getAllImages() const { return m_images; }
+    QList<ImageInfo> getAllImages() const;
     
     // Add image from API response
     void addImage(const ImageInfo &info);
+    
+    // Загрузка во временный кэш (автоматически при отображении)
+    Q_INVOKABLE void ensureTemporaryCached(const QString &imageId);
     
 signals:
     void cachedCountChanged();
@@ -81,12 +93,12 @@ private slots:
 private:
     void setIsDownloading(bool downloading);
     void setDownloadProgress(double progress);
-    bool saveToCache(const QString &imageId, const QByteArray &data);
-    QByteArray loadFromCache(const QString &imageId) const;
-    QString getCachePath(const QString &imageId) const;
     bool isDuplicate(const QString &url) const;
     void cleanupOldImages();  // Remove old images from memory
-    void enforceMemoryLimits();  // Enforce memory cache size limits
+    
+    // Вспомогательные методы для получения мьютексов через LockManager
+    QMutex* getMutex() const;
+    QMutex* getStateMutex() const;
     
     void loadFavorites();
     void saveFavorites();
@@ -95,31 +107,39 @@ private:
     void loadCachedImages();
     void saveCachedImagesMeta();
     
+    // Загрузка во временный кэш
+    void downloadToTemporaryCache(const QString &imageId);
+    
     std::unique_ptr<QNetworkAccessManager> m_networkManager;
+    CacheManager *m_cacheManager = nullptr;  // Менеджер кэширования
+    LockManager *m_lockManager = nullptr;    // Менеджер блокировок
     QList<ImageInfo> m_images;
-    QCache<QString, QByteArray> m_cachedImages;
+    QMap<QString, int> m_imageIndexMap;  // imageId -> index in m_images для O(1) поиска
     QTimer *m_cleanupTimer;
     QSet<QString> m_urlHashes;  // For duplicate detection
     QMap<QNetworkReply*, QString> m_pendingDownloads;
+    QSet<QNetworkReply*> m_temporaryDownloads;  // Временные загрузки для галереи (не обрабатываются в onDownloadFinished)
     QSet<QString> m_favorites;
     QStringList m_history;
     QStringList m_downloadQueue;  // Queue of images waiting to be downloaded
     
+    // Внутренние мьютексы (fallback если LockManager не установлен)
     mutable QMutex m_mutex;
     mutable QMutex m_stateMutex;  // Separate mutex for state variables
+    
+    // Кэшированные мьютексы для оптимизации (избегаем частых вызовов getMutex)
+    mutable QMutex *m_cachedMutex = nullptr;
+    mutable QMutex *m_cachedStateMutex = nullptr;
     bool m_isDownloading = false;
     double m_downloadProgress = 0.0;
     int m_completedDownloads = 0;
     int m_totalDownloads = 0;
     
-    // Memory management
-    qint64 m_memoryCacheSize = 0;  // Current size in bytes
-    QMap<QString, qint64> m_imageSizes;  // Track size of each cached image
-    
     static constexpr int MAX_HISTORY_SIZE = 100;
-    static constexpr int MAX_IMAGES_IN_MEMORY = 1000;  // Maximum images in m_images list
-    static constexpr qint64 MAX_MEMORY_CACHE_SIZE = 100 * 1024 * 1024;  // 100 MB limit
-    static constexpr int MAX_CONCURRENT_DOWNLOADS = 5;  // Maximum concurrent image downloads
+    static constexpr int MAX_IMAGES_IN_MEMORY = 200;  // Maximum images in m_images list (уменьшено для экономии ОЗУ)
+    static constexpr qint64 MAX_MEMORY_CACHE_SIZE = 20 * 1024 * 1024;  // 20 MB limit (уменьшено для экономии ОЗУ)
+    static constexpr int MAX_CONCURRENT_DOWNLOADS = 3;  // Maximum concurrent image downloads (уменьшено для экономии ОЗУ)
+    static constexpr int MAX_THUMBNAIL_SIZE = 800;  // Максимальный размер миниатюры (в пикселях)
 };
 
 #endif // IMAGEMANAGER_H

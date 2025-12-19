@@ -1,5 +1,6 @@
 #include "ImageProvider.h"
 #include "ImageManager.h"
+#include "LockManager.h"
 #include <QMutexLocker>
 
 ImageProvider::ImageProvider(ImageManager *imageManager)
@@ -7,6 +8,19 @@ ImageProvider::ImageProvider(ImageManager *imageManager)
     , m_imageManager(imageManager)
     , m_imageCache(MAX_CACHED_IMAGES)
 {
+}
+
+void ImageProvider::setLockManager(LockManager *lockManager)
+{
+    m_lockManager = lockManager;
+}
+
+QMutex* ImageProvider::getCacheMutex() const
+{
+    if (m_lockManager) {
+        return m_lockManager->getMutex("image_provider");
+    }
+    return const_cast<QMutex*>(&m_cacheMutex);
 }
 
 QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
@@ -17,9 +31,9 @@ QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &
         cacheKey += QString("_%1x%2").arg(requestedSize.width()).arg(requestedSize.height());
     }
     
-    // Проверить кэш
+    // Проверить кэш QImage объектов
     {
-        QMutexLocker locker(&m_cacheMutex);
+        QMutexLocker locker(getCacheMutex());
         QImage *cached = m_imageCache.object(cacheKey);
         if (cached) {
             if (size) {
@@ -29,16 +43,28 @@ QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &
         }
     }
     
-    // Загрузить изображение
+    // Загрузить изображение (приоритет временному кэшу)
     QImage image;
     if (m_imageManager) {
-        image = m_imageManager->getImage(id);
+        QByteArray imageData = m_imageManager->getImageData(id);
+        if (!imageData.isEmpty()) {
+            // Проверить, не является ли это GIF
+            bool isGif = (imageData.size() > 6 && 
+                        (imageData.startsWith("GIF87a") || imageData.startsWith("GIF89a")));
+            
+            if (!isGif) {
+                // Для обычных изображений загружаем через getImage
+                image = m_imageManager->getImage(id);
+            }
+            // Для GIF возвращаем пустое изображение - QML должен использовать оригинальный URL
+        }
     }
     
     if (image.isNull()) {
-        // Return a placeholder image
-        image = QImage(requestedSize.isValid() ? requestedSize : QSize(200, 200), QImage::Format_ARGB32);
-        image.fill(Qt::darkGray);
+        // Не возвращаем placeholder - пусть QML обработает ошибку загрузки
+        // Это позволит использовать fallback на оригинальный URL
+        // Возвращаем пустое изображение, чтобы QML мог использовать оригинальный URL
+        return QImage();
     }
     
     // Масштабировать только если нужно и размер отличается значительно
@@ -47,17 +73,25 @@ QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &
         QSize scaledSize = image.size().scaled(requestedSize, Qt::KeepAspectRatio);
         if (qAbs(scaledSize.width() - image.width()) > image.width() * 0.2 ||
             qAbs(scaledSize.height() - image.height()) > image.height() * 0.2) {
-            image = image.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            // Использовать FastTransformation вместо SmoothTransformation для экономии CPU
+            image = image.scaled(requestedSize, Qt::KeepAspectRatio, Qt::FastTransformation);
         }
+    }
+    
+    // Ограничить размер кэшируемого изображения для экономии памяти
+    const int MAX_CACHE_IMAGE_SIZE = 1024;  // Максимум 1024x1024 для кэша
+    if (image.width() > MAX_CACHE_IMAGE_SIZE || image.height() > MAX_CACHE_IMAGE_SIZE) {
+        image = image.scaled(MAX_CACHE_IMAGE_SIZE, MAX_CACHE_IMAGE_SIZE, 
+                            Qt::KeepAspectRatio, Qt::FastTransformation);
     }
     
     if (size) {
         *size = image.size();
     }
     
-    // Сохранить в кэш
-    {
-        QMutexLocker locker(&m_cacheMutex);
+    // Сохранить в кэш только если размер разумный
+    if (image.width() * image.height() < 2 * 1024 * 1024) {  // Меньше 2 МП
+        QMutexLocker locker(getCacheMutex());
         QImage *cachedImage = new QImage(image);
         m_imageCache.insert(cacheKey, cachedImage);
     }

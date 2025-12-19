@@ -2,6 +2,7 @@
 #define APIMANAGER_H
 
 #include <QObject>
+#include <QTimer>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QJsonDocument>
@@ -36,6 +37,7 @@ public:
     int width = 0;
     int height = 0;
     qint64 timestamp = 0;
+    QString urlHash;  // Кэшированный SHA256 хэш URL для производительности
 };
 
 /**
@@ -195,8 +197,19 @@ private:
     
     /**
      * Универсальный метод запроса к любому API
+     * Добавляет запрос в очередь, если достигнут лимит параллельных запросов
      */
     void fetchFromProvider(const QString &apiId, const QString &category, bool nsfw);
+    
+    /**
+     * Выполнить реальный сетевой запрос (вызывается из processRequestQueue)
+     */
+    void executeRequest(const QString &apiId, const QString &category, bool nsfw);
+    
+    /**
+     * Выполнить запрос тегов (вызывается из processRequestQueue)
+     */
+    void executeTagsRequest(const QString &apiId);
     
     /**
      * Парсинг ответа от API
@@ -255,6 +268,22 @@ private:
     QString m_currentTag;
     QString m_errorMessage;
     int m_activeRequests = 0;
+    
+    // Очередь запросов для контроля параллельных запросов
+    struct QueuedRequest {
+        QString apiId;
+        QString category;
+        bool nsfw;
+        RequestType type;
+    };
+    QList<QueuedRequest> m_requestQueue;
+    static constexpr int MAX_CONCURRENT_REQUESTS = 10;  // Максимум параллельных запросов
+    bool m_processingQueue = false;  // Защита от рекурсивных вызовов processRequestQueue
+    
+    /**
+     * Обработать очередь запросов (запустить следующий запрос, если есть место)
+     */
+    void processRequestQueue();
 };
 
 Q_DECLARE_METATYPE(ImageInfo)

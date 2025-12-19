@@ -11,6 +11,9 @@
 #include "managers/ApiManager.h"
 #include "managers/ImageManager.h"
 #include "managers/SettingsManager.h"
+#include "managers/ResourceManager.h"
+#include "managers/CacheManager.h"
+#include "managers/LockManager.h"
 #include "models/ApiModel.h"
 #include "models/ImageModel.h"
 #include "models/TagModel.h"
@@ -71,8 +74,22 @@ int main(int argc, char *argv[])
     QString savedLang = settingsManager.language();
     loadTranslation(savedLang);
     
+    // Initialize LockManager (должен быть создан первым для управления блокировками)
+    LockManager lockManager;
+    
     ApiManager apiManager;
+    
+    // Initialize CacheManager (должен быть создан до ImageManager)
+    CacheManager cacheManager;
+    cacheManager.setLockManager(&lockManager);
+    
     ImageManager imageManager;
+    imageManager.setCacheManager(&cacheManager);
+    imageManager.setLockManager(&lockManager);
+    
+    // Initialize ResourceManager (должен быть создан до других менеджеров)
+    ResourceManager resourceManager;
+    resourceManager.setLockManager(&lockManager);
     
     // Initialize models
     ApiModel apiModel;
@@ -127,7 +144,13 @@ int main(int argc, char *argv[])
     
     // Register image provider
     ImageProvider *imageProvider = new ImageProvider(&imageManager);
+    imageProvider->setLockManager(&lockManager);
     engine.addImageProvider("cached", imageProvider);
+    
+        // Register components with ResourceManager
+        resourceManager.registerImageManager(&imageManager);
+        resourceManager.registerImageProvider(imageProvider);
+        resourceManager.registerCacheManager(&cacheManager);
     
     // Expose objects to QML
     engine.rootContext()->setContextProperty("apiManager", &apiManager);
@@ -136,6 +159,9 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty("apiModel", &apiModel);
     engine.rootContext()->setContextProperty("imageModel", &imageModel);
     engine.rootContext()->setContextProperty("tagModel", &tagModel);
+    engine.rootContext()->setContextProperty("resourceManager", &resourceManager);
+    engine.rootContext()->setContextProperty("lockManager", &lockManager);
+    engine.rootContext()->setContextProperty("cacheManager", &cacheManager);
     
     QObject::connect(
         &engine,
@@ -155,6 +181,11 @@ int main(int argc, char *argv[])
     
     // Load saved APIs and fetch initial data
     apiModel.loadFromSettings();
+    
+    // Очистка временного кэша при выходе из приложения
+    QObject::connect(&app, &QGuiApplication::aboutToQuit, [&cacheManager]() {
+        cacheManager.clearTemporaryCache();
+    });
     
     return app.exec();
 }
