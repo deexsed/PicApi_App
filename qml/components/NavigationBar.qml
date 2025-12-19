@@ -283,14 +283,14 @@ Rectangle {
             
             // Icon
             Icon {
-                    size: themeRef.iconMd
-                    source: {
-                        if (navItem.iconType === "home") return "resources/icons/home.svg"
-                        if (navItem.iconType === "gallery") return "resources/icons/layout-grid.svg"
+                size: themeRef.iconMd
+                source: {
+                    if (navItem.iconType === "home") return "resources/icons/home.svg"
+                    if (navItem.iconType === "gallery") return "resources/icons/layout-grid.svg"
                         if (navItem.iconType === "history") return "resources/icons/clock.svg"
-                        if (navItem.iconType === "settings") return "resources/icons/settings.svg"
-                        return ""
-                    }
+                    if (navItem.iconType === "settings") return "resources/icons/settings.svg"
+                    return ""
+                }
                 color: navItem.isActive ? themeRef.textOnAccent : 
                        (itemHover.hovered ? themeRef.textPrimary : themeRef.textSecondary)
                 anchors.verticalCenter: parent.verticalCenter

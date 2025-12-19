@@ -24,11 +24,30 @@ WindowHelper::~WindowHelper()
 void WindowHelper::setWindow(QQuickWindow* window)
 {
     if (m_window != window) {
+        // Отключить native event filter для старого окна
+        if (m_window && m_aeroSnapEnabled) {
+            qApp->removeNativeEventFilter(this);
+            m_aeroSnapEnabled = false;
+        }
+        
         m_window = window;
+        m_isClosing = false;
         emit windowChanged();
         
-        if (m_window && m_aeroSnapEnabled) {
-            enableAeroSnap();
+        // Подключить обработчик закрытия окна
+        if (m_window) {
+            QObject::connect(m_window, &QQuickWindow::destroyed, this, [this]() {
+                m_isClosing = true;
+                if (m_aeroSnapEnabled) {
+                    qApp->removeNativeEventFilter(this);
+                    m_aeroSnapEnabled = false;
+                }
+                m_window = nullptr;
+            });
+            
+            if (m_aeroSnapEnabled) {
+                enableAeroSnap();
+            }
         }
     }
 }
@@ -68,9 +87,9 @@ void WindowHelper::enableAeroSnap()
         m_aeroSnapEnabled = true;
     }
     
-    // Get window handle
+    // Get window handle - проверяем валидность окна
     HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
-    if (!hwnd) return;
+    if (!hwnd || !IsWindow(hwnd)) return;
     
     // Enable shadow and DWM effects
     MARGINS margins = {1, 1, 1, 1};
@@ -87,13 +106,24 @@ void WindowHelper::enableAeroSnap()
 #endif
 }
 
+void WindowHelper::disableAeroSnap()
+{
+#ifdef Q_OS_WIN
+    m_isClosing = true;
+    if (m_aeroSnapEnabled) {
+        qApp->removeNativeEventFilter(this);
+        m_aeroSnapEnabled = false;
+    }
+#endif
+}
+
 void WindowHelper::toggleMaximize()
 {
 #ifdef Q_OS_WIN
     if (!m_window) return;
     
     HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
-    if (!hwnd) return;
+    if (!hwnd || !IsWindow(hwnd)) return;
     
     WINDOWPLACEMENT wp;
     wp.length = sizeof(WINDOWPLACEMENT);
@@ -123,7 +153,7 @@ bool WindowHelper::isMaximized() const
     if (!m_window) return false;
     
     HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
-    if (!hwnd) return false;
+    if (!hwnd || !IsWindow(hwnd)) return false;
     
     WINDOWPLACEMENT wp;
     wp.length = sizeof(WINDOWPLACEMENT);
@@ -139,11 +169,16 @@ bool WindowHelper::isMaximized() const
 #ifdef Q_OS_WIN
 bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result)
 {
-    if (eventType != "windows_generic_MSG" || !m_window)
+    // Не обрабатывать события, если окно закрывается или уничтожено
+    if (eventType != "windows_generic_MSG" || !m_window || m_isClosing)
         return false;
     
     MSG* msg = static_cast<MSG*>(message);
     HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
+    
+    // Проверяем валидность окна перед обработкой событий
+    if (!hwnd || !IsWindow(hwnd))
+        return false;
     
     if (msg->hwnd != hwnd)
         return false;

@@ -22,8 +22,67 @@ Item {
     property int columns: Math.max(1, Math.floor(width / (targetCellSize + themeRef.spacingMd)))
     property int cellSize: Math.floor((width - themeRef.spacingMd) / columns) - themeRef.spacingMd
     
+    // Check for more content when layout changes
+    onColumnsChanged: {
+        Qt.callLater(function() {
+            checkLoadMore()
+        })
+    }
+    
+    onWidthChanged: {
+        Qt.callLater(function() {
+            checkLoadMore()
+        })
+    }
+    
     signal imageClicked(string imageId, int index)
     signal loadMoreRequested()  // Emitted when user scrolls near the end
+    
+    // Prevent multiple simultaneous load requests
+    property bool _loadRequestPending: false
+    
+    // Function to check if more content should be loaded
+    function checkLoadMore() {
+        if (root._loadRequestPending || root.isLoading || !gridView.model) {
+            return
+        }
+        
+        // If content doesn't fill the viewport, load more immediately
+        if (flickable.contentHeight <= flickable.height) {
+            root._loadRequestPending = true
+            root.loadMoreRequested()
+            return
+        }
+        
+        // For scrolling: check if user is near the end
+        var distanceFromEnd = flickable.contentHeight - (flickable.contentY + flickable.height)
+        // Load more when within 2 screen heights of the end
+        if (distanceFromEnd < flickable.height * 2 && distanceFromEnd >= 0) {
+            root._loadRequestPending = true
+            root.loadMoreRequested()
+        }
+    }
+    
+    // Reset load request flag when loading finishes
+    onIsLoadingChanged: {
+        if (!isLoading) {
+            // Reset flag after a short delay to allow content to render
+            Qt.callLater(function() {
+                root._loadRequestPending = false
+                // Check again after loading completes in case we need more content
+                Qt.callLater(function() {
+                    checkLoadMore()
+                })
+            })
+        }
+    }
+    
+    // Check on component completion
+    Component.onCompleted: {
+        Qt.callLater(function() {
+            checkLoadMore()
+        })
+    }
     
     Flickable {
         id: flickable
@@ -38,13 +97,12 @@ Item {
         
         // Infinite scroll: detect when user is near the end
         onContentYChanged: {
-            if (!root.isLoading && contentHeight > height) {
-                var distanceFromEnd = contentHeight - (contentY + height)
-                // Load more when within 2 screen heights of the end
-                if (distanceFromEnd < height * 2) {
-                    root.loadMoreRequested()
-                }
-            }
+            checkLoadMore()
+        }
+        
+        // Check when content height changes (new images loaded)
+        onContentHeightChanged: {
+            checkLoadMore()
         }
         
         // Middle mouse button scrolling
@@ -133,6 +191,23 @@ Item {
                 
                 property var model: null
                 
+                // Check for more content when model changes
+                onModelChanged: {
+                    Qt.callLater(function() {
+                        checkLoadMore()
+                    })
+                }
+                
+                // Also check when count changes (new items added)
+                Connections {
+                    target: gridView.model
+                    function onCountChanged() {
+                        Qt.callLater(function() {
+                            checkLoadMore()
+                        })
+                    }
+                }
+                
                 Repeater {
                     model: gridView.model
                     
@@ -164,15 +239,20 @@ Item {
                 }
             }
             
-            // Loading indicator at the bottom
+            // Loading indicator at the bottom - always takes space when visible
             Item {
                 width: parent.width
-                height: 80
+                height: root.isLoading ? 80 : 0
                 visible: root.isLoading
+                
+                Behavior on height {
+                    NumberAnimation { duration: 200 }
+                }
                 
                 Row {
                     anchors.centerIn: parent
                     spacing: themeRef.spacingMd
+                    visible: root.isLoading
                     
                     LoadingIndicator {
                         size: themeRef.iconMd

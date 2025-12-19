@@ -14,7 +14,6 @@ Item {
     property bool showNsfwImages: false  // Show/hide NSFW images in gallery
     
     signal imageClicked(string imageId, int index)
-    signal refreshRequested(bool nsfw)
     signal loadMoreRequested(bool nsfw)
     
     // Background with subtle gradient
@@ -257,75 +256,28 @@ Item {
                         height: themeRef.buttonHeightSm
                         color: themeRef.border
                     }
-                    
-                    // Action buttons row
-                    Row {
-                        spacing: themeRef.spacingSm
-                    
-                    // Refresh button
+
+                                        // Clear button
                     Rectangle {
-                            width: refreshRow.width + themeRef.spacingLg * 2
+                            width: themeRef.buttonHeightMd
                             height: themeRef.buttonHeightMd
                         radius: themeRef.radiusMd
-                            opacity: apiManager.isLoading ? 0.8 : 1
+                            color: clearHover.hovered ? themeRef.error : themeRef.surface
+                            border.width: 1
+                            border.color: clearHover.hovered ? themeRef.error : themeRef.border
+                        visible: imageModel.count > 0
                         
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: refreshHover.hovered ? themeRef.accentHover : themeRef.accent }
-                                GradientStop { position: 1.0; color: refreshHover.hovered ? themeRef.accentHover : themeRef.gradientPrimaryEnd }
-                            }
-                            
-                            layer.enabled: refreshHover.hovered
-                            layer.effect: MultiEffect {
-                                shadowEnabled: true
-                                shadowColor: themeRef.accent
-                                shadowBlur: 0.4
-                                shadowOpacity: 0.3
-                                shadowVerticalOffset: 2
-                        }
+                        HoverHandler { id: clearHover }
+                        TapHandler { onTapped: imageManager.clearAllImages() }
                         
-                        HoverHandler { id: refreshHover; enabled: !apiManager.isLoading }
-                        TapHandler { enabled: !apiManager.isLoading; onTapped: root.refreshRequested(root.searchNsfw) }
-                        
-                        Row {
-                            id: refreshRow
+                            Icon {
                             anchors.centerIn: parent
-                            spacing: themeRef.spacingSm
-                            
-                            Item {
-                                    width: themeRef.iconSm
-                                    height: themeRef.iconSm
-                                anchors.verticalCenter: parent.verticalCenter
-                                
-                                LoadingIndicator {
-                                    anchors.fill: parent
-                                        size: themeRef.iconSm
-                                    running: apiManager.isLoading
-                                    themeRef: root.themeRef
-                                    indicatorColor: themeRef.textOnAccent
-                                    visible: apiManager.isLoading
-                                }
-                                
-                                    Icon {
-                                        anchors.centerIn: parent
-                                        size: themeRef.iconSm
-                                        source: "resources/icons/refresh.svg"
-                                        color: themeRef.textOnAccent
-                                    visible: !apiManager.isLoading
-                                }
+                                size: themeRef.iconSm
+                                source: "resources/icons/delete.svg"
+                                color: clearHover.hovered ? themeRef.textPrimary : themeRef.textSecondary
                             }
                             
-                            Text {
-                                text: apiManager.isLoading ? qsTr("Loading...") : qsTr("Refresh")
-                                    color: themeRef.textOnAccent
-                                font.pixelSize: themeRef.fontSizeSm
-                                    font.weight: Font.DemiBold
-                                    font.family: themeRef.fontSecondary
-                                anchors.verticalCenter: parent.verticalCenter
-                                }
-                            }
-                            
-                            scale: refreshHover.hovered ? 1.02 : 1.0
+                            scale: clearHover.hovered ? 1.05 : 1.0
                             Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                     }
                     
@@ -352,7 +304,6 @@ Item {
                             scale: filterHover.hovered ? 1.05 : 1.0
                             Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                         }
-                    }
                 }
             }
             
@@ -514,51 +465,10 @@ Item {
         
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: qsTr("Click Refresh to load images from APIs")
+            text: qsTr("Images will load automatically as you scroll")
             color: themeRef.textMuted
             font.pixelSize: themeRef.fontSizeMd
             font.family: themeRef.fontSecondary
-        }
-        
-        Rectangle {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: loadEmptyRow.width + themeRef.spacingXxl * 2
-            height: themeRef.buttonHeightLg
-            radius: themeRef.radiusMd
-            
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: emptyLoadHover.hovered ? themeRef.accentHover : themeRef.accent }
-                GradientStop { position: 1.0; color: emptyLoadHover.hovered ? themeRef.accentHover : themeRef.gradientPrimaryEnd }
-            }
-            
-            HoverHandler { id: emptyLoadHover }
-            TapHandler { onTapped: root.refreshRequested(root.searchNsfw) }
-            
-            Row {
-                id: loadEmptyRow
-                anchors.centerIn: parent
-                spacing: themeRef.spacingMd
-                
-                Icon {
-                    size: themeRef.iconMd
-                    source: "resources/icons/refresh.svg"
-                    color: themeRef.textOnAccent
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-                
-                Text {
-                    text: qsTr("Load Images")
-                    color: themeRef.textOnAccent
-                    font.pixelSize: themeRef.fontSizeMd
-                    font.bold: true
-                    font.family: themeRef.fontSecondary
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-            }
-            
-            scale: emptyLoadHover.hovered ? 1.03 : 1.0
-            Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
         }
     }
 }

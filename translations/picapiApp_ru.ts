@@ -204,12 +204,8 @@
         <translation>Пока нет изображений</translation>
     </message>
     <message>
-        <source>Click Refresh to load images from APIs</source>
-        <translation>Нажмите Обновить для загрузки изображений</translation>
-    </message>
-    <message>
-        <source>Load Images</source>
-        <translation>Загрузить изображения</translation>
+        <source>Images will load automatically as you scroll</source>
+        <translation>Изображения будут загружаться автоматически при прокрутке</translation>
     </message>
     <message>
         <source>NSFW</source>

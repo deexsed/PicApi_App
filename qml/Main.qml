@@ -31,6 +31,15 @@ ApplicationWindow {
         Component.onCompleted: enableAeroSnap()
     }
     
+    // Обработка закрытия окна
+    onClosing: function(close) {
+        // Отключить native event filter перед закрытием
+        if (windowHelper) {
+            windowHelper.disableAeroSnap()
+        }
+        close.accepted = true
+    }
+    
     // Current page state
     property int currentPage: 0 // 0: Home, 1: Gallery, 2: Settings, 3: Viewer, 4: History
     property int previousPage: 1 // Track previous page for back navigation
@@ -200,29 +209,6 @@ ApplicationWindow {
             
             Item { Layout.fillWidth: true }
             
-            // Loading status indicator
-            Row {
-                spacing: theme.spacingXs
-                visible: apiManager.isLoading
-                
-                LoadingIndicator {
-                    width: theme.iconSm
-                    height: theme.iconSm
-                    size: theme.iconSm
-                    running: apiManager.isLoading
-                    themeRef: theme
-                    indicatorColor: theme.accent
-                }
-                
-                Text {
-                    text: qsTr("Loading...")
-                    color: theme.accent
-                    font.pixelSize: theme.fontSizeXs
-                    font.family: theme.fontMono
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-            }
-            
             Item { Layout.preferredWidth: theme.spacingMd }
             
             // Window controls - standard Windows style (instant color change, no animation)
@@ -300,7 +286,7 @@ ApplicationWindow {
                     color: closeHover.hovered ? theme.closeButtonHover : "transparent"
                     
                     HoverHandler { id: closeHover }
-                    TapHandler { onTapped: Qt.quit() }
+                    TapHandler { onTapped: root.close() }
                     
                     Item {
                         anchors.centerIn: parent
@@ -390,7 +376,6 @@ ApplicationWindow {
                         imageManager.addToHistory(imageId)
                         root.openViewer(imageId, index)
                     }
-                    onRefreshRequested: function(nsfw) { refreshImages(nsfw) }
                     onLoadMoreRequested: function(nsfw) { loadMoreImages(nsfw) }
                 }
                 

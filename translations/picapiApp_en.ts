@@ -236,12 +236,8 @@
         <translation>No images yet</translation>
     </message>
     <message>
-        <source>Click Refresh to load images from APIs</source>
-        <translation>Click Refresh to load images from APIs</translation>
-    </message>
-    <message>
-        <source>Load Images</source>
-        <translation>Load Images</translation>
+        <source>Images will load automatically as you scroll</source>
+        <translation>Images will load automatically as you scroll</translation>
     </message>
     <message>
         <source>NSFW</source>

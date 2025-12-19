@@ -36,6 +36,7 @@ public:
     void setControlButtonsWidth(int width);
 
     Q_INVOKABLE void enableAeroSnap();
+    Q_INVOKABLE void disableAeroSnap();
     Q_INVOKABLE void toggleMaximize();
     Q_INVOKABLE bool isMaximized() const;
 
@@ -55,6 +56,7 @@ private:
     int m_resizeMargin = 8;
     int m_controlButtonsWidth = 138;  // Default: 3 buttons * 46px
     bool m_aeroSnapEnabled = false;
+    bool m_isClosing = false;
 };
 
 #endif // WINDOWHELPER_H
