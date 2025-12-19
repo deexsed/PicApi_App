@@ -8,6 +8,7 @@
 #include <QCache>
 #include <QSet>
 #include <QMutex>
+#include <QTimer>
 #include <memory>
 #include "ApiManager.h"
 
@@ -84,6 +85,8 @@ private:
     QByteArray loadFromCache(const QString &imageId) const;
     QString getCachePath(const QString &imageId) const;
     bool isDuplicate(const QString &url) const;
+    void cleanupOldImages();  // Remove old images from memory
+    void enforceMemoryLimits();  // Enforce memory cache size limits
     
     void loadFavorites();
     void saveFavorites();
@@ -95,17 +98,27 @@ private:
     std::unique_ptr<QNetworkAccessManager> m_networkManager;
     QList<ImageInfo> m_images;
     QCache<QString, QByteArray> m_cachedImages;
+    QTimer *m_cleanupTimer;
     QSet<QString> m_urlHashes;  // For duplicate detection
     QMap<QNetworkReply*, QString> m_pendingDownloads;
     QSet<QString> m_favorites;
     QStringList m_history;
+    QStringList m_downloadQueue;  // Queue of images waiting to be downloaded
     
     mutable QMutex m_mutex;
     bool m_isDownloading = false;
     double m_downloadProgress = 0.0;
     int m_completedDownloads = 0;
     int m_totalDownloads = 0;
+    
+    // Memory management
+    qint64 m_memoryCacheSize = 0;  // Current size in bytes
+    QMap<QString, qint64> m_imageSizes;  // Track size of each cached image
+    
     static constexpr int MAX_HISTORY_SIZE = 100;
+    static constexpr int MAX_IMAGES_IN_MEMORY = 1000;  // Maximum images in m_images list
+    static constexpr qint64 MAX_MEMORY_CACHE_SIZE = 100 * 1024 * 1024;  // 100 MB limit
+    static constexpr int MAX_CONCURRENT_DOWNLOADS = 5;  // Maximum concurrent image downloads
 };
 
 #endif // IMAGEMANAGER_H

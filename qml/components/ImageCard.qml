@@ -139,18 +139,19 @@ Item {
     AnimatedImage {
         id: animatedImage
         anchors.fill: parent
-                source: (root.isGif && settingsManager.autoplayGif) ? root.imageUrl : ""
+        source: (root.isGif && settingsManager.autoplayGif) ? root.imageUrl : ""
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true
-        playing: root.isGif && settingsManager.autoplayGif
+        // Пауза когда карточка не видна
+        playing: root.isGif && settingsManager.autoplayGif && root.visible
         visible: root.isGif && settingsManager.autoplayGif
                 
-                // High quality interpolation
-                smooth: true
+        // High quality interpolation
+        smooth: true
         
         opacity: status === AnimatedImage.Ready ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
+        Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
         
         // NSFW blur effect
         layer.enabled: root.shouldBlur

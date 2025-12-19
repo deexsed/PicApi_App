@@ -19,8 +19,14 @@ Item {
     }
     
     // Calculate columns based on available width and target cell size
-    property int columns: Math.max(1, Math.floor(width / (targetCellSize + themeRef.spacingMd)))
-    property int cellSize: Math.floor((width - themeRef.spacingMd) / columns) - themeRef.spacingMd
+    property int columns: {
+        if (width <= 0) return 1
+        return Math.max(1, Math.floor(width / (targetCellSize + themeRef.spacingMd)))
+    }
+    property int cellSize: {
+        if (columns <= 0) return targetCellSize
+        return Math.floor((width - themeRef.spacingMd * (columns + 1)) / columns)
+    }
     
     // Check for more content when layout changes
     onColumnsChanged: {
@@ -48,16 +54,16 @@ Item {
         }
         
         // If content doesn't fill the viewport, load more immediately
-        if (flickable.contentHeight <= flickable.height) {
+        if (gridView.contentHeight <= gridView.height) {
             root._loadRequestPending = true
             root.loadMoreRequested()
             return
         }
         
         // For scrolling: check if user is near the end
-        var distanceFromEnd = flickable.contentHeight - (flickable.contentY + flickable.height)
+        var distanceFromEnd = gridView.contentHeight - (gridView.contentY + gridView.height)
         // Load more when within 2 screen heights of the end
-        if (distanceFromEnd < flickable.height * 2 && distanceFromEnd >= 0) {
+        if (distanceFromEnd < gridView.height * 2 && distanceFromEnd >= 0) {
             root._loadRequestPending = true
             root.loadMoreRequested()
         }
@@ -84,16 +90,17 @@ Item {
         })
     }
     
-    Flickable {
-        id: flickable
+    GridView {
+        id: gridView
         anchors.fill: parent
-        contentWidth: width
-        contentHeight: contentColumn.height
+        model: root.model
+        cellWidth: root.cellSize + themeRef.spacingMd
+        cellHeight: root.cellSize + themeRef.spacingMd
         clip: true
+        cacheBuffer: (root.cellSize + themeRef.spacingMd) * 3  // Кэшировать 3 экрана вперед и назад
         boundsBehavior: Flickable.StopAtBounds
         flickDeceleration: 1500
         maximumFlickVelocity: 4000
-        flickableDirection: Flickable.VerticalFlick
         
         // Infinite scroll: detect when user is near the end
         onContentYChanged: {
@@ -114,26 +121,27 @@ Item {
             anchors.fill: parent
             acceptedButtons: Qt.MiddleButton
             cursorShape: parent.middleMouseScrolling ? Qt.BlankCursor : Qt.ArrowCursor
+            z: -1  // Behind GridView
             
             onPressed: function(mouse) {
                 if (mouse.button === Qt.MiddleButton) {
-                    flickable.middleMouseScrolling = true
-                    flickable.middleMouseStartPos = Qt.point(mouse.x, mouse.y)
-                    flickable.middleMouseStartContentY = flickable.contentY
+                    gridView.middleMouseScrolling = true
+                    gridView.middleMouseStartPos = Qt.point(mouse.x, mouse.y)
+                    gridView.middleMouseStartContentY = gridView.contentY
                 }
             }
             
             onPositionChanged: function(mouse) {
-                if (flickable.middleMouseScrolling) {
-                    var deltaY = mouse.y - flickable.middleMouseStartPos.y
-                    var newContentY = flickable.middleMouseStartContentY - deltaY
-                    flickable.contentY = Math.max(0, Math.min(flickable.contentHeight - flickable.height, newContentY))
+                if (gridView.middleMouseScrolling) {
+                    var deltaY = mouse.y - gridView.middleMouseStartPos.y
+                    var newContentY = gridView.middleMouseStartContentY - deltaY
+                    gridView.contentY = Math.max(0, Math.min(gridView.contentHeight - gridView.height, newContentY))
                 }
             }
             
             onReleased: function(mouse) {
                 if (mouse.button === Qt.MiddleButton) {
-                    flickable.middleMouseScrolling = false
+                    gridView.middleMouseScrolling = false
                 }
             }
             
@@ -146,13 +154,13 @@ Item {
                 color: themeRef.glass
                 border.width: 1
                 border.color: themeRef.glassBorder
-                visible: flickable.middleMouseScrolling
+                visible: gridView.middleMouseScrolling
                 z: 1000
                 
                 Icon {
                     anchors.centerIn: parent
                     size: 20
-                    source: flickable.contentY < flickable.middleMouseStartContentY ? 
+                    source: gridView.contentY < gridView.middleMouseStartContentY ? 
                             "resources/icons/chevron-up.svg" : "resources/icons/chevron-down.svg"
                     color: themeRef.accent
                 }
@@ -178,95 +186,76 @@ Item {
             }
         }
         
-        Column {
-            id: contentColumn
-            width: parent.width
-            spacing: themeRef.spacingMd
+        delegate: Item {
+            width: root.cellSize
+            height: root.cellSize
             
-            Grid {
-                id: gridView
-                width: parent.width
-                columns: root.columns
-                spacing: themeRef.spacingMd
+            ImageCard {
+                anchors.fill: parent
                 
-                property var model: null
+                themeRef: root.themeRef
+                imageId: model.imageId
+                imageUrl: model.imageUrl
+                thumbnailUrl: model.thumbnailUrl
+                sourceApi: model.sourceApi
+                tag: model.tag
+                tags: model.tags || []
+                isGif: model.isGif
+                isCached: model.isCached
+                isFavorite: model.isFavorite || false
+                isNsfw: model.isNsfw || false
+                showNsfw: root.showNsfwImages
+                imageIndex: index
                 
-                // Check for more content when model changes
-                onModelChanged: {
-                    Qt.callLater(function() {
-                        checkLoadMore()
-                    })
-                }
-                
-                // Also check when count changes (new items added)
-                Connections {
-                    target: gridView.model
-                    function onCountChanged() {
-                        Qt.callLater(function() {
-                            checkLoadMore()
-                        })
-                    }
-                }
-                
-                Repeater {
-                    model: gridView.model
-                    
-                    delegate: Item {
-                        width: root.cellSize
-                        height: root.cellSize
-                        
-                        ImageCard {
-                            anchors.fill: parent
-                            
-                            themeRef: root.themeRef
-                            imageId: model.imageId
-                            imageUrl: model.imageUrl
-                            thumbnailUrl: model.thumbnailUrl
-                            sourceApi: model.sourceApi
-                            tag: model.tag
-                            tags: model.tags || []
-                            isGif: model.isGif
-                            isCached: model.isCached
-                            isFavorite: model.isFavorite || false
-                            isNsfw: model.isNsfw || false
-                            showNsfw: root.showNsfwImages
-                            imageIndex: index
-                            
-                            onClicked: root.imageClicked(model.imageId, index)
-                            onFavoriteClicked: imageManager.toggleFavorite(model.imageId)
-                        }
-                    }
-                }
+                onClicked: root.imageClicked(model.imageId, index)
+                onFavoriteClicked: imageManager.toggleFavorite(model.imageId)
+            }
+        }
+        
+        // Check for more content when model changes
+        onModelChanged: {
+            Qt.callLater(function() {
+                checkLoadMore()
+            })
+        }
+        
+        // Also check when count changes (new items added)
+        Connections {
+            target: gridView.model
+            function onCountChanged() {
+                Qt.callLater(function() {
+                    checkLoadMore()
+                })
+            }
+        }
+        
+        // Loading indicator footer
+        footer: Item {
+            width: gridView.width
+            height: root.isLoading ? 80 : 0
+            visible: root.isLoading
+            
+            Behavior on height {
+                NumberAnimation { duration: 200 }
             }
             
-            // Loading indicator at the bottom - always takes space when visible
-            Item {
-                width: parent.width
-                height: root.isLoading ? 80 : 0
+            Row {
+                anchors.centerIn: parent
+                spacing: themeRef.spacingMd
                 visible: root.isLoading
                 
-                Behavior on height {
-                    NumberAnimation { duration: 200 }
+                LoadingIndicator {
+                    size: themeRef.iconMd
+                    running: root.isLoading
+                    themeRef: root.themeRef
                 }
                 
-                Row {
-                    anchors.centerIn: parent
-                    spacing: themeRef.spacingMd
-                    visible: root.isLoading
-                    
-                    LoadingIndicator {
-                        size: themeRef.iconMd
-                        running: root.isLoading
-                        themeRef: root.themeRef
-                    }
-                    
-                    Text {
-                        text: qsTr("Loading more...")
-                        color: themeRef.textMuted
-                        font.pixelSize: themeRef.fontSizeSm
-                        font.family: themeRef.fontSecondary
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
+                Text {
+                    text: qsTr("Loading more...")
+                    color: themeRef.textMuted
+                    font.pixelSize: themeRef.fontSizeSm
+                    font.family: themeRef.fontSecondary
+                    anchors.verticalCenter: parent.verticalCenter
                 }
             }
         }
