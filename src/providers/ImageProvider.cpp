@@ -43,27 +43,29 @@ QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &
         }
     }
     
-    // Загрузить изображение (приоритет временному кэшу)
+    // Загрузить изображение из кэша
     QImage image;
     if (m_imageManager) {
-        QByteArray imageData = m_imageManager->getImageData(id);
-        if (!imageData.isEmpty()) {
-            // Проверить, не является ли это GIF
-            bool isGif = (imageData.size() > 6 && 
-                        (imageData.startsWith("GIF87a") || imageData.startsWith("GIF89a")));
-            
-            if (!isGif) {
-                // Для обычных изображений загружаем через getImage
-                image = m_imageManager->getImage(id);
+        // Проверить, есть ли изображение в кэше
+        if (m_imageManager->isImageCached(id)) {
+            QByteArray imageData = m_imageManager->getImageData(id);
+            if (!imageData.isEmpty()) {
+                // Проверить, не является ли это GIF
+                bool isGif = (imageData.size() > 6 && 
+                            (imageData.startsWith("GIF87a") || imageData.startsWith("GIF89a")));
+                
+                if (!isGif) {
+                    // Для обычных изображений загружаем через getImage
+                    image = m_imageManager->getImage(id);
+                }
+                // Для GIF возвращаем пустое изображение - QML должен использовать оригинальный URL
             }
-            // Для GIF возвращаем пустое изображение - QML должен использовать оригинальный URL
         }
     }
     
     if (image.isNull()) {
-        // Не возвращаем placeholder - пусть QML обработает ошибку загрузки
-        // Это позволит использовать fallback на оригинальный URL
-        // Возвращаем пустое изображение, чтобы QML мог использовать оригинальный URL
+        // Если изображение не найдено в кэше, возвращаем пустое изображение
+        // QML должен использовать fallback на оригинальный URL
         return QImage();
     }
     

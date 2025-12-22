@@ -134,7 +134,7 @@ ApplicationWindow {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 1
+            height: theme.separatorWidth
             
             gradient: Gradient {
                 orientation: Gradient.Horizontal
@@ -213,10 +213,10 @@ ApplicationWindow {
                 Layout.preferredHeight: theme.iconSm + theme.spacingXxs
                 radius: theme.radiusXs
                 color: theme.surface
-                border.width: 1
+                border.width: theme.borderWidthThin
                 border.color: theme.surfaceBorder
                 
-                opacity: 0.8
+                opacity: theme.opacityVisible
                 
                 Text {
                     id: versionText
@@ -234,13 +234,13 @@ ApplicationWindow {
             
             // Window controls - standard Windows style
             Row {
-                spacing: 0
+                spacing: theme.spacingNone
                 
                 // Minimize
                 Rectangle {
                     width: theme.windowControlWidth
                     height: theme.titleBarHeight
-                    color: minHover.hovered ? theme.backgroundHover : "transparent"
+                    color: minHover.hovered ? theme.backgroundHover : theme.transparent
                     
                     Behavior on color {
                         ColorAnimation { duration: theme.animInstant }
@@ -261,7 +261,7 @@ ApplicationWindow {
                 Rectangle {
                     width: theme.windowControlWidth
                     height: theme.titleBarHeight
-                    color: maxHover.hovered ? theme.backgroundHover : "transparent"
+                    color: maxHover.hovered ? theme.backgroundHover : theme.transparent
                     
                     Behavior on color {
                         ColorAnimation { duration: theme.animInstant }
@@ -278,8 +278,8 @@ ApplicationWindow {
                         // Single square for normal state
                         Rectangle {
                             anchors.fill: parent
-                            color: "transparent"
-                            border.width: 1
+                            color: theme.transparent
+                            border.width: theme.borderWidthThin
                             border.color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
                             visible: !root.isMaximized
                         }
@@ -290,8 +290,8 @@ ApplicationWindow {
                             y: 0
                             width: theme.spacingSm
                             height: theme.spacingSm
-                            color: "transparent"
-                            border.width: 1
+                            color: theme.transparent
+                            border.width: theme.borderWidthThin
                             border.color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
                             visible: root.isMaximized
                         }
@@ -301,7 +301,7 @@ ApplicationWindow {
                             width: theme.spacingSm
                             height: theme.spacingSm
                             color: theme.glass
-                            border.width: 1
+                            border.width: theme.borderWidthThin
                             border.color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
                             visible: root.isMaximized
                         }
@@ -312,14 +312,19 @@ ApplicationWindow {
                 Rectangle {
                     width: theme.windowControlWidth
                     height: theme.titleBarHeight
-                    color: closeHover.hovered ? theme.closeButtonHover : "transparent"
+                    color: closeHover.hovered ? theme.closeButtonHover : theme.transparent
                     
                     Behavior on color {
                         ColorAnimation { duration: theme.animInstant }
                     }
                     
                     HoverHandler { id: closeHover }
-                    TapHandler { onTapped: root.close() }
+                    
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.LeftButton
+                        onClicked: root.close()
+                    }
                     
                     Item {
                         anchors.centerIn: parent
@@ -330,7 +335,7 @@ ApplicationWindow {
                         Rectangle {
                             anchors.centerIn: parent
                             width: theme.iconSm
-                            height: 1
+                            height: theme.separatorWidth
                             rotation: 45
                             color: closeHover.hovered ? theme.closeButtonIcon : theme.textSecondary
                             
@@ -341,7 +346,7 @@ ApplicationWindow {
                         Rectangle {
                             anchors.centerIn: parent
                             width: theme.iconSm
-                            height: 1
+                            height: theme.separatorWidth
                             rotation: -45
                             color: closeHover.hovered ? theme.closeButtonIcon : theme.textSecondary
                             
@@ -465,6 +470,46 @@ ApplicationWindow {
                             root.selectedImageIndex = newIndex
                         }
                     }
+                    onLoadMoreRequested: function(nsfw) { 
+                        loadMoreImages(nsfw)
+                    }
+                }
+                
+                // Автоматический переход к следующему изображению после загрузки новых
+                property int _previousImageCount: 0
+                property int _pendingNextIndex: -1
+                
+                Connections {
+                    target: viewerPage
+                    function onLoadMoreRequested(nsfw) {
+                        // Сохраняем текущее количество изображений перед загрузкой
+                        root._previousImageCount = imageModel.count
+                        root._pendingNextIndex = root.selectedImageIndex
+                    }
+                }
+                
+                Connections {
+                    target: apiManager
+                    function onIsLoadingChanged() {
+                        // Когда загрузка завершается и мы были на последнем изображении
+                        if (!apiManager.isLoading && root._pendingNextIndex >= 0) {
+                            // Небольшая задержка для обновления модели
+                            Qt.callLater(function() {
+                                if (imageModel.count > root._previousImageCount && 
+                                    root._pendingNextIndex === root._previousImageCount - 1) {
+                                    // Были на последнем, теперь есть новые - переходим к следующему
+                                    var nextIndex = root._pendingNextIndex + 1
+                                    if (nextIndex < imageModel.count) {
+                                        var img = imageModel.getImage(nextIndex)
+                                        root.selectedImageId = img.id
+                                        root.selectedImageIndex = nextIndex
+                                    }
+                                }
+                                // Сброс флага
+                                root._pendingNextIndex = -1
+                            })
+                        }
+                    }
                 }
                 
                 // History page
@@ -511,14 +556,14 @@ ApplicationWindow {
                     width: theme.spacing5xl + theme.spacingXs
                     height: theme.spacing5xl + theme.spacingXs
                     radius: width / 2
-                    color: "transparent"
+                    color: theme.transparent
                     
                     Rectangle {
                         anchors.fill: parent
                         radius: parent.radius
                         gradient: Gradient {
                             GradientStop { position: 0.0; color: theme.accentGlow }
-                            GradientStop { position: 1.0; color: "transparent" }
+                            GradientStop { position: 1.0; color: theme.transparent }
                         }
                     }
                     

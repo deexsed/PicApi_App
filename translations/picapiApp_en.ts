@@ -755,6 +755,42 @@
         <translation>Manage cached images</translation>
     </message>
     <message>
+        <source>Saved images:</source>
+        <translation>Saved images:</translation>
+    </message>
+    <message>
+        <source>Images saved permanently for offline access</source>
+        <translation>Images saved permanently for offline access</translation>
+    </message>
+    <message>
+        <source>Gallery cache:</source>
+        <translation>Gallery cache:</translation>
+    </message>
+    <message>
+        <source>Temporary cache for gallery preview, cleared automatically on exit</source>
+        <translation>Temporary cache for gallery preview, cleared automatically on exit</translation>
+    </message>
+    <message>
+        <source>Clearing...</source>
+        <translation>Clearing...</translation>
+    </message>
+    <message>
+        <source>thumbnails</source>
+        <translation>thumbnails</translation>
+    </message>
+    <message>
+        <source>Fast access thumbnails in RAM</source>
+        <translation>Fast access thumbnails in RAM</translation>
+    </message>
+    <message>
+        <source>items</source>
+        <translation>items</translation>
+    </message>
+    <message>
+        <source>Gallery preview cache, cleared automatically on exit</source>
+        <translation>Gallery preview cache, cleared automatically on exit</translation>
+    </message>
+    <message>
         <source>Saved:</source>
         <translation>Saved:</translation>
     </message>
@@ -866,6 +902,14 @@
         <translation>Image Information</translation>
     </message>
     <message>
+        <source>File Size</source>
+        <translation>File Size</translation>
+    </message>
+    <message>
+        <source>Not cached</source>
+        <translation>Not cached</translation>
+    </message>
+    <message>
         <source>Resolution</source>
         <translation>Resolution</translation>
     </message>
@@ -912,6 +956,30 @@
     <message>
         <source>NSFW</source>
         <translation>NSFW</translation>
+    </message>
+    <message>
+        <source>Basic Information</source>
+        <translation>Basic Information</translation>
+    </message>
+    <message>
+        <source>Image ID</source>
+        <translation>Image ID</translation>
+    </message>
+    <message>
+        <source>Favorite</source>
+        <translation>Favorite</translation>
+    </message>
+    <message>
+        <source>Loaded</source>
+        <translation>Loaded</translation>
+    </message>
+    <message>
+        <source>Open in browser</source>
+        <translation>Open in browser</translation>
+    </message>
+    <message>
+        <source>Unknown source</source>
+        <translation>Unknown source</translation>
     </message>
 </context>
 <context>

@@ -7,6 +7,8 @@
 #include <QMap>
 #include <QVariantMap>
 #include <QList>
+#include <QThreadPool>
+#include <functional>
 #include <memory>
 
 class ImageManager;
@@ -52,6 +54,12 @@ public:
     void registerImageProvider(ImageProvider *provider);
     void registerCacheManager(CacheManager *cacheManager);
     void setLockManager(LockManager *lockManager);
+    
+    // Управление потоками (централизованное)
+    void runInBackground(std::function<void()> task);
+    void setMaxThreadCount(int maxThreads);
+    int maxThreadCount() const;
+    int activeThreadCount() const;
     
     // Политики управления ресурсами
     Q_INVOKABLE void requestMemoryCleanup();
@@ -115,6 +123,9 @@ private:
     ImageProvider *m_imageProvider = nullptr;
     CacheManager *m_cacheManager = nullptr;  // Менеджер кэширования
     LockManager *m_lockManager = nullptr;  // Менеджер блокировок
+    
+    // Управление потоками
+    QThreadPool *m_threadPool = nullptr;  // Централизованный пул потоков
     
     // История использования для расчета среднего CPU
     QList<double> m_cpuHistory;

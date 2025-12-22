@@ -106,8 +106,10 @@ Item {
         clip: true
         cacheBuffer: (root.cellSize + themeRef.spacingMd) * 1  // Кэшировать 1 экран вперед и назад (уменьшено для экономии ОЗУ)
         boundsBehavior: Flickable.StopAtBounds
-        flickDeceleration: 1500
-        maximumFlickVelocity: 4000
+        flickDeceleration: 2000  // Более плавное замедление
+        maximumFlickVelocity: themeRef.flickVelocityMax
+        preferredHighlightBegin: 0
+        preferredHighlightEnd: 0
         
         // Infinite scroll: detect when user is near the end (с дебаунсом)
         onContentYChanged: {
@@ -155,11 +157,11 @@ Item {
             // Visual indicator for middle mouse scrolling
             Rectangle {
                 anchors.centerIn: parent
-                width: 48
-                height: 48
-                radius: 24
+                width: themeRef.iconXxl
+                height: themeRef.iconXxl
+                radius: themeRef.radius3xl
                 color: themeRef.glass
-                border.width: 1
+                border.width: themeRef.borderWidthThin
                 border.color: themeRef.glassBorder
                 visible: gridView.middleMouseScrolling
                 z: 1000
@@ -179,17 +181,17 @@ Item {
             
             background: Rectangle {
                 implicitWidth: themeRef.scrollbarWidth
-                color: "transparent"
+                color: themeRef.transparent
             }
             
             contentItem: Rectangle {
                 implicitWidth: themeRef.scrollbarWidth
                 radius: themeRef.scrollbarWidth / 2
                 color: parent.hovered ? themeRef.scrollbarHandleHover : themeRef.scrollbarHandle
-                opacity: parent.active ? 1 : 0.6
+                opacity: parent.active ? themeRef.opacityFull : themeRef.opacityDisabled
                 
                 Behavior on color { ColorAnimation { duration: themeRef.animFast } }
-                Behavior on opacity { NumberAnimation { duration: themeRef.animFast } }
+                Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
             }
         }
         

@@ -37,7 +37,7 @@ Item {
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: themeRef.accent }
                     GradientStop { position: 0.6; color: themeRef.gradientPrimaryEnd }
-                    GradientStop { position: 1.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
                 }
                 
                 SequentialAnimation on x {
@@ -68,7 +68,7 @@ Item {
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: themeRef.secondary }
                     GradientStop { position: 0.6; color: themeRef.gradientSecondaryEnd }
-                    GradientStop { position: 1.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
                 }
                 
                 SequentialAnimation on x {
@@ -98,7 +98,7 @@ Item {
                 
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: themeRef.tertiary }
-                    GradientStop { position: 1.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
                 }
                 
                 SequentialAnimation on y {
@@ -254,7 +254,7 @@ Item {
                         width: themeRef.spacing5xl + themeRef.spacing4xl
                         height: themeRef.spacing5xl + themeRef.spacing4xl
                         radius: width / 2
-                        color: "transparent"
+                        color: themeRef.transparent
                         
                         Rectangle {
                             anchors.fill: parent
@@ -262,7 +262,7 @@ Item {
                             gradient: Gradient {
                                 GradientStop { position: 0.0; color: themeRef.accentGlow }
                                 GradientStop { position: 0.5; color: themeRef.accentMuted }
-                                GradientStop { position: 1.0; color: "transparent" }
+                                GradientStop { position: 1.0; color: themeRef.transparent }
                             }
                         }
                         
@@ -357,7 +357,7 @@ Item {
                         
                         Rectangle {
                             width: themeRef.spacingXxl
-                            height: 1
+                            height: themeRef.separatorWidth
                             color: themeRef.accent
                             opacity: themeRef.overlayOpacity * 0.5
                             anchors.verticalCenter: parent.verticalCenter
@@ -369,12 +369,12 @@ Item {
                             font.pixelSize: themeRef.fontSizeSm
                             font.family: themeRef.fontMono
                             font.letterSpacing: themeRef.spacingXs
-                            opacity: 0.9
+                            opacity: themeRef.opacityHigh
                         }
                         
                         Rectangle {
                             width: themeRef.spacingXxl
-                            height: 1
+                            height: themeRef.separatorWidth
                             color: themeRef.accent
                             opacity: themeRef.overlayOpacity * 0.5
                             anchors.verticalCenter: parent.verticalCenter
@@ -583,7 +583,7 @@ Item {
                     height: themeRef.buttonHeightXl
                     radius: themeRef.radiusLg
                     color: loadHover.hovered ? themeRef.surfaceHover : themeRef.surface
-                    border.width: 1
+                    border.width: themeRef.borderWidthThin
                     border.color: loadHover.hovered ? themeRef.accent : themeRef.border
                     
                     HoverHandler { id: loadHover }
@@ -656,7 +656,7 @@ Item {
                             height: themeRef.spacingXxl - themeRef.spacingXs
                             radius: themeRef.radiusRound
                             color: themeRef.surface
-                            border.width: 1
+                            border.width: themeRef.borderWidthThin
                             border.color: themeRef.surfaceBorder
                             
                             Row {
@@ -685,7 +685,7 @@ Item {
             }
             
             // Bottom spacing
-            Item { height: themeRef.spacing5xl; width: 1 }
+            Item { height: themeRef.spacing5xl; width: themeRef.separatorWidth }
         }
     }
     
@@ -694,7 +694,7 @@ Item {
         id: statCard
         color: themeRef.surface
         radius: themeRef.radiusMd
-        border.width: 1
+        border.width: themeRef.borderWidthThin
         border.color: statHover.hovered ? accentColor : themeRef.surfaceBorder
         
         required property QtObject themeRef
@@ -717,14 +717,14 @@ Item {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            height: 2
-            radius: 1
+            height: themeRef.borderWidthNormal
+            radius: themeRef.radiusXs
             
             gradient: Gradient {
                 orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.0; color: themeRef.transparent }
                 GradientStop { position: 0.5; color: statCard.accentColor }
-                GradientStop { position: 1.0; color: "transparent" }
+                GradientStop { position: 1.0; color: themeRef.transparent }
             }
             opacity: statHover.hovered ? 1 : themeRef.overlayOpacity * 0.5
             
@@ -746,7 +746,7 @@ Item {
                 color: statCard.accentColor
                 visible: statCard.iconSource.length > 0
                 anchors.verticalCenter: parent.verticalCenter
-                opacity: 0.9
+                opacity: themeRef.opacityHigh
             }
             
             Column {
@@ -777,7 +777,7 @@ Item {
         height: featureColumn.height + themeRef.spacingLg * 2
         radius: themeRef.radiusMd
         color: themeRef.surface
-        border.width: 1
+        border.width: themeRef.borderWidthThin
         border.color: featureHover.hovered ? accentColor : themeRef.surfaceBorder
         
         required property QtObject themeRef

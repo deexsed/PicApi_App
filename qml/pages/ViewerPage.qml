@@ -15,11 +15,15 @@ Item {
     
     signal closeRequested()
     signal navigateImage(int newIndex)
+    signal loadMoreRequested(bool nsfw)  // Сигнал для подгрузки новых изображений
     
-    // Background
+    // Background with subtle gradient
     Rectangle {
         anchors.fill: parent
-        color: themeRef.background
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: themeRef.background }
+            GradientStop { position: 1.0; color: themeRef.backgroundSecondary }
+        }
     }
     
     // Keyboard navigation
@@ -36,14 +40,28 @@ Item {
     function navigatePrev() {
         if (imageIndex > 0) {
             navigateImage(imageIndex - 1)
+        } else {
+            // Бесконечный скроллинг - переход к последнему изображению
+            navigateImage(imageModel.count - 1)
         }
     }
     
     function navigateNext() {
         if (imageIndex < imageModel.count - 1) {
             navigateImage(imageIndex + 1)
-        } else if (settingsManager.slideshowEnabled) {
-            navigateImage(0)
+            
+            // Предзагрузка: если осталось 3 или меньше изображений до конца
+            if (imageIndex + 1 >= imageModel.count - 3 && !apiManager.isLoading) {
+                var nsfwEnabled = settingsManager.nsfwEnabled || false
+                root.loadMoreRequested(nsfwEnabled)
+            }
+        } else {
+            // Бесконечный скроллинг - подгрузка новых изображений
+            // Используем настройки NSFW из settingsManager
+            var nsfwEnabled = settingsManager.nsfwEnabled || false
+            root.loadMoreRequested(nsfwEnabled)
+            // После загрузки новых изображений автоматически перейдем к следующему
+            // (это произойдет через Connections в Main.qml)
         }
     }
     
@@ -60,6 +78,20 @@ Item {
         if (slideshowTimer.running) {
             slideshowTimer.restart()
         }
+        
+        // Сброс масштаба изображения при смене
+        if (mainImage) {
+            mainImage.scale = 1.0
+        }
+        if (animatedMainImage) {
+            animatedMainImage.scale = 1.0
+        }
+        
+        // Сброс позиции прокрутки
+        if (flickable) {
+            flickable.contentX = 0
+            flickable.contentY = 0
+        }
     }
     
     // File dialog for saving
@@ -68,7 +100,7 @@ Item {
         title: qsTr("Select folder to save image")
         onAccepted: {
             var folder = selectedFolder.toString().replace("file:///", "")
-            var ext = root.imageInfo.isGif ? ".gif" : ".png"
+            var ext = root.imageInfo && root.imageInfo.isGif ? ".gif" : ".png"
             var filename = root.imageId + ext
             var fullPath = folder + "/" + filename
             imageManager.saveImageToFile(root.imageId, fullPath)
@@ -77,27 +109,41 @@ Item {
     
     ColumnLayout {
         anchors.fill: parent
-        spacing: 0
+        spacing: themeRef.spacingNone
         
-        // Header bar with glass effect
+        // Modern header bar with glass effect
         Rectangle {
+            id: headerBar
             Layout.fillWidth: true
             Layout.preferredHeight: themeRef.headerHeight
             color: themeRef.glass
+            border.width: themeRef.borderWidthThin
+            border.color: themeRef.glassBorder
             
-            // Bottom border with gradient
+            // Subtle gradient overlay
+            Rectangle {
+                anchors.fill: parent
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: themeRef.accentGlow }
+                    GradientStop { position: 0.3; color: themeRef.transparent }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
+                }
+                opacity: themeRef.opacityLow
+            }
+            
+            // Bottom accent line
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                height: 1
+                height: themeRef.separatorWidth
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
                     GradientStop { position: 0.0; color: themeRef.accent }
-                    GradientStop { position: 0.2; color: themeRef.border }
-                    GradientStop { position: 1.0; color: themeRef.border }
+                    GradientStop { position: 0.5; color: themeRef.border }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
                 }
-                opacity: 0.5
             }
             
             RowLayout {
@@ -106,14 +152,15 @@ Item {
                 anchors.rightMargin: themeRef.pageMargin
                 spacing: themeRef.spacingMd
                 
-                // Close button
+                // Close button with hover animation
                 Rectangle {
+                    id: closeButton
                     Layout.preferredWidth: themeRef.buttonHeightMd
                     Layout.preferredHeight: themeRef.buttonHeightMd
                     radius: themeRef.radiusMd
-                    color: closeHover.hovered ? themeRef.surfaceHover : "transparent"
-                    border.width: closeHover.hovered ? 1 : 0
-                    border.color: themeRef.border
+                    color: closeHover.hovered ? themeRef.surfaceHover : themeRef.transparent
+                    border.width: closeHover.hovered ? themeRef.borderWidthThin : themeRef.borderWidthNone
+                    border.color: themeRef.accent
                     
                     HoverHandler { id: closeHover }
                     TapHandler { onTapped: root.closeRequested() }
@@ -124,31 +171,52 @@ Item {
                         source: "resources/icons/back.svg"
                         color: closeHover.hovered ? themeRef.accent : themeRef.textPrimary
                     }
+                    
+                    scale: closeHover.hovered ? themeRef.scaleHover : 1.0
+                    Behavior on scale {
+                        NumberAnimation { 
+                            duration: themeRef.animFast
+                            easing.type: themeRef.easingSmooth
+                        }
+                    }
+                    Behavior on color {
+                        ColorAnimation { duration: themeRef.animFast }
+                    }
                 }
                 
-                // Separator
-                Rectangle { width: 1; height: themeRef.buttonHeightSm; color: themeRef.border }
+                Rectangle { 
+                    width: themeRef.separatorWidth
+                    height: themeRef.buttonHeightSm
+                    color: themeRef.border
+                    opacity: themeRef.opacityMuted
+                }
                 
-                // Image info
+                // Image source and tags
                 Column {
                     Layout.fillWidth: true
-                    spacing: 4
+                    Layout.maximumWidth: parent.width
+                    spacing: themeRef.spacingXs
                     
                     Text {
-                        text: root.imageInfo && root.imageInfo.sourceApi ? root.imageInfo.sourceApi : ""
+                        width: parent.width
+                        text: root.imageInfo && root.imageInfo.sourceApi ? root.imageInfo.sourceApi : qsTr("Unknown source")
                         color: themeRef.textPrimary
                         font.pixelSize: themeRef.fontSizeMd
                         font.bold: true
                         font.family: themeRef.fontSecondary
+                        elide: Text.ElideRight
                     }
                     
-                    Row {
-                        spacing: themeRef.spacingSm
+                    Flow {
+                        width: parent.width
+                        spacing: themeRef.spacingXs
+                        visible: (root.imageInfo && root.imageInfo.tags && root.imageInfo.tags.length > 0) || 
+                                 (root.imageInfo && root.imageInfo.tag && root.imageInfo.tag.length > 0)
                         
                         Repeater {
                             model: {
                                 if (root.imageInfo && root.imageInfo.tags && root.imageInfo.tags.length > 0) {
-                                    return root.imageInfo.tags.slice(0, 3)
+                                    return root.imageInfo.tags.slice(0, 4)
                                 } else if (root.imageInfo && root.imageInfo.tag) {
                                     return [root.imageInfo.tag]
                                 }
@@ -156,41 +224,47 @@ Item {
                             }
                             
                             Rectangle {
-                                height: 20
-                                width: tagViewText.implicitWidth + themeRef.spacingSm
+                                height: themeRef.tagHeightSm
+                                width: Math.min(
+                                    Math.max(tagViewText.implicitWidth + themeRef.spacingSm, 40),
+                                    parent ? parent.width * 0.3 : 100
+                                )
                                 radius: themeRef.radiusXs
                                 color: themeRef.accentMuted
-                                border.width: 1
-                                border.color: Qt.rgba(1, 0.88, 0, 0.3)
+                                border.width: themeRef.borderWidthThin
+                                border.color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.3)
+                                clip: true
                                 
                                 Text {
                                     id: tagViewText
                                     anchors.centerIn: parent
                                     text: modelData
                                     color: themeRef.accent
-                                    font.pixelSize: themeRef.fontSizeXs
+                                    font.pixelSize: themeRef.fontSizeXxs
                                     font.family: themeRef.fontMono
+                                    elide: Text.ElideRight
+                                    width: parent.width - themeRef.spacingXs * 2
                                 }
                             }
                         }
                     }
                 }
                 
-                // Counter with modern styling
+                // Image counter badge
                 Rectangle {
-                    Layout.preferredWidth: counterText.implicitWidth + themeRef.spacingXl
+                    Layout.preferredWidth: counterRow.implicitWidth + themeRef.spacingMd
                     Layout.preferredHeight: themeRef.buttonHeightSm
                     radius: themeRef.radiusMd
                     color: themeRef.surface
-                    border.width: 1
+                    border.width: themeRef.borderWidthThin
                     border.color: themeRef.border
                     
                     Row {
+                        id: counterRow
                         anchors.centerIn: parent
                         spacing: themeRef.spacingXs
                         
                         Text {
-                            id: counterText
                             text: (root.imageIndex + 1).toString()
                             color: themeRef.accent
                             font.pixelSize: themeRef.fontSizeMd
@@ -207,19 +281,26 @@ Item {
                     }
                 }
                 
-                Rectangle { width: 1; height: themeRef.buttonHeightSm; color: themeRef.border }
+                Rectangle { 
+                    width: themeRef.separatorWidth
+                    height: themeRef.buttonHeightSm
+                    color: themeRef.border
+                    opacity: themeRef.opacityMuted
+                }
                 
-                // Action buttons
+                // Action buttons row
                 Row {
-                    spacing: themeRef.spacingSm
+                    spacing: themeRef.spacingXs
                     
                     // Favorite button
                     Rectangle {
+                        id: favoriteButton
                         width: themeRef.buttonHeightMd
                         height: themeRef.buttonHeightMd
                         radius: themeRef.radiusMd
-                        color: favViewHover.hovered ? themeRef.rubyMuted : themeRef.surface
-                        border.width: root.imageInfo && root.imageInfo.isFavorite ? 2 : 1
+                        color: favViewHover.hovered ? themeRef.rubyMuted : 
+                               (root.imageInfo && root.imageInfo.isFavorite ? themeRef.rubyMuted : themeRef.surface)
+                        border.width: root.imageInfo && root.imageInfo.isFavorite ? themeRef.borderWidthNormal : themeRef.borderWidthThin
                         border.color: root.imageInfo && root.imageInfo.isFavorite ? themeRef.ruby : themeRef.border
                         
                         HoverHandler { id: favViewHover }
@@ -229,20 +310,29 @@ Item {
                             anchors.centerIn: parent
                             size: themeRef.iconSm
                             source: "resources/icons/heart.svg"
-                            color: root.imageInfo && root.imageInfo.isFavorite ? themeRef.rubyHover : themeRef.textSecondary
+                            color: root.imageInfo && root.imageInfo.isFavorite ? themeRef.ruby : themeRef.textSecondary
                         }
                         
-                        scale: favViewHover.hovered ? 1.05 : 1.0
-                        Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
+                        scale: favViewHover.hovered ? themeRef.scaleHover : 1.0
+                        Behavior on scale {
+                            NumberAnimation { 
+                                duration: themeRef.animFast
+                                easing.type: themeRef.easingSmooth
+                            }
+                        }
+                        Behavior on color {
+                            ColorAnimation { duration: themeRef.animFast }
+                        }
                     }
                     
-                    // Download/Save button
+                    // Save button
                     Rectangle {
+                        id: saveButton
                         width: themeRef.buttonHeightMd
                         height: themeRef.buttonHeightMd
                         radius: themeRef.radiusMd
                         color: downloadViewHover.hovered ? themeRef.accentMuted : themeRef.surface
-                        border.width: 1
+                        border.width: themeRef.borderWidthThin
                         border.color: downloadViewHover.hovered ? themeRef.accent : themeRef.border
                         
                         HoverHandler { id: downloadViewHover }
@@ -258,52 +348,32 @@ Item {
                         ToolTip {
                             visible: downloadViewHover.hovered
                             text: qsTr("Save image")
-                            delay: 500
+                            delay: themeRef.tooltipDelay
                         }
                         
-                        scale: downloadViewHover.hovered ? 1.05 : 1.0
-                        Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
-                    }
-                    
-                    // Open folder (to see saved location)
-                    Rectangle {
-                        width: themeRef.buttonHeightMd
-                        height: themeRef.buttonHeightMd
-                        radius: themeRef.radiusMd
-                        color: folderHover.hovered ? themeRef.surfaceHover : themeRef.surface
-                        border.width: 1
-                        border.color: themeRef.border
-                        
-                        HoverHandler { id: folderHover }
-                        TapHandler { onTapped: saveDialog.open() }
-                        
-                        Icon {
-                            anchors.centerIn: parent
-                            size: themeRef.iconSm
-                            source: "resources/icons/folder.svg"
-                            color: themeRef.textSecondary
-                        }
-                        
-                        ToolTip {
-                            visible: folderHover.hovered
-                            text: qsTr("Select folder")
-                            delay: 500
+                        scale: downloadViewHover.hovered ? themeRef.scaleHover : 1.0
+                        Behavior on scale {
+                            NumberAnimation { 
+                                duration: themeRef.animFast
+                                easing.type: themeRef.easingSmooth
+                            }
                         }
                     }
                     
-                    // Open in browser
+                    // Open in browser button
                     Rectangle {
+                        id: openButton
                         width: themeRef.buttonHeightMd
                         height: themeRef.buttonHeightMd
                         radius: themeRef.radiusMd
                         color: openHover.hovered ? themeRef.surfaceHover : themeRef.surface
-                        border.width: 1
+                        border.width: themeRef.borderWidthThin
                         border.color: themeRef.border
                         
                         HoverHandler { id: openHover }
                         TapHandler { 
                             onTapped: {
-                                if (root.imageInfo) {
+                                if (root.imageInfo && root.imageInfo.url) {
                                     Qt.openUrlExternally(root.imageInfo.url)
                                 }
                             }
@@ -315,16 +385,31 @@ Item {
                             source: "resources/icons/external-link.svg"
                             color: themeRef.textSecondary
                         }
+                        
+                        ToolTip {
+                            visible: openHover.hovered
+                            text: qsTr("Open in browser")
+                            delay: themeRef.tooltipDelay
+                        }
+                        
+                        scale: openHover.hovered ? themeRef.scaleHover : 1.0
+                        Behavior on scale {
+                            NumberAnimation { 
+                                duration: themeRef.animFast
+                                easing.type: themeRef.easingSmooth
+                            }
+                        }
                     }
                     
                     // Slideshow button
                     Rectangle {
+                        id: slideshowButton
                         width: themeRef.buttonHeightMd
                         height: themeRef.buttonHeightMd
                         radius: themeRef.radiusMd
                         color: settingsManager.slideshowEnabled ? themeRef.accent : 
                                (slideshowHover.hovered ? themeRef.surfaceHover : themeRef.surface)
-                        border.width: settingsManager.slideshowEnabled ? 0 : 1
+                        border.width: settingsManager.slideshowEnabled ? themeRef.borderWidthNone : themeRef.borderWidthThin
                         border.color: themeRef.border
                         
                         HoverHandler { id: slideshowHover }
@@ -339,144 +424,49 @@ Item {
                             color: settingsManager.slideshowEnabled ? themeRef.textOnAccent : themeRef.textSecondary
                         }
                         
-                        scale: slideshowHover.hovered ? 1.05 : 1.0
-                        Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
-                    }
-                    
-                    Rectangle { width: 1; height: themeRef.buttonHeightSm; color: themeRef.border }
-                    
-                    // Zoom controls
-                    Row {
-                        spacing: themeRef.spacingXs
-                        
-                        // Zoom out
-                        Rectangle {
-                            width: themeRef.buttonHeightSm
-                            height: themeRef.buttonHeightSm
-                            radius: themeRef.radiusMd
-                            color: zoomOutHover.hovered ? themeRef.surfaceHover : themeRef.surface
-                            border.width: 1
-                            border.color: themeRef.border
-                            
-                            HoverHandler { id: zoomOutHover }
-                            TapHandler { 
-                                onTapped: {
-                                    var img = imageContainer.currentImage
-                                    img.scale = Math.max(img.minScale, img.scale - 0.25)
-                                }
-                            }
-                            
-                            Icon {
-                                anchors.centerIn: parent
-                                size: themeRef.iconSm
-                                source: "resources/icons/zoom-out.svg"
-                                color: themeRef.textSecondary
+                        scale: slideshowHover.hovered ? themeRef.scaleHover : 1.0
+                        Behavior on scale {
+                            NumberAnimation { 
+                                duration: themeRef.animFast
+                                easing.type: themeRef.easingSmooth
                             }
                         }
-                        
-                        // Zoom indicator
-                        Rectangle {
-                            width: 50
-                            height: themeRef.buttonHeightSm
-                            radius: themeRef.radiusSm
-                            color: themeRef.surface
-                            border.width: 1
-                            border.color: themeRef.border
-                            
-                            Text {
-                                anchors.centerIn: parent
-                                text: Math.round(imageContainer.currentImage.scale * 100) + "%"
-                                color: themeRef.textSecondary
-                                font.pixelSize: themeRef.fontSizeXs
-                                font.family: themeRef.fontMono
-                            }
-                        }
-                        
-                        // Zoom in
-                        Rectangle {
-                            width: themeRef.buttonHeightSm
-                            height: themeRef.buttonHeightSm
-                            radius: themeRef.radiusMd
-                            color: zoomInHover.hovered ? themeRef.surfaceHover : themeRef.surface
-                            border.width: 1
-                            border.color: themeRef.border
-                            
-                            HoverHandler { id: zoomInHover }
-                            TapHandler { 
-                                onTapped: {
-                                    var img = imageContainer.currentImage
-                                    img.scale = Math.min(img.maxScale, img.scale + 0.25)
-                                }
-                            }
-                            
-                            Icon {
-                                anchors.centerIn: parent
-                                size: themeRef.iconSm
-                                source: "resources/icons/zoom-in.svg"
-                                color: themeRef.textSecondary
-                            }
-                        }
-                        
-                        // Separator
-                        Rectangle { width: 1; height: themeRef.buttonHeightSm - themeRef.spacingSm; color: themeRef.border }
-                        
-                        // Rotate button
-                        Rectangle {
-                            width: themeRef.buttonHeightSm
-                            height: themeRef.buttonHeightSm
-                            radius: themeRef.radiusMd
-                            color: rotateHover.hovered ? themeRef.surfaceHover : themeRef.surface
-                            border.width: 1
-                            border.color: themeRef.border
-                            
-                            HoverHandler { id: rotateHover }
-                            TapHandler { 
-                                onTapped: {
-                                    var img = imageContainer.currentImage
-                                    img.rotation = (img.rotation + 90) % 360
-                                }
-                            }
-                            
-                            Icon {
-                                anchors.centerIn: parent
-                                size: themeRef.iconSm
-                                source: "resources/icons/rotate.svg"
-                                color: themeRef.textSecondary
-                            }
-                            
-                            ToolTip {
-                                visible: rotateHover.hovered
-                                text: qsTr("Rotate 90")
-                                delay: 500
-                            }
+                        Behavior on color {
+                            ColorAnimation { duration: themeRef.animFast }
                         }
                     }
                 }
             }
         }
         
-        // Image viewer area with info panel
+        // Main content area
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 0
+            spacing: themeRef.spacingNone
             
-            // Main image area
+            // Image viewer area
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 
-                // Navigation areas
+                // Navigation areas with smooth animations
                 Rectangle {
+                    id: prevNavArea
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    width: 100
-                    color: prevHover.hovered ? Qt.rgba(0, 0, 0, 0.4) : "transparent"
-                    visible: root.imageIndex > 0
-                    z: 10
+                    width: themeRef.badgeSizeLg
+                    color: prevHover.hovered ? themeRef.overlayBlackMedium : themeRef.transparent
+                    visible: imageModel.count > 1  // Всегда показываем, если есть больше одного изображения
+                    z: themeRef.zFixed
                     
-                    Behavior on color { ColorAnimation { duration: themeRef.animFast } }
+                    Behavior on color {
+                        ColorAnimation { 
+                            duration: themeRef.animNormal
+                            easing.type: themeRef.easingSmooth
+                        }
+                    }
                     
                     HoverHandler { id: prevHover }
                     TapHandler { onTapped: root.navigatePrev() }
@@ -486,8 +476,8 @@ Item {
                         width: themeRef.buttonHeightLg
                         height: themeRef.buttonHeightLg
                         radius: themeRef.buttonHeightLg / 2
-                        color: prevHover.hovered ? themeRef.surface : "transparent"
-                        border.width: prevHover.hovered ? 1 : 0
+                        color: prevHover.hovered ? themeRef.surface : themeRef.transparent
+                        border.width: prevHover.hovered ? themeRef.borderWidthThin : themeRef.borderWidthNone
                         border.color: themeRef.border
                         
                         Icon {
@@ -497,21 +487,35 @@ Item {
                             color: themeRef.textPrimary
                         }
                         
-                        opacity: prevHover.hovered ? 1 : 0.5
-                        Behavior on opacity { NumberAnimation { duration: themeRef.animFast } }
+                        opacity: prevHover.hovered ? themeRef.opacityFull : themeRef.opacityMuted
+                        Behavior on opacity {
+                            NumberAnimation { 
+                                duration: themeRef.animFast
+                                easing.type: themeRef.easingSmooth
+                            }
+                        }
+                        Behavior on color {
+                            ColorAnimation { duration: themeRef.animFast }
+                        }
                     }
                 }
                 
                 Rectangle {
+                    id: nextNavArea
                     anchors.right: parent.right
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    width: 100
-                    color: nextHover.hovered ? Qt.rgba(0, 0, 0, 0.4) : "transparent"
-                    visible: root.imageIndex < imageModel.count - 1
-                    z: 10
+                    width: themeRef.badgeSizeLg
+                    color: nextHover.hovered ? themeRef.overlayBlackMedium : themeRef.transparent
+                    visible: imageModel.count > 1  // Всегда показываем, если есть больше одного изображения
+                    z: themeRef.zFixed
                     
-                    Behavior on color { ColorAnimation { duration: themeRef.animFast } }
+                    Behavior on color {
+                        ColorAnimation { 
+                            duration: themeRef.animNormal
+                            easing.type: themeRef.easingSmooth
+                        }
+                    }
                     
                     HoverHandler { id: nextHover }
                     TapHandler { onTapped: root.navigateNext() }
@@ -521,8 +525,8 @@ Item {
                         width: themeRef.buttonHeightLg
                         height: themeRef.buttonHeightLg
                         radius: themeRef.buttonHeightLg / 2
-                        color: nextHover.hovered ? themeRef.surface : "transparent"
-                        border.width: nextHover.hovered ? 1 : 0
+                        color: nextHover.hovered ? themeRef.surface : themeRef.transparent
+                        border.width: nextHover.hovered ? themeRef.borderWidthThin : themeRef.borderWidthNone
                         border.color: themeRef.border
                         
                         Icon {
@@ -532,12 +536,20 @@ Item {
                             color: themeRef.textPrimary
                         }
                         
-                        opacity: nextHover.hovered ? 1 : 0.5
-                        Behavior on opacity { NumberAnimation { duration: themeRef.animFast } }
+                        opacity: nextHover.hovered ? themeRef.opacityFull : themeRef.opacityMuted
+                        Behavior on opacity {
+                            NumberAnimation { 
+                                duration: themeRef.animFast
+                                easing.type: themeRef.easingSmooth
+                            }
+                        }
+                        Behavior on color {
+                            ColorAnimation { duration: themeRef.animFast }
+                        }
                     }
                 }
             
-                // Main image
+                // Main image container with smooth transitions
                 Flickable {
                     id: flickable
                     anchors.fill: parent
@@ -554,10 +566,18 @@ Item {
                         property bool isGif: root.imageInfo && root.imageInfo.isGif ? true : false
                         property Item currentImage: isGif ? animatedMainImage : mainImage
                         
+                        // Static Image
                         Image {
                             id: mainImage
                             anchors.centerIn: parent
-                            source: !imageContainer.isGif && root.imageInfo && root.imageInfo.url ? root.imageInfo.url : ""
+                            source: {
+                                if (imageContainer.isGif) return ""
+                                if (!root.imageInfo || !root.imageInfo.url) return ""
+                                if (root.imageInfo.isCached && root.imageId) {
+                                    return "image://cached/" + root.imageId
+                                }
+                                return root.imageInfo.url
+                            }
                             fillMode: Image.PreserveAspectFit
                             width: flickable.width
                             height: flickable.height
@@ -568,7 +588,10 @@ Item {
                             property real maxScale: 4.0
                             
                             Behavior on scale {
-                                NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic }
+                                NumberAnimation { 
+                                    duration: themeRef.animNormal
+                                    easing.type: themeRef.easingSmooth
+                                }
                             }
                             
                             TapHandler {
@@ -588,12 +611,31 @@ Item {
                                     mainImage.scale = Math.max(mainImage.minScale, Math.min(mainImage.maxScale, newScale))
                                 }
                             }
+                            
+                            onStatusChanged: {
+                                if (status === Image.Error && source.toString().startsWith("image://cached/")) {
+                                    source = root.imageInfo ? root.imageInfo.url : ""
+                                }
+                            }
                         }
                         
+                        // Animated GIF
                         AnimatedImage {
                             id: animatedMainImage
                             anchors.centerIn: parent
-                            source: imageContainer.isGif && root.imageInfo && root.imageInfo.url ? root.imageInfo.url : ""
+                            source: {
+                                if (!imageContainer.isGif) return ""
+                                if (!root.imageInfo || !root.imageInfo.url) return ""
+                                var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
+                                if (localPath && localPath.length > 0) {
+                                    var cleanPath = localPath.replace(/\\/g, "/")
+                                    if (cleanPath.startsWith("/")) {
+                                        return "file://" + cleanPath
+                                    }
+                                    return "file:///" + cleanPath
+                                }
+                                return root.imageInfo.url
+                            }
                             fillMode: Image.PreserveAspectFit
                             width: flickable.width
                             height: flickable.height
@@ -605,7 +647,10 @@ Item {
                             property real maxScale: 4.0
                             
                             Behavior on scale {
-                                NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic }
+                                NumberAnimation { 
+                                    duration: themeRef.animNormal
+                                    easing.type: themeRef.easingSmooth
+                                }
                             }
                             
                             TapHandler {
@@ -626,27 +671,52 @@ Item {
                                     animatedMainImage.scale = Math.max(animatedMainImage.minScale, Math.min(animatedMainImage.maxScale, newScale))
                                 }
                             }
+                            
+                            Connections {
+                                target: imageManager
+                                function onImageCached(imageId) {
+                                    if (imageId === root.imageId && imageContainer.isGif) {
+                                        var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
+                                        if (localPath && localPath.length > 0) {
+                                            var cleanPath = localPath.replace(/\\/g, "/")
+                                            if (cleanPath.startsWith("/")) {
+                                                animatedMainImage.source = "file://" + cleanPath
+                                            } else {
+                                                animatedMainImage.source = "file:///" + cleanPath
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
                 
-                // Status indicators at bottom
+                // Status indicators at bottom with glass effect
                 Row {
                     anchors.bottom: parent.bottom
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottomMargin: themeRef.spacingXl
                     spacing: themeRef.spacingMd
-                    z: 5
+                    z: themeRef.zSticky
                     
                     // GIF Play/Pause indicator
                     Rectangle {
                         width: playPauseRow.width + themeRef.spacingLg
-                        height: 36
+                        height: themeRef.inputHeightSm
                         radius: themeRef.radiusMd
                         color: themeRef.glass
-                        border.width: 1
+                        border.width: themeRef.borderWidthThin
                         border.color: themeRef.glassBorder
                         visible: imageContainer.isGif
+                        opacity: animatedMainImage.playing ? themeRef.opacityFull : themeRef.opacityMuted
+                        
+                        Behavior on opacity {
+                            NumberAnimation { 
+                                duration: themeRef.animNormal
+                                easing.type: themeRef.easingSmooth
+                            }
+                        }
                         
                         Row {
                             id: playPauseRow
@@ -654,11 +724,15 @@ Item {
                             spacing: themeRef.spacingSm
                             
                             Rectangle {
-                                width: 8
-                                height: 8
-                                radius: 4
+                                width: themeRef.dotSize
+                                height: themeRef.dotSize
+                                radius: themeRef.dotRadius
                                 color: animatedMainImage.playing ? themeRef.success : themeRef.warning
                                 anchors.verticalCenter: parent.verticalCenter
+                                
+                                Behavior on color {
+                                    ColorAnimation { duration: themeRef.animFast }
+                                }
                             }
                             
                             Text {
@@ -674,12 +748,20 @@ Item {
                     // Slideshow indicator
                     Rectangle {
                         width: slideshowRow.width + themeRef.spacingLg
-                        height: 36
+                        height: themeRef.inputHeightSm
                         radius: themeRef.radiusMd
                         color: themeRef.accentMuted
-                        border.width: 1
-                        border.color: Qt.rgba(1, 0.88, 0, 0.3)
+                        border.width: themeRef.borderWidthThin
+                        border.color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.3)
                         visible: settingsManager.slideshowEnabled
+                        opacity: settingsManager.slideshowEnabled ? themeRef.opacityFull : themeRef.opacityDisabled
+                        
+                        Behavior on opacity {
+                            NumberAnimation { 
+                                duration: themeRef.animNormal
+                                easing.type: themeRef.easingSmooth
+                            }
+                        }
                         
                         Row {
                             id: slideshowRow
@@ -722,6 +804,14 @@ Item {
                     visible: imageContainer.isGif ? 
                              animatedMainImage.status === AnimatedImage.Error : 
                              mainImage.status === Image.Error
+                    opacity: visible ? themeRef.opacityFull : themeRef.opacityDisabled
+                    
+                    Behavior on opacity {
+                        NumberAnimation { 
+                            duration: themeRef.animNormal
+                            easing.type: themeRef.easingSmooth
+                        }
+                    }
                     
                     Icon {
                         size: 64
@@ -740,24 +830,28 @@ Item {
                 }
             }
             
-            // Info panel separator
+            // Info panel separator with gradient
             Rectangle {
-                Layout.preferredWidth: 1
+                Layout.preferredWidth: themeRef.separatorWidth
                 Layout.fillHeight: true
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: themeRef.accent }
                     GradientStop { position: 0.1; color: themeRef.border }
                     GradientStop { position: 0.9; color: themeRef.border }
-                    GradientStop { position: 1.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
                 }
-                opacity: 0.6
+                opacity: themeRef.opacityMuted
             }
             
-            // Info panel
+            // Modern info panel with glass effect
             Rectangle {
-                Layout.preferredWidth: 320
+                Layout.preferredWidth: themeRef.viewerInfoPanelWidth
+                Layout.maximumWidth: parent.width * 0.4
+                Layout.minimumWidth: 200
                 Layout.fillHeight: true
                 color: themeRef.glass
+                border.width: themeRef.borderWidthThin
+                border.color: themeRef.glassBorder
                 clip: true
                 
                 ScrollView {
@@ -771,22 +865,28 @@ Item {
                         
                         background: Rectangle {
                             implicitWidth: themeRef.scrollbarWidth
-                            color: "transparent"
+                            color: themeRef.transparent
                         }
                         
                         contentItem: Rectangle {
                             implicitWidth: themeRef.scrollbarWidth
                             radius: themeRef.scrollbarWidth / 2
                             color: parent.hovered ? themeRef.scrollbarHandleHover : themeRef.scrollbarHandle
+                            opacity: parent.active ? themeRef.opacityFull : themeRef.opacityMuted
+                            
+                            Behavior on opacity {
+                                NumberAnimation { duration: themeRef.animFast }
+                            }
                         }
                     }
                     
                     ColumnLayout {
                         width: parent.width
-                        spacing: themeRef.spacingLg
+                        spacing: themeRef.spacingXl
                         
-                        // Title
-                        Row {
+                        // Title section
+                        RowLayout {
+                            Layout.fillWidth: true
                             spacing: themeRef.spacingSm
                             
                             Icon {
@@ -797,69 +897,128 @@ Item {
                             }
                             
                             Text {
-                                text: qsTr("Image Info")
+                                Layout.fillWidth: true
+                                text: qsTr("Image Information")
                                 color: themeRef.textPrimary
-                                font.pixelSize: themeRef.fontSizeXl
+                                font.pixelSize: themeRef.fontSizeLg
                                 font.bold: true
                                 font.family: themeRef.fontDisplay
+                                elide: Text.ElideRight
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
                             }
                         }
                         
                         // Separator
                         Rectangle {
                             Layout.fillWidth: true
-                            height: 1
+                            height: themeRef.separatorWidth
                             gradient: Gradient {
                                 orientation: Gradient.Horizontal
                                 GradientStop { position: 0.0; color: themeRef.accent }
                                 GradientStop { position: 0.5; color: themeRef.border }
-                                GradientStop { position: 1.0; color: "transparent" }
+                                GradientStop { position: 1.0; color: themeRef.transparent }
                             }
-                            opacity: 0.5
+                            opacity: themeRef.opacityDisabled
                         }
                         
-                        // Info items
-                        InfoItem {
+                        // Basic info section with cards
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            themeRef: root.themeRef
-                            label: qsTr("Resolution")
-                            value: root.imageInfo && root.imageInfo.imageWidth && root.imageInfo.imageHeight ? 
-                                   root.imageInfo.imageWidth + " x " + root.imageInfo.imageHeight : qsTr("Unknown")
-                        }
-                        
-                        InfoItem {
-                            Layout.fillWidth: true
-                            themeRef: root.themeRef
-                            label: qsTr("Format")
-                            value: root.imageInfo && root.imageInfo.isGif ? "GIF" : 
-                                   (root.imageInfo && root.imageInfo.url ? 
-                                    root.imageInfo.url.split('.').pop().split('?')[0].toUpperCase() : qsTr("Unknown"))
-                            valueColor: root.imageInfo && root.imageInfo.isGif ? themeRef.tertiary : themeRef.textPrimary
-                        }
-                        
-                        InfoItem {
-                            Layout.fillWidth: true
-                            themeRef: root.themeRef
-                            label: qsTr("Source")
-                            value: root.imageInfo && root.imageInfo.sourceApi ? root.imageInfo.sourceApi : qsTr("Unknown")
-                        }
-                        
-                        // Loaded time with calendar icon
-                        Row {
-                            spacing: themeRef.spacingSm
-                            
-                            Icon {
-                                size: 14
-                                source: "resources/icons/calendar.svg"
-                                color: themeRef.textMuted
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
+                            spacing: themeRef.spacingMd
                             
                             Text {
-                                text: Qt.formatDateTime(new Date(), "dd.MM.yyyy hh:mm")
-                                color: themeRef.textSecondary
+                                text: qsTr("Basic Information")
+                                color: themeRef.textMuted
                                 font.pixelSize: themeRef.fontSizeSm
-                                font.family: themeRef.fontMono
+                                font.bold: true
+                                font.family: themeRef.fontSecondary
+                            }
+                            
+                            InfoCard {
+                                Layout.fillWidth: true
+                                themeRef: root.themeRef
+                                label: qsTr("Format")
+                                value: {
+                                    if (!root.imageInfo) return qsTr("Unknown")
+                                    if (root.imageInfo.isGif) return "GIF"
+                                    if (root.imageInfo.url) {
+                                        var ext = root.imageInfo.url.split('.').pop().split('?')[0].toUpperCase()
+                                        return ext || qsTr("Unknown")
+                                    }
+                                    return qsTr("Unknown")
+                                }
+                                valueColor: root.imageInfo && root.imageInfo.isGif ? themeRef.tertiary : themeRef.textPrimary
+                            }
+                            
+                            InfoCard {
+                                Layout.fillWidth: true
+                                themeRef: root.themeRef
+                                label: qsTr("Source")
+                                value: root.imageInfo && root.imageInfo.sourceApi ? root.imageInfo.sourceApi : qsTr("Unknown")
+                            }
+                            
+                            InfoCard {
+                                Layout.fillWidth: true
+                                themeRef: root.themeRef
+                                label: qsTr("Image ID")
+                                value: root.imageId || qsTr("Unknown")
+                                valueColor: themeRef.textMuted
+                            }
+                        }
+                        
+                        // Status section with animated badges
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: themeRef.spacingMd
+                            
+                            Text {
+                                text: qsTr("Status")
+                                color: themeRef.textMuted
+                                font.pixelSize: themeRef.fontSizeSm
+                                font.bold: true
+                                font.family: themeRef.fontSecondary
+                            }
+                            
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: themeRef.spacingSm
+                                
+                                // Cached status badge
+                                StatusBadge {
+                                    text: root.imageInfo && root.imageInfo.isCached ? qsTr("Cached") : qsTr("Not cached")
+                                    color: root.imageInfo && root.imageInfo.isCached ? themeRef.success : themeRef.warning
+                                    backgroundColor: root.imageInfo && root.imageInfo.isCached ? themeRef.successMuted : themeRef.warningMuted
+                                    themeRef: root.themeRef
+                                }
+                                
+                                // Favorite badge
+                                StatusBadge {
+                                    visible: root.imageInfo && root.imageInfo.isFavorite
+                                    text: qsTr("Favorite")
+                                    color: themeRef.ruby
+                                    backgroundColor: themeRef.rubyMuted
+                                    icon: "resources/icons/heart.svg"
+                                    themeRef: root.themeRef
+                                }
+                                
+                                // NSFW badge
+                                StatusBadge {
+                                    visible: root.imageInfo && root.imageInfo.isNsfw
+                                    text: "18+"
+                                    color: themeRef.error
+                                    backgroundColor: themeRef.errorMuted
+                                    themeRef: root.themeRef
+                                }
+                                
+                                // GIF badge
+                                StatusBadge {
+                                    visible: root.imageInfo && root.imageInfo.isGif
+                                    text: "GIF"
+                                    color: themeRef.tertiary
+                                    backgroundColor: themeRef.tertiaryMuted
+                                    themeRef: root.themeRef
+                                }
                             }
                         }
                         
@@ -867,13 +1026,15 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingXs
-                            visible: root.imageInfo && root.imageInfo.tags !== undefined && root.imageInfo.tags !== null && root.imageInfo.tags.length > 0
+                            visible: (root.imageInfo && root.imageInfo.tags && root.imageInfo.tags.length > 0) || 
+                                     (root.imageInfo && root.imageInfo.tag && root.imageInfo.tag.length > 0)
                             
                             Text {
                                 text: qsTr("Tags")
                                 color: themeRef.textMuted
                                 font.pixelSize: themeRef.fontSizeSm
-                                font.family: themeRef.fontMono
+                                font.bold: true
+                                font.family: themeRef.fontSecondary
                             }
                             
                             Flow {
@@ -881,58 +1042,90 @@ Item {
                                 spacing: themeRef.spacingSm
                                 
                                 Repeater {
-                                    model: root.imageInfo && root.imageInfo.tags ? root.imageInfo.tags : []
+                                    model: {
+                                        if (root.imageInfo && root.imageInfo.tags && root.imageInfo.tags.length > 0) {
+                                            return root.imageInfo.tags
+                                        } else if (root.imageInfo && root.imageInfo.tag) {
+                                            return [root.imageInfo.tag]
+                                        }
+                                        return []
+                                    }
                                     
                                     Rectangle {
-                                        width: tagItemText.implicitWidth + themeRef.spacingMd
-                                        height: 26
+                                        height: themeRef.buttonHeightXxs
                                         radius: themeRef.radiusSm
                                         color: themeRef.surface
-                                        border.width: 1
+                                        border.width: themeRef.borderWidthThin
                                         border.color: themeRef.border
                                         
                                         Text {
                                             id: tagItemText
-                                            anchors.centerIn: parent
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: themeRef.spacingSm
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: themeRef.spacingSm
+                                            anchors.verticalCenter: parent.verticalCenter
                                             text: modelData
                                             color: themeRef.textPrimary
                                             font.pixelSize: themeRef.fontSizeXs
                                             font.family: themeRef.fontMono
+                                            elide: Text.ElideRight
+                                            width: parent.width - themeRef.spacingSm * 2
                                         }
+                                        
+                                        width: Math.min(
+                                            Math.max(tagItemText.implicitWidth + themeRef.spacingMd, 60),
+                                            parent ? parent.width - themeRef.spacingSm : 200
+                                        )
                                     }
                                 }
                             }
                         }
                         
-                        // Status
-                        Row {
-                            spacing: themeRef.spacingSm
+                        // Timestamp section
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: themeRef.spacingXs
+                            visible: root.imageInfo && root.imageInfo.timestamp && root.imageInfo.timestamp > 0
                             
-                            Rectangle {
-                                width: statusText.implicitWidth + themeRef.spacingMd
-                                height: 26
-                                radius: themeRef.radiusSm
-                                color: root.imageInfo && root.imageInfo.isCached ? themeRef.successMuted : themeRef.warningMuted
-                                border.width: 1
-                                border.color: root.imageInfo && root.imageInfo.isCached ? 
-                                              Qt.rgba(0.06, 0.73, 0.51, 0.3) : Qt.rgba(0.96, 0.62, 0.04, 0.3)
+                            Text {
+                                text: qsTr("Loaded")
+                                color: themeRef.textMuted
+                                font.pixelSize: themeRef.fontSizeSm
+                                font.family: themeRef.fontMono
+                            }
+                            
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: themeRef.spacingSm
+                                
+                                Icon {
+                                    size: 14
+                                    source: "resources/icons/calendar.svg"
+                                    color: themeRef.textMuted
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
                                 
                                 Text {
-                                    id: statusText
-                                    anchors.centerIn: parent
-                                    text: root.imageInfo && root.imageInfo.isCached ? qsTr("Cached") : qsTr("Not cached")
-                                    color: root.imageInfo && root.imageInfo.isCached ? themeRef.success : themeRef.warning
-                                    font.pixelSize: themeRef.fontSizeXs
+                                    Layout.fillWidth: true
+                                    text: {
+                                        if (!root.imageInfo || !root.imageInfo.timestamp) return ""
+                                        var date = new Date(root.imageInfo.timestamp * 1000)
+                                        return Qt.formatDateTime(date, "dd.MM.yyyy HH:mm")
+                                    }
+                                    color: themeRef.textSecondary
+                                    font.pixelSize: themeRef.fontSizeSm
                                     font.family: themeRef.fontMono
+                                    elide: Text.ElideRight
                                 }
                             }
                         }
                         
-                        // URL section
+                        // URL section with copy button
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingXs
-                            visible: root.imageInfo && root.imageInfo.url !== undefined && root.imageInfo.url !== null && root.imageInfo.url !== ""
+                            visible: root.imageInfo && root.imageInfo.url && root.imageInfo.url.length > 0
                             
                             RowLayout {
                                 Layout.fillWidth: true
@@ -949,11 +1142,11 @@ Item {
                                 
                                 // Copy URL button
                                 Rectangle {
-                                    Layout.preferredWidth: 28
-                                    Layout.preferredHeight: 28
+                                    Layout.preferredWidth: themeRef.buttonIconSizeXs
+                                    Layout.preferredHeight: themeRef.buttonIconSizeXs
                                     radius: themeRef.radiusSm
-                                    color: copyUrlHover.hovered ? themeRef.surfaceHover : "transparent"
-                                    border.width: copyUrlHover.hovered ? 1 : 0
+                                    color: copyUrlHover.hovered ? themeRef.surfaceHover : themeRef.transparent
+                                    border.width: copyUrlHover.hovered ? themeRef.borderWidthThin : themeRef.borderWidthNone
                                     border.color: themeRef.border
                                     
                                     HoverHandler { id: copyUrlHover }
@@ -975,7 +1168,15 @@ Item {
                                     ToolTip {
                                         visible: copyUrlHover.hovered
                                         text: qsTr("Copy URL")
-                                        delay: 500
+                                        delay: themeRef.tooltipDelay
+                                    }
+                                    
+                                    scale: copyUrlHover.hovered ? themeRef.scaleHover : 1.0
+                                    Behavior on scale {
+                                        NumberAnimation { 
+                                            duration: themeRef.animFast
+                                            easing.type: themeRef.easingSmooth
+                                        }
                                     }
                                 }
                             }
@@ -983,10 +1184,12 @@ Item {
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: Math.max(60, urlText.implicitHeight + themeRef.spacingMd)
+                                Layout.maximumWidth: parent.width
                                 radius: themeRef.radiusSm
                                 color: themeRef.surface
-                                border.width: 1
+                                border.width: themeRef.borderWidthThin
                                 border.color: themeRef.border
+                                clip: true
                                 
                                 TextEdit {
                                     id: urlText
@@ -999,6 +1202,7 @@ Item {
                                     wrapMode: TextEdit.Wrap
                                     readOnly: true
                                     selectByMouse: true
+                                    width: parent.width - themeRef.spacingSm * 2
                                 }
                             }
                         }
@@ -1010,28 +1214,96 @@ Item {
         }
     }
     
-    // Info item component
-    component InfoItem: ColumnLayout {
-        id: infoItem
-        spacing: themeRef.spacingXs
+    // Info card component with glass effect
+    component InfoCard: Rectangle {
+        id: infoCard
+        Layout.preferredHeight: infoCardContent.implicitHeight + themeRef.spacingMd * 2
+        radius: themeRef.radiusMd
+        color: themeRef.surface
+        border.width: themeRef.borderWidthThin
+        border.color: themeRef.border
         
         required property QtObject themeRef
         property string label: ""
         property string value: ""
         property color valueColor: themeRef.textPrimary
         
-        Text {
-            text: infoItem.label
-            color: themeRef.textMuted
-            font.pixelSize: themeRef.fontSizeSm
-            font.family: themeRef.fontMono
+        ColumnLayout {
+            id: infoCardContent
+            anchors.fill: parent
+            anchors.margins: themeRef.spacingMd
+            spacing: themeRef.spacingXs
+            width: parent.width - themeRef.spacingMd * 2
+            
+            Text {
+                Layout.fillWidth: true
+                text: infoCard.label
+                color: themeRef.textMuted
+                font.pixelSize: themeRef.fontSizeSm
+                font.family: themeRef.fontMono
+                elide: Text.ElideRight
+            }
+            
+            Text {
+                Layout.fillWidth: true
+                text: infoCard.value
+                color: infoCard.valueColor
+                font.pixelSize: themeRef.fontSizeMd
+                font.family: themeRef.fontSecondary
+                elide: Text.ElideRight
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+    
+    // Status badge component with animations
+    component StatusBadge: Rectangle {
+        id: statusBadge
+        height: themeRef.buttonHeightXxs
+        radius: themeRef.radiusSm
+        color: statusBadge.backgroundColor
+        border.width: themeRef.borderWidthThin
+        border.color: Qt.rgba(statusBadge.color.r, statusBadge.color.g, statusBadge.color.b, 0.3)
+        
+        required property QtObject themeRef
+        required property string text
+        required property color color
+        required property color backgroundColor
+        property string icon: ""
+        
+        Row {
+            id: badgeRow
+            anchors.left: parent.left
+            anchors.leftMargin: themeRef.spacingSm
+            anchors.right: parent.right
+            anchors.rightMargin: themeRef.spacingSm
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: themeRef.spacingXs
+            visible: statusBadge.text.length > 0
+            
+            Icon {
+                visible: statusBadge.icon.length > 0
+                size: 10
+                source: statusBadge.icon
+                color: statusBadge.color
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            
+            Text {
+                id: badgeText
+                text: statusBadge.text
+                color: statusBadge.color
+                font.pixelSize: themeRef.fontSizeXs
+                font.bold: statusBadge.icon.length === 0
+                font.family: themeRef.fontMono
+                elide: Text.ElideRight
+                width: Math.min(implicitWidth, parent.parent ? parent.parent.width - themeRef.spacingMd : implicitWidth)
+            }
         }
         
-        Text {
-            text: infoItem.value
-            color: infoItem.valueColor
-            font.pixelSize: themeRef.fontSizeMd
-            font.family: themeRef.fontSecondary
-        }
+        width: Math.min(
+            Math.max(badgeRow.implicitWidth + themeRef.spacingMd, badgeText.implicitWidth + (statusBadge.icon.length > 0 ? themeRef.spacingXs + 10 : 0) + themeRef.spacingMd),
+            parent ? parent.width : 200
+        )
     }
 }

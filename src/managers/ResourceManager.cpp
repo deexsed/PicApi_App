@@ -11,6 +11,7 @@
 #include <QMutexLocker>
 #include <QDateTime>
 #include <algorithm>
+#include <QThread>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -29,7 +30,13 @@ ResourceManager::ResourceManager(QObject *parent)
     , m_monitorTimer(new QTimer(this))
     , m_cleanupTimer(new QTimer(this))
     , m_periodicUnloadTimer(new QTimer(this))
+    , m_threadPool(new QThreadPool(this))
 {
+    // Настроить пул потоков
+    // Количество потоков = количество ядер CPU, но не менее 2 и не более 8
+    int idealThreadCount = qBound(2, QThread::idealThreadCount(), 8);
+    m_threadPool->setMaxThreadCount(idealThreadCount);
+    
     // Мониторинг каждые 2 секунды
     m_monitorTimer->setInterval(2000);
     m_monitorTimer->setSingleShot(false);
@@ -145,10 +152,10 @@ void ResourceManager::requestFullCleanup()
 {
     QMutexLocker locker(getMutex());
     
-    // Очистить кэш через CacheManager (если доступен) или ImageManager
+    // Очистить кэш через CacheManager (если доступен) или ImageManager асинхронно
     if (m_cacheManager) {
         locker.unlock();
-        m_cacheManager->clearAllCache();
+        m_cacheManager->clearAllCacheAsync();
         locker.relock();
     } else if (m_imageManager) {
         locker.unlock();
@@ -159,18 +166,7 @@ void ResourceManager::requestFullCleanup()
     // Очистить кэш ImageProvider (через публичный API если есть)
     // ImageProvider очищается автоматически через QCache
     
-    // Очистить кэш на диске (старые файлы)
-    QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    QDir dir(cacheDir + "/images");
-    if (dir.exists()) {
-        QFileInfoList files = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, 
-                                                QDir::Time | QDir::Reversed);
-        // Удалить самые старые файлы, оставив последние 100
-        int filesToRemove = files.size() - 100;
-        for (int i = 0; i < filesToRemove && i < files.size(); ++i) {
-            QFile::remove(files.at(i).absoluteFilePath());
-        }
-    }
+    // Дисковый кэш не очищается автоматически - только при закрытии приложения или ручной очистке
     
     updateMemoryUsage();
     emit cacheSizeChanged();
@@ -443,17 +439,13 @@ void ResourceManager::performMemoryCleanup()
         cacheSizeBefore = m_cacheManager->diskCacheSizeMB();
     }
     
-    // В агрессивном режиме или при критическом использовании - полная очистка
-    bool fullCleanup = aggressiveMode || (memoryUsageMB > memoryLimitMB * 0.9);
-    
-    if (fullCleanup) {
-        if (m_cacheManager) {
-            m_cacheManager->clearAllCache();
-        } else if (m_imageManager) {
-            m_imageManager->clearCache();
-        }
+    // Очистить только кэш в памяти асинхронно, не трогая дисковый кэш
+    // Дисковый кэш очищается только при закрытии приложения или ручной очистке
+    if (m_cacheManager) {
+        m_cacheManager->clearMemoryCacheAsync();
+    } else if (m_imageManager) {
+        m_imageManager->clearMemoryCache();
     }
-    // Иначе очистка происходит автоматически через ImageManager::enforceMemoryLimits()
     
     double cacheSizeAfter = m_imageManager->getCacheSizeMB();
     
@@ -511,14 +503,12 @@ void ResourceManager::enforceMemoryLimits()
     
     locker.unlock();
     
-    // Агрессивная очистка
+    // Очистить только кэш в памяти асинхронно, не трогая дисковый кэш
+    // Дисковый кэш очищается только при закрытии приложения или ручной очистке
     if (m_cacheManager) {
-        // Очистить кэш через CacheManager
-        m_cacheManager->clearMemoryCache();
-        m_cacheManager->cleanupOldFiles(100, 150);  // Оставить меньше файлов
+        m_cacheManager->clearMemoryCacheAsync();
     } else if (m_imageManager) {
-        // Очистить кэш через ImageManager (fallback)
-        m_imageManager->clearCache();
+        m_imageManager->clearMemoryCache();
     }
     
     // Очистить кэш на диске
@@ -583,38 +573,10 @@ void ResourceManager::forceMemoryUnload()
     }
     
     // 2. Принудительно обновить использование памяти
+    // Дисковый кэш не очищается автоматически - только при закрытии приложения или ручной очистке
     updateMemoryUsage();
     
-    // 3. Очистить старые файлы на диске (если их много)
-    QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    QDir dir(cacheDir + "/images");
-    if (dir.exists()) {
-        QFileInfoList files = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, 
-                                                QDir::Time | QDir::Reversed);
-        // Удалить самые старые файлы, оставив последние 200
-        int filesToRemove = files.size() - 200;
-        if (filesToRemove > 0) {
-            for (int i = 0; i < filesToRemove && i < files.size(); ++i) {
-                QFile::remove(files.at(i).absoluteFilePath());
-            }
-        }
-    }
-    
-    // 4. Принудительная очистка миниатюр на диске
-    QDir thumbDir(cacheDir + "/thumbnails");
-    if (thumbDir.exists()) {
-        QFileInfoList thumbFiles = thumbDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, 
-                                                          QDir::Time | QDir::Reversed);
-        // Удалить самые старые миниатюры, оставив последние 300
-        int thumbsToRemove = thumbFiles.size() - 300;
-        if (thumbsToRemove > 0) {
-            for (int i = 0; i < thumbsToRemove && i < thumbFiles.size(); ++i) {
-                QFile::remove(thumbFiles.at(i).absoluteFilePath());
-            }
-        }
-    }
-    
-    // 5. Обновить статистику
+    // 3. Обновить статистику
     updateMemoryUsage();
     
     locker.relock();
@@ -637,5 +599,46 @@ void ResourceManager::forceMemoryUnload()
             emit cacheSizeChanged();
         }
     }
+}
+
+void ResourceManager::runInBackground(std::function<void()> task)
+{
+    if (!task) {
+        return;
+    }
+    
+    if (m_threadPool) {
+        m_threadPool->start([task]() {
+            task();
+        });
+    } else {
+        // Fallback на глобальный пул потоков, если наш пул не инициализирован
+        QThreadPool::globalInstance()->start([task]() {
+            task();
+        });
+    }
+}
+
+void ResourceManager::setMaxThreadCount(int maxThreads)
+{
+    if (m_threadPool) {
+        m_threadPool->setMaxThreadCount(qBound(1, maxThreads, 16));  // Ограничение от 1 до 16 потоков
+    }
+}
+
+int ResourceManager::maxThreadCount() const
+{
+    if (m_threadPool) {
+        return m_threadPool->maxThreadCount();
+    }
+    return QThreadPool::globalInstance()->maxThreadCount();
+}
+
+int ResourceManager::activeThreadCount() const
+{
+    if (m_threadPool) {
+        return m_threadPool->activeThreadCount();
+    }
+    return QThreadPool::globalInstance()->activeThreadCount();
 }
 

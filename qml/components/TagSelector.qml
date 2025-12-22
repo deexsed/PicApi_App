@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 Rectangle {
     id: root
-    color: "transparent"
+    color: themeRef.transparent
     
     required property QtObject themeRef
     required property QtObject apiManagerRef  // Для получения списка провайдеров
@@ -40,7 +40,7 @@ Rectangle {
                 font.pixelSize: themeRef.fontSizeLg
                 font.bold: true
                 font.family: themeRef.fontDisplay
-                font.letterSpacing: 1
+                font.letterSpacing: themeRef.letterSpacingNormal
             }
             
             Item { Layout.fillWidth: true }
@@ -50,8 +50,8 @@ Rectangle {
                 Layout.preferredWidth: themeRef.buttonHeightSm
                 Layout.preferredHeight: themeRef.buttonHeightSm
                 radius: themeRef.radiusSm
-                color: listViewHover.hovered ? themeRef.surfaceHover : "transparent"
-                border.width: listViewHover.hovered ? 1 : 0
+                color: listViewHover.hovered ? themeRef.surfaceHover : themeRef.transparent
+                border.width: listViewHover.hovered ? themeRef.borderWidthThin : themeRef.borderWidthNone
                 border.color: themeRef.border
                 
                 property bool listView: false
@@ -73,7 +73,7 @@ Rectangle {
                 Layout.preferredHeight: themeRef.buttonHeightSm
                 radius: themeRef.radiusSm
                 color: clearHover.hovered ? themeRef.surfaceHover : themeRef.surface
-                border.width: 1
+                border.width: themeRef.borderWidthThin
                 border.color: clearHover.hovered ? themeRef.accent : themeRef.border
                 visible: root.selectedTag.length > 0 || root.selectedApi.length > 0
                 
@@ -115,7 +115,7 @@ Rectangle {
         // Separator with gradient
         Item {
             Layout.fillWidth: true
-            height: 1
+            height: themeRef.separatorWidth
             
             Rectangle {
                 anchors.fill: parent
@@ -123,9 +123,9 @@ Rectangle {
                     orientation: Gradient.Horizontal
                     GradientStop { position: 0.0; color: themeRef.accent }
                     GradientStop { position: 0.3; color: themeRef.border }
-                    GradientStop { position: 1.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
                 }
-                opacity: 0.5
+                opacity: themeRef.opacityDisabled
             }
         }
         
@@ -147,7 +147,7 @@ Rectangle {
                 color: themeRef.textSecondary
             font.pixelSize: themeRef.fontSizeSm
                 font.family: themeRef.fontMono
-                font.letterSpacing: 0.5
+                font.letterSpacing: themeRef.letterSpacingTight
             }
         }
         
@@ -166,8 +166,8 @@ Rectangle {
                     radius: themeRef.radiusSm
                     color: root.selectedApi === modelData.id ? themeRef.accent : 
                            (chipHover.hovered ? themeRef.surfaceHover : themeRef.surface)
-                    border.width: root.selectedApi === modelData.id ? 0 : 1
-                    border.color: chipHover.hovered ? Qt.rgba(1, 0.88, 0, 0.4) : themeRef.border
+                    border.width: root.selectedApi === modelData.id ? themeRef.borderWidthNone : themeRef.borderWidthThin
+                    border.color: chipHover.hovered ? Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.4) : themeRef.border
                     
                     Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                     Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
@@ -219,13 +219,13 @@ Rectangle {
                 color: themeRef.textSecondary
             font.pixelSize: themeRef.fontSizeSm
                 font.family: themeRef.fontMono
-                font.letterSpacing: 0.5
+                font.letterSpacing: themeRef.letterSpacingTight
             }
             
             // Tag count badge
             Rectangle {
                 width: tagCountRow.width + themeRef.spacingSm
-                height: 20
+                height: themeRef.tagHeightSm
                 radius: themeRef.radiusXs
                 color: themeRef.accentMuted
                 visible: tagModel.count > 0
@@ -266,7 +266,7 @@ Rectangle {
                 
                 background: Rectangle {
                     implicitWidth: themeRef.scrollbarWidth
-                    color: "transparent"
+                    color: themeRef.transparent
                 }
                 
                 contentItem: Rectangle {
@@ -285,12 +285,12 @@ Rectangle {
                     
                     delegate: Rectangle {
                         width: tagChipText.implicitWidth + themeRef.spacingLg
-                        height: 36
+                        height: themeRef.inputHeightSm
                         radius: themeRef.radiusSm
                         color: root.selectedTag === model.name ? themeRef.accent : 
                                (tagChipHover.hovered ? themeRef.surfaceHover : themeRef.surface)
-                        border.width: root.selectedTag === model.name ? 0 : 1
-                        border.color: tagChipHover.hovered ? Qt.rgba(1, 0.88, 0, 0.4) : themeRef.border
+                        border.width: root.selectedTag === model.name ? themeRef.borderWidthNone : themeRef.borderWidthThin
+                        border.color: tagChipHover.hovered ? Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.4) : themeRef.border
                         
                         Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                         Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
@@ -318,7 +318,7 @@ Rectangle {
                             font.bold: root.selectedTag === model.name
                         }
                         
-                        scale: tagChipHover.hovered ? 1.02 : 1.0
+                        scale: tagChipHover.hovered ? themeRef.scaleHover : 1.0
                         Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
                     }
                 }
@@ -328,9 +328,9 @@ Rectangle {
         // Bottom info
         Rectangle {
             Layout.fillWidth: true
-            height: 1
+            height: themeRef.separatorWidth
             color: themeRef.border
-            opacity: 0.5
+            opacity: themeRef.opacityDisabled
         }
         
         Row {

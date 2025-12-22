@@ -22,11 +22,11 @@ Item {
         
         gradient: Gradient {
             GradientStop { position: 0.0; color: Qt.rgba(indicatorColor.r, indicatorColor.g, indicatorColor.b, 0.15) }
-            GradientStop { position: 1.0; color: "transparent" }
+            GradientStop { position: 1.0; color: root.themeRef ? root.themeRef.transparent : "transparent" }
         }
         
         opacity: glowOpacity
-        property real glowOpacity: 0.5
+        property real glowOpacity: root.themeRef ? root.themeRef.opacityDisabled : 0.5
         
         SequentialAnimation on glowOpacity {
             running: root.running && root.showGlow

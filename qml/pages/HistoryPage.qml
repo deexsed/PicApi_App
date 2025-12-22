@@ -5,7 +5,7 @@ import "../components"
 
 Rectangle {
     id: root
-    color: "transparent"
+    color: themeRef.transparent
     
     required property QtObject themeRef
     
@@ -46,15 +46,15 @@ Rectangle {
             Rectangle {
                 visible: historyListModel.count > 0
                 width: historyCountText.width + themeRef.spacingMd * 2
-                height: 32
-                radius: 16
+                height: themeRef.badgeSizeSm
+                radius: themeRef.badgeRadiusSm
                 color: themeRef.secondary
                 
                 Text {
                     id: historyCountText
                     anchors.centerIn: parent
                     text: historyListModel.count + " " + qsTr("images")
-                    color: themeRef.textOnAccent
+                    color: themeRef.textOnSecondary
                     font.pixelSize: themeRef.fontSizeSm
                     font.family: themeRef.fontMono
                     font.weight: Font.Medium
@@ -65,10 +65,10 @@ Rectangle {
             Rectangle {
                 visible: historyListModel.count > 0
                 width: clearHistoryRow.width + themeRef.spacingMd * 2
-                height: 36
+                height: themeRef.inputHeightSm
                 radius: themeRef.radiusMd
                 color: clearHistoryArea.containsMouse ? themeRef.error : themeRef.surface
-                border.width: clearHistoryArea.containsMouse ? 0 : 1
+                border.width: clearHistoryArea.containsMouse ? themeRef.borderWidthNone : themeRef.borderWidthThin
                 border.color: themeRef.border
                 
                 Behavior on color { ColorAnimation { duration: 100 } }
@@ -119,9 +119,9 @@ Rectangle {
                 
                 Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 100
-                    height: 100
-                    radius: 50
+                    width: themeRef.badgeSizeLg
+                    height: themeRef.badgeSizeLg
+                    radius: themeRef.badgeRadiusLg
                     color: themeRef.surfaceHover
                     
                     Icon {
@@ -160,9 +160,9 @@ Rectangle {
                     
                     contentItem: Rectangle {
                         implicitWidth: 6
-                        radius: 3
+                        radius: themeRef.radiusXxs
                         color: themeRef.accent
-                        opacity: 0.5
+                        opacity: themeRef.opacityDisabled
                     }
                 }
                 
@@ -187,7 +187,7 @@ Rectangle {
                             anchors.margins: themeRef.spacingSm
                             radius: themeRef.radiusMd
                             color: historyItemArea.containsMouse ? themeRef.surfaceHover : themeRef.surface
-                            border.width: 1
+                            border.width: themeRef.borderWidthThin
                             border.color: historyItemArea.containsMouse ? themeRef.accent : themeRef.border
                             clip: true
                             
@@ -209,7 +209,7 @@ Rectangle {
                             
                             ColumnLayout {
                                 anchors.fill: parent
-                                spacing: 0
+                                spacing: themeRef.spacingNone
                                 
                                 // Image container with rounded top corners
                                 Item {
@@ -225,14 +225,39 @@ Rectangle {
                                         color: themeRef.backgroundTertiary
                                         clip: true
                                         
+                                        // Static Image
                                         Image {
+                                            id: staticImage
                                             anchors.fill: parent
                                             anchors.bottomMargin: themeRef.radiusMd
-                                            source: model.isCached 
-                                                ? "image://cached/" + model.imageId 
-                                                : model.imageUrl
+                                            source: {
+                                                if (model.isGif && settingsManager.autoplayGif) {
+                                                    return ""
+                                                }
+                                                // Используем кэш если доступен, иначе оригинальный URL
+                                                if (model.isCached && model.imageId && imageManager && imageManager.isImageCached(model.imageId)) {
+                                                    return "image://cached/" + model.imageId
+                                                }
+                                                return model.imageUrl
+                                            }
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
+                                            cache: true
+                                            visible: !model.isGif || !settingsManager.autoplayGif
+                                            
+                                            smooth: true
+                                            mipmap: true
+                                            
+                                            opacity: status === Image.Ready ? 1 : 0
+                                            Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
+                                            
+                                            // Если загрузка из кэша не удалась, переключиться на оригинальный URL
+                                            onStatusChanged: {
+                                                if (status === Image.Error && source.toString().startsWith("image://cached/")) {
+                                                    // Если загрузка из кэша не удалась, используем оригинальный URL
+                                                    source = model.imageUrl
+                                                }
+                                            }
                                             
                                             // Loading placeholder
                                             Rectangle {
@@ -257,15 +282,67 @@ Rectangle {
                                             }
                                         }
                                         
+                                        // Animated GIF
+                                        AnimatedImage {
+                                            id: animatedImage
+                                            anchors.fill: parent
+                                            anchors.bottomMargin: themeRef.radiusMd
+                                            source: {
+                                                if (!model.isGif || !settingsManager.autoplayGif) {
+                                                    return ""
+                                                }
+                                                // Сначала пробуем локальный путь из временного кэша
+                                                var localPath = imageManager ? imageManager.getTemporaryLocalPath(model.imageId) : ""
+                                                if (localPath && localPath.length > 0) {
+                                                    // Преобразуем путь в file:// URL для QML
+                                                    return "file:///" + localPath.replace(/\\/g, "/")
+                                                }
+                                                // Fallback на оригинальный URL
+                                                return model.imageUrl
+                                            }
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                            cache: true
+                                            playing: model.isGif && settingsManager.autoplayGif && historyDelegate.visible
+                                            visible: model.isGif && settingsManager.autoplayGif
+                                            
+                                            smooth: true
+                                            
+                                            opacity: status === AnimatedImage.Ready ? 1 : 0
+                                            Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
+                                            
+                                            // Loading placeholder
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                color: themeRef.backgroundTertiary
+                                                visible: parent.status === AnimatedImage.Loading
+                                                
+                                                Icon {
+                                                    anchors.centerIn: parent
+                                                    size: 24
+                                                    source: "resources/icons/loader.svg"
+                                                    color: themeRef.textMuted
+                                                    
+                                                    RotationAnimation on rotation {
+                                                        running: parent.parent.visible
+                                                        loops: Animation.Infinite
+                                                        from: 0
+                                                        to: 360
+                                                        duration: 1000
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        
                                         // Favorite badge
                                         Rectangle {
                                             anchors.top: parent.top
                                             anchors.right: parent.right
                                             anchors.margins: themeRef.spacingXs
-                                            width: 28
-                                            height: 28
-                                            radius: 14
-                                            color: Qt.rgba(0, 0, 0, 0.6)
+                                            width: themeRef.iconLg
+                                            height: themeRef.iconLg
+                                            radius: themeRef.toggleRadius
+                                            color: themeRef.overlayBlackStrong
                                             visible: model.isFavorite
                                             
                                             Icon {
@@ -276,16 +353,47 @@ Rectangle {
                                             }
                                         }
                                         
-                                        // Saved/Downloaded badge
+                                        // GIF badge (top-right corner, перед Favorite)
+                                        Rectangle {
+                                            id: gifBadge
+                                            anchors.top: parent.top
+                                            anchors.right: parent.right
+                                            anchors.topMargin: themeRef.spacingXs
+                                            anchors.rightMargin: themeRef.spacingXs
+                                            width: themeRef.badgeWidthMd
+                                            height: themeRef.badgeHeight
+                                            radius: themeRef.radiusSm
+                                            visible: model.isGif
+                                            z: 4
+                                            
+                                            // Темный фон с градиентом для лучшей читаемости белого текста
+                                            gradient: Gradient {
+                                                orientation: Gradient.Horizontal
+                                                GradientStop { position: 0.0; color: themeRef.badgeBackgroundDark }
+                                                GradientStop { position: 1.0; color: themeRef.badgeBackgroundDarker }
+                                            }
+                                            
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "GIF"
+                                                color: themeRef.white
+                                                font.pixelSize: themeRef.fontSizeXxs
+                                                font.bold: true
+                                                font.family: themeRef.fontMono
+                                            }
+                                        }
+                                        
+                                        // Saved/Downloaded badge (top-left)
                                         Rectangle {
                                             anchors.top: parent.top
                                             anchors.left: parent.left
                                             anchors.margins: themeRef.spacingXs
-                                            width: 28
-                                            height: 28
-                                            radius: 14
-                                            color: Qt.rgba(0, 0, 0, 0.6)
+                                            width: themeRef.iconLg
+                                            height: themeRef.iconLg
+                                            radius: themeRef.toggleRadius
+                                            color: themeRef.overlayBlackStrong
                                             visible: model.isCached
+                                            z: 5
                                             
                                             Icon {
                                                 anchors.centerIn: parent
@@ -297,7 +405,7 @@ Rectangle {
                                             ToolTip {
                                                 visible: savedBadgeArea.containsMouse
                                                 text: qsTr("Saved locally")
-                                                delay: 500
+                                                delay: themeRef.tooltipDelay
                                             }
                                             
                                             MouseArea {
@@ -306,14 +414,34 @@ Rectangle {
                                                 hoverEnabled: true
                                             }
                                         }
+                                        
+                                        // Favorite badge (top-right, после GIF)
+                                        Rectangle {
+                                            anchors.top: parent.top
+                                            anchors.right: parent.right
+                                            anchors.margins: themeRef.spacingXs
+                                            width: themeRef.iconLg
+                                            height: themeRef.iconLg
+                                            radius: themeRef.toggleRadius
+                                            color: themeRef.overlayBlackStrong
+                                            visible: model.isFavorite
+                                            z: 5
+                                            
+                                            Icon {
+                                                anchors.centerIn: parent
+                                                size: 14
+                                                source: "resources/icons/heart.svg"
+                                                color: themeRef.error
+                                            }
+                                        }
                                     }
                                 }
                                 
                                 // Info bar
                                 Rectangle {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 46
-                                    color: "transparent"
+                                    Layout.preferredHeight: themeRef.historyCardHeight
+                                    color: themeRef.transparent
                                     
                                     ColumnLayout {
                                         anchors.fill: parent
@@ -321,7 +449,7 @@ Rectangle {
                                         anchors.rightMargin: themeRef.spacingSm
                                         anchors.topMargin: themeRef.spacingXs
                                         anchors.bottomMargin: themeRef.spacingXs
-                                        spacing: 2
+                                        spacing: themeRef.spacingXxs
                                         
                                         Text {
                                             Layout.fillWidth: true
@@ -368,6 +496,7 @@ Rectangle {
                     "imageUrl": info.url,
                     "sourceApi": info.sourceApi || "",
                     "tag": info.tag || "",
+                    "isGif": info.isGif || false,
                     "isCached": imageManager.isImageCached(ids[i]),
                     "isFavorite": imageManager.isFavorite(ids[i])
                 })

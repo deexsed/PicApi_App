@@ -182,6 +182,7 @@ QtObject {
     // ─────────────────────────────────────────────────────────────────────────────
     
     readonly property int spacingUnit: 4
+    readonly property int spacingNone: 0
     readonly property int spacingXxs: 2
     readonly property int spacingXs: 4
     readonly property int spacingSm: 8
@@ -218,6 +219,7 @@ QtObject {
     readonly property string fontFamily: fontSecondary
     
     readonly property int fontSizeXxs: 10
+    readonly property int fontSizeXxxs: 11
     readonly property int fontSizeXs: 11
     readonly property int fontSizeSm: 12
     readonly property int fontSizeMd: 14
@@ -229,6 +231,21 @@ QtObject {
     readonly property int fontSize5xl: 48
     readonly property int fontSizeDisplay: 60
     readonly property int fontSizeHero: 72
+    
+    // Letter spacing
+    readonly property real letterSpacingNone: 0
+    readonly property real letterSpacingTight: 0.5
+    readonly property real letterSpacingNormal: 1
+    readonly property real letterSpacingWide: 2
+    
+    // Tooltip delay (ms)
+    readonly property int tooltipDelay: 500
+    
+    // Flick velocity
+    readonly property int flickVelocityMax: 4000
+    
+    // Shadow opacity
+    readonly property real shadowOpacityLight: 0.3
     
     readonly property int fontWeightLight: 300
     readonly property int fontWeightNormal: 400
@@ -324,6 +341,7 @@ QtObject {
     readonly property int inputHeight: 44
     readonly property int inputHeightSm: 36
     readonly property int inputHeightLg: 52
+    readonly property int inputHeightXl: 80
     
     readonly property int windowWidth: 1400
     readonly property int windowHeight: 900
@@ -369,4 +387,168 @@ QtObject {
     
     readonly property int particleCount: 50
     readonly property real particleSpeed: 0.5
+    
+    // ─────────────────────────────────────────────────────────────────────────────
+    // UI COMPONENT SIZES
+    // ─────────────────────────────────────────────────────────────────────────────
+    
+    // Badge sizes
+    readonly property int badgeHeight: 24
+    readonly property int badgeHeightSm: 20
+    readonly property int badgeWidthSm: 36
+    readonly property int badgeWidthMd: 40
+    readonly property int badgeWidthLg: 44
+    
+    // Button sizes
+    readonly property int buttonIconSize: 36
+    readonly property int buttonIconSizeSm: 32
+    readonly property int buttonIconSizeLg: 48
+    
+    // Overlay gradient heights
+    readonly property int overlayTopHeight: 70
+    readonly property real overlayBottomRatio: 0.45
+    
+    // Separator
+    readonly property int separatorWidth: 1
+    
+    // Viewer page sizes
+    readonly property int viewerInfoPanelWidth: 320
+    
+    // History page sizes
+    readonly property int historyCardHeight: 46
+    
+    // ─────────────────────────────────────────────────────────────────────────────
+    // OVERLAY COLORS & OPACITY
+    // ─────────────────────────────────────────────────────────────────────────────
+    
+    // Transparent color (for gradients and overlays)
+    readonly property color transparent: "transparent"
+    
+    // White color (for text on dark backgrounds)
+    readonly property color white: "#ffffff"
+    
+    // Black overlay colors with different opacity levels
+    readonly property color overlayBlackLight: Qt.rgba(0, 0, 0, 0.2)
+    readonly property color overlayBlackMedium: Qt.rgba(0, 0, 0, 0.4)
+    readonly property color overlayBlackStrong: Qt.rgba(0, 0, 0, 0.5)
+    readonly property color overlayBlackHeavy: Qt.rgba(0, 0, 0, 0.75)
+    readonly property color overlayBlackVeryHeavy: Qt.rgba(0, 0, 0, 0.85)
+    
+    // White overlay colors with different opacity levels
+    readonly property color overlayWhiteLight: Qt.rgba(1, 1, 1, 0.05)
+    readonly property color overlayWhiteMedium: Qt.rgba(1, 1, 1, 0.2)
+    readonly property color overlayWhiteStrong: Qt.rgba(1, 1, 1, 0.3)
+    
+    // Badge background colors
+    readonly property color badgeBackgroundDark: Qt.rgba(0, 0, 0, 0.75)
+    readonly property color badgeBackgroundDarker: Qt.rgba(0, 0, 0, 0.85)
+    
+    // Opacity values
+    readonly property real opacityDisabled: 0.5
+    readonly property real opacityMuted: 0.6
+    readonly property real opacityNormal: 0.7
+    readonly property real opacityVisible: 0.85
+    readonly property real opacityFull: 1.0
+    
+    // ─────────────────────────────────────────────────────────────────────────────
+    // BORDER WIDTHS
+    // ─────────────────────────────────────────────────────────────────────────────
+    
+    readonly property int borderWidthNone: 0
+    readonly property int borderWidthThin: 1
+    readonly property int borderWidthNormal: 2
+    readonly property int borderWidthThick: 3
+    
+    // ─────────────────────────────────────────────────────────────────────────────
+    // SCALE FACTORS
+    // ─────────────────────────────────────────────────────────────────────────────
+    
+    readonly property real scaleHover: 1.02
+    readonly property real scaleHoverStrong: 1.03
+    readonly property real scaleHoverVeryStrong: 1.05
+    readonly property real scaleHoverExtreme: 1.08
+    readonly property real scaleHoverButton: 1.15
+    
+    // ─────────────────────────────────────────────────────────────────────────────
+    // SHADOW PROPERTIES
+    // ─────────────────────────────────────────────────────────────────────────────
+    
+    readonly property real shadowBlurSoft: 0.4
+    readonly property real shadowBlurMedium: 0.5
+    readonly property real shadowOpacitySoft: 0.25
+    readonly property real shadowOpacityMedium: 0.3
+    readonly property real shadowOpacityStrong: 0.4
+    readonly property int shadowOffsetY: 6
+    readonly property int shadowOffsetX: 0
+    
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TAG & CHIP SIZES
+    // ─────────────────────────────────────────────────────────────────────────────
+    
+    readonly property int tagHeight: 24
+    readonly property int tagHeightSm: 20
+    readonly property int tagMaxWidth: 110
+    readonly property int chipHeight: 26
+    readonly property int chipHeightSm: 20
+    
+    // Toggle switch sizes
+    readonly property int toggleWidth: 52
+    readonly property int toggleHeight: 28
+    readonly property int toggleRadius: 14
+    readonly property int toggleThumbSize: 22
+    readonly property int toggleThumbRadius: 11
+    
+    // Button icon sizes (small)
+    readonly property int buttonIconSizeXs: 34
+    
+    // Input field width
+    readonly property int inputWidthMd: 250
+    
+    // Switch sizes (alternative)
+    readonly property int switchWidth: 56
+    readonly property int switchHeight: 30
+    readonly property int switchRadius: 15
+    readonly property int switchThumbSize: 24
+    readonly property int switchThumbRadius: 12
+    
+    // Small badge/chip sizes
+    readonly property int chipRadiusXxs: 10
+    
+    // Badge sizes (circular)
+    readonly property int badgeSizeSm: 32
+    readonly property int badgeSizeMd: 50
+    readonly property int badgeSizeLg: 100
+    readonly property int badgeRadiusSm: 16
+    readonly property int badgeRadiusMd: 25
+    readonly property int badgeRadiusLg: 50
+    
+    // Small radius
+    readonly property int radiusXxs: 3
+    
+    // Additional sizes
+    readonly property int navAccentGlowHeight: 120
+    readonly property int buttonWidthSm: 70
+    readonly property int buttonWidthMd: 80
+    readonly property int buttonWidthLg: 110
+    readonly property int buttonWidthXl: 140
+    readonly property int buttonHeightXxs: 26
+    readonly property int buttonHeightXxxs: 28
+    readonly property int inputWidthSm: 50
+    readonly property int inputWidthLg: 300
+    readonly property int chipWidthSm: 32
+    readonly property int chipWidthMd: 48
+    readonly property int chipWidthLg: 56
+    readonly property int chipHeightXxs: 20
+    readonly property int chipHeightXxxs: 28
+    readonly property int chipWidthXxs: 24
+    readonly property int chipWidthXxxs: 26
+    readonly property int dotSize: 8
+    readonly property int dotRadius: 4
+    readonly property int indicatorWidth: 4
+    readonly property int indicatorRadius: 2
+    
+    // Additional opacity values
+    readonly property real opacityHigh: 0.9
+    readonly property real opacityVeryHigh: 0.95
+    readonly property real opacityLow: 0.3
 }

@@ -44,11 +44,11 @@ Item {
         id: cardFrame
         anchors.fill: parent
         anchors.margins: themeRef.spacingXs
-        radius: themeRef.radiusMd
+        radius: themeRef.radiusLg
         color: themeRef.backgroundCard
         
         // Border - always visible, thicker on hover
-        border.width: root.isHovered ? 3 : 2
+        border.width: root.isHovered ? themeRef.borderWidthNormal : themeRef.borderWidthThin
         border.color: {
             if (root.isHovered) return themeRef.accent
             if (root.isFavorite) return themeRef.ruby
@@ -59,20 +59,21 @@ Item {
         Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
         
         // Scale on hover
-        scale: root.isHovered ? 1.02 : 1.0
-    Behavior on scale {
-        NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic }
-    }
+        scale: root.isHovered ? themeRef.scaleHoverStrong : 1.0
+        Behavior on scale {
+            NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic }
+        }
     
-    // Shadow on hover
+        // Shadow on hover - более мягкая тень
         layer.enabled: root.isHovered
-    layer.effect: MultiEffect {
-        shadowEnabled: true
+        layer.effect: MultiEffect {
+            shadowEnabled: true
             shadowColor: root.isFavorite ? themeRef.ruby : themeRef.accent
-        shadowBlur: 0.4
-            shadowOpacity: 0.3
-        shadowVerticalOffset: 4
-    }
+            shadowBlur: themeRef.shadowBlurMedium
+            shadowOpacity: root.isFavorite ? themeRef.shadowOpacityStrong : themeRef.shadowOpacitySoft
+            shadowVerticalOffset: themeRef.shadowOffsetY
+            shadowHorizontalOffset: themeRef.shadowOffsetX
+        }
     
         // Hover handler for entire card (doesn't block clicks)
     HoverHandler {
@@ -91,9 +92,12 @@ Item {
         Item {
             id: contentArea
             anchors.fill: parent
-            anchors.margins: 3  // Inset by max border width
             
-            // Clip mask for rounded corners
+            // Динамический отступ по ширине border
+            property real borderInset: Math.max(cardFrame.border.width, themeRef.borderWidthNormal)
+            anchors.margins: borderInset
+            
+            // Clip mask for rounded corners - более сильное скругление
             layer.enabled: true
             layer.effect: MultiEffect {
                 maskEnabled: true
@@ -103,7 +107,7 @@ Item {
                     sourceItem: Rectangle {
                         width: contentArea.width
                         height: contentArea.height
-                        radius: themeRef.radiusMd - 2
+                        radius: Math.max(themeRef.radiusLg - contentArea.borderInset, themeRef.radiusMd)  // Более сильное скругление
                     }
                 }
             }
@@ -113,10 +117,20 @@ Item {
         id: staticImage
         anchors.fill: parent
                 // Используем кэшированный провайдер для оптимизации
-                // ImageProvider сам определит приоритет: временный кэш -> постоянный кэш -> сеть
-                // Если кэшированный провайдер не может загрузить, используем оригинальный URL как fallback
-                source: (!root.isGif || !settingsManager.autoplayGif) ? 
-                        (root.thumbnailUrl || root.imageUrl) : ""
+                // Если изображение в кэше, используем image://cached/ для загрузки из кэша
+                // Если кэш недоступен или загрузка из кэша не удалась, используем оригинальный URL
+                source: {
+                    if (root.isGif && settingsManager.autoplayGif) {
+                        return ""
+                    }
+                    // Приоритет: кэш -> thumbnail -> оригинальный URL
+                    // Используем image://cached/ только если изображение точно в кэше
+                    if (root.isCached && root.imageId && imageManager && imageManager.isImageCached(root.imageId)) {
+                        return "image://cached/" + root.imageId
+                    }
+                    // Fallback на оригинальный URL если кэш недоступен
+                    return root.thumbnailUrl || root.imageUrl
+                }
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true
@@ -128,6 +142,14 @@ Item {
         
         opacity: status === Image.Ready ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
+                
+                // Если загрузка из кэша не удалась, переключиться на оригинальный URL
+                onStatusChanged: {
+                    if (status === Image.Error && source.toString().startsWith("image://cached/")) {
+                        // Если загрузка из кэша не удалась, используем оригинальный URL
+                        source = root.thumbnailUrl || root.imageUrl
+                    }
+                }
         
         // NSFW blur effect
         layer.enabled: root.shouldBlur
@@ -153,9 +175,18 @@ Item {
             var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
             if (localPath && localPath.length > 0) {
                 // Преобразуем путь в file:// URL для QML
-                return "file:///" + localPath.replace(/\\/g, "/")
+                // Убираем лишние слеши для Windows
+                var cleanPath = localPath.replace(/\\/g, "/")
+                if (cleanPath.startsWith("/")) {
+                    return "file://" + cleanPath
+                }
+                return "file:///" + cleanPath
             }
-            // Fallback на оригинальный URL
+            // Если нет локального пути, используем оригинальный URL
+            // Но сначала убедимся, что загрузка во временный кэш запущена
+            if (imageManager && root.imageId) {
+                imageManager.ensureTemporaryCached(root.imageId)
+            }
             return root.imageUrl
         }
         fillMode: Image.PreserveAspectCrop
@@ -170,6 +201,31 @@ Item {
         
         opacity: status === AnimatedImage.Ready ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
+        
+        // Обновить source когда файл будет готов
+        Connections {
+            target: imageManager
+            function onImageCached(imageId) {
+                if (imageId === root.imageId && root.isGif) {
+                    // Перезагрузить source для обновления пути
+                    var currentSource = animatedImage.source
+                    animatedImage.source = ""
+                    Qt.callLater(function() {
+                        var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
+                        if (localPath && localPath.length > 0) {
+                            var cleanPath = localPath.replace(/\\/g, "/")
+                            if (cleanPath.startsWith("/")) {
+                                animatedImage.source = "file://" + cleanPath
+                            } else {
+                                animatedImage.source = "file:///" + cleanPath
+                            }
+                        } else {
+                            animatedImage.source = root.imageUrl
+                        }
+                    })
+                }
+            }
+        }
         
         // NSFW blur effect
         layer.enabled: root.shouldBlur
@@ -197,9 +253,9 @@ Item {
             
             gradient: Gradient {
                 orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.05) }
-                GradientStop { position: 1.0; color: "transparent" }
+                GradientStop { position: 0.0; color: themeRef.transparent }
+                GradientStop { position: 0.5; color: themeRef.overlayWhiteLight }
+                GradientStop { position: 1.0; color: themeRef.transparent }
             }
             
             SequentialAnimation on x {
@@ -242,32 +298,34 @@ Item {
         }
     }
     
-            // Bottom gradient overlay
-    Rectangle {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: parent.height * 0.5
-        visible: root.imageReady
-        
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: "transparent" }
-                    GradientStop { position: 0.5; color: Qt.rgba(0, 0, 0, 0.3) }
-            GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.8) }
-        }
+            // Bottom gradient overlay - улучшенный градиент
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: parent.height * themeRef.overlayBottomRatio
+                visible: root.imageReady
+                
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: themeRef.transparent }
+                    GradientStop { position: 0.4; color: themeRef.overlayBlackLight }
+                    GradientStop { position: 0.7; color: themeRef.overlayBlackStrong }
+                    GradientStop { position: 1.0; color: themeRef.overlayBlackVeryHeavy }
+                }
             }
             
-            // Top gradient (on hover)
+            // Top gradient (on hover) - более мягкий
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
-                height: 60
+                height: themeRef.overlayTopHeight
                 visible: root.imageReady
                 
                 gradient: Gradient {
-                    GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.5) }
-                    GradientStop { position: 1.0; color: "transparent" }
+                    GradientStop { position: 0.0; color: themeRef.overlayBlackMedium }
+                    GradientStop { position: 0.5; color: themeRef.overlayBlackLight }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
                 }
                 
                 opacity: root.isHovered ? 1 : 0
@@ -282,13 +340,16 @@ Item {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.margins: themeRef.spacingSm
-            height: 22
+            height: themeRef.badgeHeight
             width: sourceText.implicitWidth + themeRef.spacingMd
             radius: themeRef.radiusSm
             color: themeRef.glass
-            border.width: 1
+            border.width: themeRef.borderWidthThin
             border.color: themeRef.glassBorder
             visible: root.isHovered && root.imageReady && root.sourceApi.length > 0
+            opacity: root.isHovered ? 1 : 0
+            
+            Behavior on opacity { NumberAnimation { duration: themeRef.animFast } }
             
             Text {
                 id: sourceText
@@ -297,59 +358,72 @@ Item {
                 color: themeRef.textSecondary
                 font.pixelSize: themeRef.fontSizeXs
                 font.family: themeRef.fontMono
+                font.weight: Font.Medium
             }
         }
         
-        // NSFW badge (top-right area) - always visible for NSFW
+        // GIF badge (top-right corner) - всегда видим для GIF, белый текст
+        // При наведении сдвигается влево, чтобы не загораживать кнопку избранного
         Rectangle {
-            id: nsfwBadge
+            id: gifBadge
             anchors.top: parent.top
-            anchors.right: gifBadge.visible ? gifBadge.left : favButton.left
-            anchors.margins: themeRef.spacingSm
-            anchors.rightMargin: themeRef.spacingXs
-            width: 42
-            height: 22
+            anchors.right: parent.right
+            anchors.topMargin: themeRef.spacingSm
+            width: themeRef.badgeWidthMd
+            height: themeRef.badgeHeight
             radius: themeRef.radiusSm
-            visible: root.isNsfw
+            visible: root.isGif
+            z: 5  // Выше контента, но ниже favButton
             
+            // Темный фон с градиентом для лучшей читаемости белого текста
             gradient: Gradient {
                 orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: themeRef.error }
-                GradientStop { position: 1.0; color: "#ff4444" }
+                GradientStop { position: 0.0; color: themeRef.badgeBackgroundDark }
+                GradientStop { position: 1.0; color: themeRef.badgeBackgroundDarker }
             }
+            
+            // При наведении съезжает влево (правее), чтобы не перекрывать кнопку избранного
+            // Сдвигаем на ширину favButton + отступы, когда favButton видим
+            anchors.rightMargin: {
+                if (root.isHovered && favButton.visible) {
+                    return favButton.width + themeRef.spacingSm + themeRef.spacingXs
+                }
+                return themeRef.spacingSm
+            }
+            Behavior on anchors.rightMargin { NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic } }
             
             Text {
                 anchors.centerIn: parent
-                text: "18+"
-                color: themeRef.textPrimary
+                text: "GIF"
+                color: themeRef.white
                 font.pixelSize: themeRef.fontSizeXxs
                 font.bold: true
                 font.family: themeRef.fontMono
             }
         }
         
-        // GIF badge (top-right area) - always visible for GIFs
+        // NSFW badge (top-right area, слева от GIF или Favorite) - always visible for NSFW
         Rectangle {
-            id: gifBadge
+            id: nsfwBadge
             anchors.top: parent.top
-            anchors.right: favButton.left
-            anchors.margins: themeRef.spacingSm
+            anchors.right: gifBadge.visible ? gifBadge.left : (favButton.visible ? favButton.left : parent.right)
+            anchors.topMargin: themeRef.spacingSm
             anchors.rightMargin: themeRef.spacingXs
-            width: 36
-            height: 22
+            width: themeRef.badgeWidthLg
+            height: themeRef.badgeHeight
             radius: themeRef.radiusSm
-            visible: root.isGif
+            visible: root.isNsfw
             
             gradient: Gradient {
                 orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: themeRef.tertiary }
-                GradientStop { position: 1.0; color: themeRef.tertiaryHover }
+                GradientStop { position: 0.0; color: themeRef.error }
+                GradientStop { position: 1.0; color: Qt.darker(themeRef.error, 1.2) }
             }
             
             Text {
                 anchors.centerIn: parent
-                text: "GIF"
-                color: themeRef.textPrimary
+                text: "18+"
+                color: themeRef.white
                 font.pixelSize: themeRef.fontSizeXxs
                 font.bold: true
                 font.family: themeRef.fontMono
@@ -362,17 +436,27 @@ Item {
             anchors.top: parent.top
             anchors.right: parent.right
             anchors.margins: themeRef.spacingSm
-            width: 32
-            height: 32
+            width: themeRef.buttonIconSize
+            height: themeRef.buttonIconSize
             radius: themeRef.radiusSm
-            color: favMouseArea.containsMouse ? Qt.rgba(1, 1, 1, 0.3) : themeRef.glass
-            border.width: root.isFavorite ? 2 : 1
+            color: {
+                if (favMouseArea.containsMouse) {
+                    return root.isFavorite ? Qt.rgba(themeRef.ruby.r, themeRef.ruby.g, themeRef.ruby.b, themeRef.opacityMuted) : 
+                           themeRef.overlayWhiteMedium
+                }
+                return root.isFavorite ? Qt.rgba(themeRef.ruby.r, themeRef.ruby.g, themeRef.ruby.b, 0.2) : 
+                       themeRef.glass
+            }
+            border.width: root.isFavorite ? themeRef.borderWidthNormal : themeRef.borderWidthThin
             border.color: root.isFavorite ? themeRef.ruby : themeRef.glassBorder
             visible: root.imageReady && (root.isHovered || root.isFavorite)
             z: 10  // Above card click area
             
-            scale: favMouseArea.containsMouse ? 1.1 : 1.0
-            Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
+            opacity: root.isHovered || root.isFavorite ? themeRef.opacityFull : themeRef.opacityNormal
+            Behavior on opacity { NumberAnimation { duration: themeRef.animFast } }
+            
+            scale: favMouseArea.containsMouse ? themeRef.scaleHoverButton : 1.0
+            Behavior on scale { NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic } }
             
             MouseArea {
                 id: favMouseArea
@@ -393,7 +477,7 @@ Item {
             }
         }
         
-        // Tags (bottom)
+        // Tags (bottom) - улучшенный дизайн
         Flow {
             anchors.bottom: parent.bottom
             anchors.left: parent.left
@@ -414,12 +498,12 @@ Item {
                 }
                 
                 Rectangle {
-                    height: 22
-                    width: Math.min(tagText.implicitWidth + themeRef.spacingMd * 2, 100)
+                    height: themeRef.tagHeight
+                    width: Math.min(tagText.implicitWidth + themeRef.spacingMd * 2, themeRef.tagMaxWidth)
                     radius: themeRef.radiusSm
-                    color: themeRef.accentMuted
-                    border.width: 1
-                    border.color: themeRef.accentGlow
+                    color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.25)
+                    border.width: themeRef.borderWidthThin
+                    border.color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.4)
                     
                     Text {
                         id: tagText

@@ -7,7 +7,7 @@ Rectangle {
     height: themeRef.inputHeight
     color: themeRef.surface
     radius: themeRef.radiusLg
-    border.width: searchField.activeFocus ? 2 : 1
+    border.width: searchField.activeFocus ? themeRef.borderWidthNormal : themeRef.borderWidthThin
     border.color: searchField.activeFocus ? themeRef.accent : themeRef.border
     
     required property QtObject themeRef
@@ -28,8 +28,8 @@ Rectangle {
         
         // Search icon
         Icon {
-            Layout.preferredWidth: 20
-            Layout.preferredHeight: 20
+            Layout.preferredWidth: themeRef.iconSm
+            Layout.preferredHeight: themeRef.iconSm
             source: "resources/icons/search.svg"
             color: searchField.activeFocus ? themeRef.accent : themeRef.textMuted
             
@@ -49,7 +49,7 @@ Rectangle {
             font.family: themeRef.fontSecondary
             
             background: Rectangle {
-                color: "transparent"
+                color: themeRef.transparent
             }
             
             onTextChanged: root.textChanged(text)
@@ -58,10 +58,10 @@ Rectangle {
         
         // Clear button
         Rectangle {
-            Layout.preferredWidth: 32
-            Layout.preferredHeight: 32
+            Layout.preferredWidth: themeRef.buttonIconSizeSm
+            Layout.preferredHeight: themeRef.buttonIconSizeSm
             radius: themeRef.radiusSm
-            color: clearHover.hovered ? themeRef.surfaceHover : "transparent"
+            color: clearHover.hovered ? themeRef.surfaceHover : themeRef.transparent
             visible: searchField.text.length > 0
             
             HoverHandler { id: clearHover }

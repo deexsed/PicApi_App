@@ -1,5 +1,6 @@
 #include "CacheManager.h"
 #include "LockManager.h"
+#include "ResourceManager.h"
 #include <QStandardPaths>
 #include <QDir>
 #include <QFile>
@@ -11,51 +12,395 @@
 #include <QMutexLocker>
 #include <QDesktopServices>
 #include <QUrl>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QDateTime>
 #include <algorithm>
+#include <QList>
+#include <QFuture>
+#include <functional>
+#include <QTimer>
+#include <QCryptographicHash>
 
 CacheManager::CacheManager(QObject *parent)
     : QObject(parent)
     , m_memoryCache(MAX_MEMORY_CACHE_ITEMS)
 {
-    // Инициализировать пути кэша
-    m_cacheBaseDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    m_imagesDir = m_cacheBaseDir + "/images";
-    m_thumbnailsDir = m_cacheBaseDir + "/thumbnails";
-    m_temporaryDir = m_cacheBaseDir + "/temporary";  // Временный кэш для галереи
+    // Инициализировать путь к базе данных
+    QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    QDir().mkpath(cacheDir);
+    m_databasePath = cacheDir + "/cache.db";
     
-    // Создать директории
-    QDir().mkpath(m_imagesDir);
-    QDir().mkpath(m_thumbnailsDir);
-    QDir().mkpath(m_temporaryDir);
+    // Ленивая инициализация БД - будет выполнена при первом использовании
 }
 
-CacheManager::~CacheManager() = default;
-
-bool CacheManager::saveToCache(const QString &imageId, const QByteArray &data)
+CacheManager::~CacheManager()
 {
-    QString path = getCachePath(imageId);
-    QDir().mkpath(QFileInfo(path).absolutePath());
+    closeDatabase();
+}
+
+bool CacheManager::ensureDatabaseInitialized() const
+{
+    // Двойная проверка блокировки для оптимизации
+    if (m_databaseInitialized && m_database.isOpen()) {
+        return true;
+    }
     
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
+    // Использовать внутренний мьютекс для инициализации, так как LockManager может быть еще не установлен
+    QMutexLocker locker(&m_mutex);
+    
+    // Повторная проверка после блокировки
+    if (m_databaseInitialized && m_database.isOpen()) {
+        return true;
+    }
+    
+    // Закрыть существующее соединение, если есть
+    if (m_database.isOpen()) {
+        m_database.close();
+    }
+    
+    // Создать новое соединение с уникальным именем на основе указателя
+    m_connectionName = QString("CacheConnection_%1").arg(reinterpret_cast<quintptr>(this), 0, 16);
+    m_database = QSqlDatabase::addDatabase("QSQLITE", m_connectionName);
+    m_database.setDatabaseName(m_databasePath);
+    
+    if (!m_database.open()) {
+        qWarning() << "Failed to open cache database:" << m_database.lastError().text();
         return false;
     }
     
-    qint64 written = file.write(data);
-    file.close();
+    // Создать таблицы
+    QSqlQuery query(m_database);
     
-    if (written != data.size()) {
+    // Таблица для постоянного кэша изображений
+    QString createImagesTable = QString(
+        "CREATE TABLE IF NOT EXISTS %1 ("
+        "id TEXT PRIMARY KEY,"
+        "data BLOB NOT NULL,"
+        "size INTEGER NOT NULL,"
+        "created_at INTEGER NOT NULL"
+        ")"
+    ).arg(TABLE_IMAGES);
+    
+    if (!query.exec(createImagesTable)) {
+        qWarning() << "Failed to create images table:" << query.lastError().text();
+        return false;
+    }
+    
+    // Таблица для миниатюр
+    QString createThumbnailsTable = QString(
+        "CREATE TABLE IF NOT EXISTS %1 ("
+        "id TEXT PRIMARY KEY,"
+        "data BLOB NOT NULL,"
+        "size INTEGER NOT NULL,"
+        "created_at INTEGER NOT NULL"
+        ")"
+    ).arg(TABLE_THUMBNAILS);
+    
+    if (!query.exec(createThumbnailsTable)) {
+        qWarning() << "Failed to create thumbnails table:" << query.lastError().text();
+        return false;
+    }
+    
+    // Таблица для временного кэша
+    QString createTemporaryTable = QString(
+        "CREATE TABLE IF NOT EXISTS %1 ("
+        "id TEXT PRIMARY KEY,"
+        "data BLOB NOT NULL,"
+        "size INTEGER NOT NULL,"
+        "is_gif INTEGER NOT NULL DEFAULT 0,"
+        "created_at INTEGER NOT NULL"
+        ")"
+    ).arg(TABLE_TEMPORARY);
+    
+    if (!query.exec(createTemporaryTable)) {
+        qWarning() << "Failed to create temporary table:" << query.lastError().text();
+        return false;
+    }
+    
+    // Создать индексы для оптимизации
+    query.exec(QString("CREATE INDEX IF NOT EXISTS idx_images_created ON %1(created_at)").arg(TABLE_IMAGES));
+    query.exec(QString("CREATE INDEX IF NOT EXISTS idx_thumbnails_created ON %1(created_at)").arg(TABLE_THUMBNAILS));
+    query.exec(QString("CREATE INDEX IF NOT EXISTS idx_temporary_created ON %1(created_at)").arg(TABLE_TEMPORARY));
+    
+    m_databaseInitialized = true;
+    return true;
+}
+
+void CacheManager::closeDatabase()
+{
+    QMutexLocker locker(getMutex());
+    if (m_database.isOpen()) {
+        m_database.close();
+    }
+    if (!m_connectionName.isEmpty()) {
+        QSqlDatabase::removeDatabase(m_connectionName);
+        m_connectionName.clear();
+    }
+}
+
+QByteArray CacheManager::compressData(const QByteArray &data) const
+{
+    if (data.isEmpty()) {
+        return QByteArray();
+    }
+    
+    // Использовать встроенную функцию Qt для сжатия (использует zlib)
+    QByteArray compressed = qCompress(data, 9);  // Уровень сжатия 9 (максимальный)
+    
+    if (compressed.isEmpty()) {
+        qWarning() << "Compression failed";
+        return data;  // Вернуть несжатые данные при ошибке
+    }
+    
+    return compressed;
+}
+
+QByteArray CacheManager::decompressData(const QByteArray &compressedData) const
+{
+    if (compressedData.isEmpty()) {
+        return QByteArray();
+    }
+    
+    // Использовать встроенную функцию Qt для распаковки (использует zlib)
+    QByteArray decompressed = qUncompress(compressedData);
+    
+    if (decompressed.isEmpty()) {
+        qWarning() << "Decompression failed";
+        return QByteArray();
+    }
+    
+    return decompressed;
+}
+
+bool CacheManager::saveToDatabase(const QString &tableName, const QString &imageId, const QByteArray &data)
+{
+    if (!ensureDatabaseInitialized()) {
+        return false;
+    }
+    
+    // Сжать данные вне блокировки (это может быть долго)
+    QByteArray compressedData = compressData(data);
+    
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    query.prepare(QString(
+        "INSERT OR REPLACE INTO %1 (id, data, size, created_at) VALUES (?, ?, ?, ?)"
+    ).arg(tableName));
+    
+    query.addBindValue(imageId);
+    query.addBindValue(compressedData);
+    query.addBindValue(compressedData.size());
+    query.addBindValue(QDateTime::currentSecsSinceEpoch());
+    
+    if (!query.exec()) {
+        qWarning() << "Failed to save to database:" << query.lastError().text();
+        return false;
+    }
+    
+    return true;
+}
+
+QByteArray CacheManager::loadFromDatabase(const QString &tableName, const QString &imageId) const
+{
+    if (!ensureDatabaseInitialized()) {
+        return QByteArray();
+    }
+    
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    query.prepare(QString("SELECT data FROM %1 WHERE id = ?").arg(tableName));
+    query.addBindValue(imageId);
+    
+    if (!query.exec() || !query.next()) {
+        return QByteArray();
+    }
+    
+    QByteArray compressedData = query.value(0).toByteArray();
+    if (compressedData.isEmpty()) {
+        return QByteArray();
+    }
+    
+    // Распаковать данные
+    return decompressData(compressedData);
+}
+
+bool CacheManager::existsInDatabase(const QString &tableName, const QString &imageId) const
+{
+    if (!ensureDatabaseInitialized()) {
+        return false;
+    }
+    
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    query.prepare(QString("SELECT 1 FROM %1 WHERE id = ? LIMIT 1").arg(tableName));
+    query.addBindValue(imageId);
+    
+    if (!query.exec()) {
+        return false;
+    }
+    
+    return query.next();
+}
+
+void CacheManager::clearTable(const QString &tableName)
+{
+    if (!ensureDatabaseInitialized()) {
+        return;
+    }
+    
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    if (!query.exec(QString("DELETE FROM %1").arg(tableName))) {
+        qWarning() << "Failed to clear table:" << query.lastError().text();
+}
+
+    // Оптимизировать базу данных после очистки
+    query.exec("VACUUM");
+}
+
+qint64 CacheManager::getTableSize(const QString &tableName) const
+{
+    if (!ensureDatabaseInitialized()) {
+        return 0;
+    }
+    
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    query.prepare(QString("SELECT SUM(size) FROM %1").arg(tableName));
+    
+    if (!query.exec() || !query.next()) {
+        return 0;
+    }
+    
+    return query.value(0).toLongLong();
+}
+
+int CacheManager::getTableCount(const QString &tableName) const
+{
+    if (!ensureDatabaseInitialized()) {
+        return 0;
+    }
+    
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    query.prepare(QString("SELECT COUNT(*) FROM %1").arg(tableName));
+    
+    if (!query.exec() || !query.next()) {
+        return 0;
+    }
+    
+    return query.value(0).toInt();
+}
+
+bool CacheManager::saveToCache(const QString &imageId, const QByteArray &data)
+{
+    // Определить формат исходного изображения
+    QString originalFormat = detectImageFormat(data);
+    bool isGif = (originalFormat == "gif");
+    
+    // Для GIF сохраняем как есть (без обработки)
+    if (isGif) {
+        if (!saveToDatabase(TABLE_IMAGES, imageId, data)) {
+            return false;
+        }
+        
+        // Также сохранить миниатюру
+        saveThumbnailToCache(imageId, data);
+        
+        emit diskCacheSizeChanged();
+        return true;
+    }
+    
+    // Для остальных изображений: загрузить и оптимизировать
+    QImage image;
+    if (!image.loadFromData(data)) {
+        // Если не удалось загрузить как изображение, сохранить как есть
+        if (!saveToDatabase(TABLE_IMAGES, imageId, data)) {
+            return false;
+        }
+        
+        emit diskCacheSizeChanged();
+        return true;
+    }
+    
+    // Если изображение большое, масштабировать до MAX_CACHE_IMAGE_SIZE
+    if (image.width() > MAX_CACHE_IMAGE_SIZE || image.height() > MAX_CACHE_IMAGE_SIZE) {
+        image = image.scaled(MAX_CACHE_IMAGE_SIZE, MAX_CACHE_IMAGE_SIZE, 
+                            Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    
+    // Определить, есть ли альфа-канал
+    bool hasAlpha = hasAlphaChannel(image);
+    
+    // Выбрать оптимальный формат сохранения
+    QString optimalFormat = chooseOptimalFormat(image, hasAlpha);
+    
+    // Если исходный формат поддерживает альфа-канал и он есть, сохранить в исходном формате
+    if (hasAlpha && (originalFormat == "png" || originalFormat == "webp")) {
+        optimalFormat = originalFormat;
+    }
+    
+    // Сохранить изображение в выбранном формате
+    QByteArray imageData;
+    QBuffer buffer(&imageData);
+    buffer.open(QIODevice::WriteOnly);
+    
+    QImageWriter writer(&buffer, optimalFormat.toUtf8());
+    
+    if (optimalFormat == "webp") {
+        bool hasAlpha = hasAlphaChannel(image);
+        if (hasAlpha) {
+            writer.setQuality(WEBP_QUALITY_LOSSLESS);
+        } else {
+            writer.setQuality(WEBP_QUALITY_LOSSY);
+        }
+        writer.setOptimizedWrite(true);
+    } else if (optimalFormat == "png") {
+        writer.setQuality(PNG_COMPRESSION_LEVEL * 10);
+        writer.setOptimizedWrite(true);
+        writer.setCompression(9);
+    } else if (optimalFormat == "jpg" || optimalFormat == "jpeg") {
+        writer.setQuality(JPEG_QUALITY_FULL);
+        writer.setOptimizedWrite(true);
+        writer.setProgressiveScanWrite(true);
+    }
+    
+    if (!writer.write(image)) {
+        return false;
+    }
+    
+    if (!saveToDatabase(TABLE_IMAGES, imageId, imageData)) {
         return false;
     }
     
     // Также сохранить миниатюру
     saveThumbnailToCache(imageId, data);
     
-    // Обновить статистику
-    QMutexLocker locker(getMutex());
     emit diskCacheSizeChanged();
     
     return true;
+}
+
+void CacheManager::saveToCacheAsync(const QString &imageId, const QByteArray &data)
+{
+    // Выполнить сохранение в фоновом потоке через ResourceManager
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this, imageId, data]() {
+            saveToCache(imageId, data);
+        });
+    } else {
+        // Fallback на глобальный пул потоков
+        QThreadPool::globalInstance()->start([this, imageId, data]() {
+            saveToCache(imageId, data);
+        });
+    }
 }
 
 bool CacheManager::saveThumbnailToCache(const QString &imageId, const QByteArray &data)
@@ -69,41 +414,73 @@ bool CacheManager::saveThumbnailToCache(const QString &imageId, const QByteArray
     // Масштабировать до максимума MAX_THUMBNAIL_SIZE, сохраняя пропорции
     if (image.width() > MAX_THUMBNAIL_SIZE || image.height() > MAX_THUMBNAIL_SIZE) {
         image = image.scaled(MAX_THUMBNAIL_SIZE, MAX_THUMBNAIL_SIZE, 
-                            Qt::KeepAspectRatio, Qt::FastTransformation);
+                            Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     
-    // Сохранить миниатюру в формате JPEG для экономии места
-    QString thumbPath = getThumbnailCachePath(imageId);
-    QDir().mkpath(QFileInfo(thumbPath).absolutePath());
+    // Определить, есть ли альфа-канал
+    bool hasAlpha = hasAlphaChannel(image);
     
-    QImageWriter writer(thumbPath);
-    writer.setFormat("jpg");
-    writer.setQuality(85);  // Качество 85% - хороший баланс между размером и качеством
-    return writer.write(image);
+    // Выбрать оптимальный формат для миниатюры
+    QString format = chooseOptimalFormat(image, hasAlpha);
+    
+    // Для миниатюр предпочитаем WebP или JPEG (меньше размер)
+    if (!hasAlpha) {
+        QList<QByteArray> supportedFormats = QImageWriter::supportedImageFormats();
+        if (supportedFormats.contains("webp")) {
+            format = "webp";
+        } else {
+            format = "jpg";
+        }
+    } else {
+        // Для миниатюр с альфа-каналом используем WebP или PNG
+        QList<QByteArray> supportedFormats = QImageWriter::supportedImageFormats();
+        if (supportedFormats.contains("webp")) {
+            format = "webp";
+        } else {
+            format = "png";
+        }
+    }
+    
+    // Сохранить миниатюру
+    QByteArray thumbnailData;
+    QBuffer buffer(&thumbnailData);
+    buffer.open(QIODevice::WriteOnly);
+    
+    QImageWriter writer(&buffer, format.toUtf8());
+    
+    if (format == "webp") {
+        bool hasAlpha = hasAlphaChannel(image);
+        if (hasAlpha) {
+            writer.setQuality(WEBP_QUALITY_LOSSLESS);
+        } else {
+            writer.setQuality(WEBP_QUALITY_LOSSY);
+        }
+        writer.setOptimizedWrite(true);
+    } else if (format == "png") {
+        writer.setQuality(PNG_COMPRESSION_LEVEL * 10);
+        writer.setOptimizedWrite(true);
+        writer.setCompression(9);
+    } else if (format == "jpg" || format == "jpeg") {
+        writer.setQuality(JPEG_QUALITY_THUMBNAIL);
+        writer.setOptimizedWrite(true);
+        writer.setProgressiveScanWrite(true);
+    }
+    
+    if (!writer.write(image)) {
+        return false;
+    }
+    
+    return saveToDatabase(TABLE_THUMBNAILS, imageId, thumbnailData);
 }
 
 QByteArray CacheManager::loadFromCache(const QString &imageId) const
 {
-    QString path = getCachePath(imageId);
-    QFile file(path);
-    
-    if (file.open(QIODevice::ReadOnly)) {
-        return file.readAll();
-    }
-    
-    return QByteArray();
+    return loadFromDatabase(TABLE_IMAGES, imageId);
 }
 
 QByteArray CacheManager::loadThumbnailFromCache(const QString &imageId) const
 {
-    QString path = getThumbnailCachePath(imageId);
-    QFile file(path);
-    
-    if (file.open(QIODevice::ReadOnly)) {
-        return file.readAll();
-    }
-    
-    return QByteArray();
+    return loadFromDatabase(TABLE_THUMBNAILS, imageId);
 }
 
 QByteArray CacheManager::loadFromMemoryCache(const QString &imageId) const
@@ -128,15 +505,13 @@ bool CacheManager::isCached(const QString &imageId) const
         return true;
     }
     
-    // Проверить кэш на диске
-    QString path = getCachePath(imageId);
-    return QFile::exists(path);
+    // Проверить кэш в БД
+    return existsInDatabase(TABLE_IMAGES, imageId);
 }
 
 bool CacheManager::isThumbnailCached(const QString &imageId) const
 {
-    QString path = getThumbnailCachePath(imageId);
-    return QFile::exists(path);
+    return existsInDatabase(TABLE_THUMBNAILS, imageId);
 }
 
 bool CacheManager::isInMemoryCache(const QString &imageId) const
@@ -202,19 +577,8 @@ void CacheManager::clearMemoryCache()
 
 void CacheManager::clearDiskCache()
 {
-    QDir imagesDir(m_imagesDir);
-    if (imagesDir.exists()) {
-        imagesDir.removeRecursively();
-        imagesDir.mkpath(".");
-    }
-    
-    QDir thumbnailsDir(m_thumbnailsDir);
-    if (thumbnailsDir.exists()) {
-        thumbnailsDir.removeRecursively();
-        thumbnailsDir.mkpath(".");
-    }
-    
-    // Временный кэш НЕ очищается здесь (очищается только при выходе)
+    clearTable(TABLE_IMAGES);
+    clearTable(TABLE_THUMBNAILS);
     
     emit diskCacheSizeChanged();
 }
@@ -225,106 +589,278 @@ void CacheManager::clearAllCache()
     clearDiskCache();
 }
 
-QString CacheManager::getCachePath(const QString &imageId) const
+void CacheManager::clearMemoryCacheAsync()
 {
-    return QString("%1/%2").arg(m_imagesDir, imageId);
+    // Выполнить очистку кэша в памяти в фоновом потоке через ResourceManager
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this]() {
+            clearMemoryCache();
+        });
+    } else {
+        QThreadPool::globalInstance()->start([this]() {
+            clearMemoryCache();
+        });
+    }
 }
 
-QString CacheManager::getThumbnailCachePath(const QString &imageId) const
+void CacheManager::clearDiskCacheAsync()
 {
-    return QString("%1/%2.jpg").arg(m_thumbnailsDir, imageId);
+    // Выполнить очистку дискового кэша в фоновом потоке через ResourceManager
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this]() {
+            clearDiskCache();
+        });
+    } else {
+        QThreadPool::globalInstance()->start([this]() {
+            clearDiskCache();
+        });
+    }
+}
+
+void CacheManager::clearAllCacheAsync()
+{
+    // Выполнить полную очистку кэша в фоновом потоке через ResourceManager
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this]() {
+            clearAllCache();
+        });
+    } else {
+        QThreadPool::globalInstance()->start([this]() {
+            clearAllCache();
+        });
+    }
 }
 
 bool CacheManager::saveToTemporaryCache(const QString &imageId, const QByteArray &data, bool isGif)
 {
-    QString tempPath = getTemporaryCachePath(imageId, isGif);
-    QDir().mkpath(QFileInfo(tempPath).absolutePath());
-    
-    // Для GIF сохраняем оригинальные данные как есть
-    if (isGif) {
-        QFile file(tempPath);
-        if (!file.open(QIODevice::WriteOnly)) {
-            return false;
-        }
-        qint64 written = file.write(data);
-        file.close();
-        
-        bool success = (written == data.size());
-        if (success) {
-            QMutexLocker locker(getMutex());
-            emit diskCacheSizeChanged();
-            emit temporaryCacheSizeChanged();
-            emit temporaryCacheCountChanged();
-        }
-        return success;
-    }
-    
-    // Для обычных изображений создаем оптимизированную миниатюру
-    QImage image;
-    if (!image.loadFromData(data)) {
+    if (!ensureDatabaseInitialized()) {
         return false;
     }
     
-    // Масштабировать до максимума MAX_THUMBNAIL_SIZE, сохраняя пропорции
-    if (image.width() > MAX_THUMBNAIL_SIZE || image.height() > MAX_THUMBNAIL_SIZE) {
-        image = image.scaled(MAX_THUMBNAIL_SIZE, MAX_THUMBNAIL_SIZE, 
-                            Qt::KeepAspectRatio, Qt::FastTransformation);
+    // Сжать данные вне блокировки (это может быть долго)
+    QByteArray compressedData = compressData(data);
+    
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    query.prepare(QString(
+        "INSERT OR REPLACE INTO %1 (id, data, size, is_gif, created_at) VALUES (?, ?, ?, ?, ?)"
+    ).arg(TABLE_TEMPORARY));
+    
+    query.addBindValue(imageId);
+    query.addBindValue(compressedData);
+    query.addBindValue(compressedData.size());
+    query.addBindValue(isGif ? 1 : 0);
+    query.addBindValue(QDateTime::currentSecsSinceEpoch());
+    
+    if (!query.exec()) {
+        qWarning() << "Failed to save to temporary cache:" << query.lastError().text();
+            return false;
+        }
+    
+    // Для GIF создать временный файл сразу после сохранения в БД
+    // Это нужно для AnimatedImage, который не поддерживает провайдеры
+    if (isGif && !data.isEmpty()) {
+        locker.unlock(); // Разблокировать перед операциями с файлами
+        QString tempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+        QString safeId = QString::fromUtf8(QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5).toHex());
+        QString tempFile = QString("%1/picapi_%2.gif").arg(tempDir).arg(safeId);
+        
+        QFile file(tempFile);
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(data);
+        file.close();
+        }
+        locker.relock();
+    }
+        
+            emit diskCacheSizeChanged();
+            emit temporaryCacheSizeChanged();
+            emit temporaryCacheCountChanged();
+    
+    return true;
     }
     
-    // Сохранить во временный кэш в формате JPEG для экономии места
-    QImageWriter writer(tempPath);
-    writer.setFormat("jpg");
-    writer.setQuality(85);  // Качество 85% - хороший баланс между размером и качеством
-    
-    bool success = writer.write(image);
-    
-    if (success) {
-        QMutexLocker locker(getMutex());
-        emit diskCacheSizeChanged();
-        emit temporaryCacheSizeChanged();
-        emit temporaryCacheCountChanged();
+void CacheManager::saveToTemporaryCacheAsync(const QString &imageId, const QByteArray &data, bool isGif)
+{
+    // Выполнить сохранение в фоновом потоке через ResourceManager
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this, imageId, data, isGif]() {
+            saveToTemporaryCache(imageId, data, isGif);
+        });
+    } else {
+        QThreadPool::globalInstance()->start([this, imageId, data, isGif]() {
+            saveToTemporaryCache(imageId, data, isGif);
+        });
     }
-    
-    return success;
+}
+
+void CacheManager::saveThumbnailToCacheAsync(const QString &imageId, const QByteArray &data)
+{
+    // Выполнить сохранение миниатюры в фоновом потоке через ResourceManager
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this, imageId, data]() {
+            saveThumbnailToCache(imageId, data);
+        });
+        } else {
+        QThreadPool::globalInstance()->start([this, imageId, data]() {
+            saveThumbnailToCache(imageId, data);
+        });
+    }
+}
+
+void CacheManager::loadFromCacheAsync(const QString &imageId, std::function<void(const QByteArray&)> callback) const
+{
+    // Выполнить загрузку в фоновом потоке через ResourceManager
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this, imageId, callback]() {
+            QByteArray data = loadFromCache(imageId);
+            // Вызвать callback в главном потоке через QTimer
+            QTimer::singleShot(0, const_cast<CacheManager*>(this), [callback, data]() {
+                callback(data);
+            });
+        });
+    } else {
+        QThreadPool::globalInstance()->start([this, imageId, callback]() {
+            QByteArray data = loadFromCache(imageId);
+            QTimer::singleShot(0, const_cast<CacheManager*>(this), [callback, data]() {
+                callback(data);
+            });
+        });
+    }
+}
+
+void CacheManager::loadThumbnailFromCacheAsync(const QString &imageId, std::function<void(const QByteArray&)> callback) const
+{
+    // Выполнить загрузку миниатюры в фоновом потоке через ResourceManager
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this, imageId, callback]() {
+            QByteArray data = loadThumbnailFromCache(imageId);
+            // Вызвать callback в главном потоке
+            QTimer::singleShot(0, const_cast<CacheManager*>(this), [callback, data]() {
+                callback(data);
+            });
+        });
+    } else {
+        QThreadPool::globalInstance()->start([this, imageId, callback]() {
+            QByteArray data = loadThumbnailFromCache(imageId);
+            QTimer::singleShot(0, const_cast<CacheManager*>(this), [callback, data]() {
+                callback(data);
+            });
+        });
+    }
+}
+
+void CacheManager::loadFromTemporaryCacheAsync(const QString &imageId, bool isGif, std::function<void(const QByteArray&)> callback) const
+{
+    // Выполнить загрузку из временного кэша в фоновом потоке через ResourceManager
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this, imageId, isGif, callback]() {
+            QByteArray data = loadFromTemporaryCache(imageId, isGif);
+            // Вызвать callback в главном потоке
+            QTimer::singleShot(0, const_cast<CacheManager*>(this), [callback, data]() {
+                callback(data);
+            });
+        });
+    } else {
+        QThreadPool::globalInstance()->start([this, imageId, isGif, callback]() {
+            QByteArray data = loadFromTemporaryCache(imageId, isGif);
+            QTimer::singleShot(0, const_cast<CacheManager*>(this), [callback, data]() {
+                callback(data);
+            });
+        });
+    }
 }
 
 QByteArray CacheManager::loadFromTemporaryCache(const QString &imageId, bool isGif) const
 {
-    QString path = getTemporaryCachePath(imageId, isGif);
-    QFile file(path);
-    
-    if (file.open(QIODevice::ReadOnly)) {
-        return file.readAll();
+    if (!ensureDatabaseInitialized()) {
+        return QByteArray();
     }
     
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    query.prepare(QString("SELECT data FROM %1 WHERE id = ? AND is_gif = ?").arg(TABLE_TEMPORARY));
+    query.addBindValue(imageId);
+    query.addBindValue(isGif ? 1 : 0);
+    
+    if (!query.exec() || !query.next()) {
+        return QByteArray();
+    }
+    
+    QByteArray compressedData = query.value(0).toByteArray();
+    if (compressedData.isEmpty()) {
     return QByteArray();
+    }
+    
+    // Распаковать данные
+    return decompressData(compressedData);
 }
 
 bool CacheManager::isTemporaryCached(const QString &imageId, bool isGif) const
 {
-    QString path = getTemporaryCachePath(imageId, isGif);
-    return QFile::exists(path);
+    if (!ensureDatabaseInitialized()) {
+        return false;
+    }
+    
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    query.prepare(QString("SELECT 1 FROM %1 WHERE id = ? AND is_gif = ? LIMIT 1").arg(TABLE_TEMPORARY));
+    query.addBindValue(imageId);
+    query.addBindValue(isGif ? 1 : 0);
+    
+    if (!query.exec()) {
+    return false;
+    }
+    
+    return query.next();
 }
 
 void CacheManager::clearTemporaryCache()
 {
-    QDir tempDir(m_temporaryDir);
-    if (tempDir.exists()) {
-        tempDir.removeRecursively();
-        tempDir.mkpath(".");
-    }
+    clearTable(TABLE_TEMPORARY);
     
     emit diskCacheSizeChanged();
     emit temporaryCacheSizeChanged();
     emit temporaryCacheCountChanged();
 }
 
+void CacheManager::clearTemporaryCacheAsync()
+{
+    // Выполнить очистку временного кэша в фоновом потоке через ResourceManager
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this]() {
+            clearTemporaryCache();
+        });
+    } else {
+        QThreadPool::globalInstance()->start([this]() {
+            clearTemporaryCache();
+        });
+    }
+}
+
+QString CacheManager::getCachePath(const QString &imageId) const
+{
+    // Возвращаем специальный URL для использования с ImageProvider
+    // Реальный путь к файлу больше не используется
+    return QString("cached://%1").arg(imageId);
+    }
+    
+QString CacheManager::getThumbnailCachePath(const QString &imageId) const
+{
+    // Возвращаем специальный URL для миниатюры
+    return QString("cached://thumbnail/%1").arg(imageId);
+}
+
 QString CacheManager::getTemporaryCachePath(const QString &imageId, bool isGif) const
 {
+    // Возвращаем специальный URL для временного кэша
     if (isGif) {
-        return QString("%1/%2.gif").arg(m_temporaryDir, imageId);
+        return QString("cached://temporary/%1.gif").arg(imageId);
     }
-    return QString("%1/%2.jpg").arg(m_temporaryDir, imageId);
+    return QString("cached://temporary/%1").arg(imageId);
 }
 
 int CacheManager::memoryCacheCount() const
@@ -339,97 +875,99 @@ qint64 CacheManager::memoryCacheSize() const
     return m_totalMemoryCacheSize;
 }
 
+int CacheManager::diskCacheCount() const
+{
+    return getTableCount(TABLE_IMAGES);
+    }
+    
 double CacheManager::diskCacheSizeMB() const
 {
-    QDir imagesDir(m_imagesDir);
-    if (!imagesDir.exists()) {
-        return 0.0;
-    }
+    qint64 imagesSize = getTableSize(TABLE_IMAGES);
+    qint64 thumbnailsSize = getTableSize(TABLE_THUMBNAILS);
+    qint64 totalSize = imagesSize + thumbnailsSize;
     
-    qint64 totalSize = 0;
-    QFileInfoList files = imagesDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
-    
-    for (const QFileInfo &fileInfo : files) {
-        totalSize += fileInfo.size();
-    }
-    
-    // Также посчитать миниатюры
-    QDir thumbnailsDir(m_thumbnailsDir);
-    if (thumbnailsDir.exists()) {
-        QFileInfoList thumbFiles = thumbnailsDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
-        for (const QFileInfo &fileInfo : thumbFiles) {
-            totalSize += fileInfo.size();
-        }
-    }
-    
-    // Конвертировать в мегабайты
     return static_cast<double>(totalSize) / (1024.0 * 1024.0);
 }
 
 double CacheManager::temporaryCacheSizeMB() const
 {
-    QDir tempDir(m_temporaryDir);
-    if (!tempDir.exists()) {
-        return 0.0;
-    }
-    
-    qint64 totalSize = 0;
-    QFileInfoList files = tempDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
-    
-    for (const QFileInfo &fileInfo : files) {
-        totalSize += fileInfo.size();
-    }
-    
-    // Конвертировать в мегабайты
+    qint64 totalSize = getTableSize(TABLE_TEMPORARY);
     return static_cast<double>(totalSize) / (1024.0 * 1024.0);
 }
 
 int CacheManager::temporaryCacheCount() const
 {
-    QDir tempDir(m_temporaryDir);
-    if (!tempDir.exists()) {
+    return getTableCount(TABLE_TEMPORARY);
+}
+
+qint64 CacheManager::getImageSize(const QString &imageId) const
+{
+    if (!ensureDatabaseInitialized()) {
         return 0;
     }
     
-    QFileInfoList files = tempDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
-    return files.size();
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    query.prepare(QString("SELECT size FROM %1 WHERE id = ?").arg(TABLE_IMAGES));
+    query.addBindValue(imageId);
+    
+    if (!query.exec() || !query.next()) {
+        return 0;
+    }
+    
+    return query.value(0).toLongLong();
+}
+
+double CacheManager::getImageSizeMB(const QString &imageId) const
+{
+    qint64 sizeBytes = getImageSize(imageId);
+    if (sizeBytes == 0) {
+        return 0.0;
+    }
+    return static_cast<double>(sizeBytes) / (1024.0 * 1024.0);
 }
 
 QString CacheManager::getCacheBasePath() const
 {
-    return m_cacheBaseDir;
+    return QFileInfo(m_databasePath).absolutePath();
 }
 
 QString CacheManager::getTemporaryCacheBasePath() const
 {
-    return m_temporaryDir;
+    return QFileInfo(m_databasePath).absolutePath();
 }
 
 QString CacheManager::getImagesCachePath() const
 {
-    return m_imagesDir;
+    return QFileInfo(m_databasePath).absolutePath();
 }
 
 QString CacheManager::getThumbnailsCachePath() const
 {
-    return m_thumbnailsDir;
+    return QFileInfo(m_databasePath).absolutePath();
 }
 
 void CacheManager::openCacheFolder() const
 {
-    QUrl url = QUrl::fromLocalFile(m_cacheBaseDir);
+    QUrl url = QUrl::fromLocalFile(getCacheBasePath());
     QDesktopServices::openUrl(url);
 }
 
 void CacheManager::openTemporaryCacheFolder() const
 {
-    QUrl url = QUrl::fromLocalFile(m_temporaryDir);
+    QUrl url = QUrl::fromLocalFile(getTemporaryCacheBasePath());
     QDesktopServices::openUrl(url);
 }
 
 void CacheManager::setLockManager(LockManager *lockManager)
 {
     m_lockManager = lockManager;
+}
+
+void CacheManager::setResourceManager(ResourceManager *resourceManager)
+{
+    m_resourceManager = resourceManager;
 }
 
 QMutex* CacheManager::getMutex() const
@@ -442,33 +980,55 @@ QMutex* CacheManager::getMutex() const
 
 void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
 {
-    // Очистить старые изображения
-    QDir imagesDir(m_imagesDir);
-    if (imagesDir.exists()) {
-        QFileInfoList files = imagesDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, 
-                                                      QDir::Time | QDir::Reversed);
-        int filesToRemove = files.size() - keepImages;
-        if (filesToRemove > 0) {
-            for (int i = 0; i < filesToRemove && i < files.size(); ++i) {
-                QFile::remove(files.at(i).absoluteFilePath());
-            }
-        }
+    if (!ensureDatabaseInitialized()) {
+        return;
     }
     
-    // Очистить старые миниатюры
-    QDir thumbnailsDir(m_thumbnailsDir);
-    if (thumbnailsDir.exists()) {
-        QFileInfoList thumbFiles = thumbnailsDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, 
-                                                                QDir::Time | QDir::Reversed);
-        int thumbsToRemove = thumbFiles.size() - keepThumbnails;
-        if (thumbsToRemove > 0) {
-            for (int i = 0; i < thumbsToRemove && i < thumbFiles.size(); ++i) {
-                QFile::remove(thumbFiles.at(i).absoluteFilePath());
-            }
-        }
+    QMutexLocker locker(getMutex());
+    
+    // Удалить старые изображения
+    QSqlQuery query(m_database);
+    query.prepare(QString(
+        "DELETE FROM %1 WHERE id NOT IN ("
+        "  SELECT id FROM %1 ORDER BY created_at DESC LIMIT ?"
+        ")"
+    ).arg(TABLE_IMAGES));
+    query.addBindValue(keepImages);
+    
+    if (!query.exec()) {
+        qWarning() << "Failed to cleanup old images:" << query.lastError().text();
     }
+    
+    // Удалить старые миниатюры
+    query.prepare(QString(
+        "DELETE FROM %1 WHERE id NOT IN ("
+        "  SELECT id FROM %1 ORDER BY created_at DESC LIMIT ?"
+        ")"
+    ).arg(TABLE_THUMBNAILS));
+    query.addBindValue(keepThumbnails);
+    
+    if (!query.exec()) {
+        qWarning() << "Failed to cleanup old thumbnails:" << query.lastError().text();
+            }
+    
+    // Оптимизировать базу данных
+    query.exec("VACUUM");
     
     emit diskCacheSizeChanged();
+}
+
+void CacheManager::cleanupOldFilesAsync(int keepImages, int keepThumbnails)
+{
+    // Выполнить очистку старых файлов в фоновом потоке через ResourceManager
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this, keepImages, keepThumbnails]() {
+            cleanupOldFiles(keepImages, keepThumbnails);
+        });
+    } else {
+        QThreadPool::globalInstance()->start([this, keepImages, keepThumbnails]() {
+            cleanupOldFiles(keepImages, keepThumbnails);
+        });
+    }
 }
 
 void CacheManager::enforceMemoryLimits()
@@ -492,3 +1052,68 @@ qint64 CacheManager::calculateDataSize(const QByteArray &data) const
     return static_cast<qint64>(data.size());
 }
 
+QString CacheManager::detectImageFormat(const QByteArray &data) const
+{
+    if (data.size() < 12) {
+        return QString();
+    }
+    
+    // Проверка по магическим байтам
+    if (data.startsWith("\x89PNG\r\n\x1a\n")) {
+        return "png";
+    } else if (data.startsWith("RIFF") && data.mid(8, 4) == "WEBP") {
+        return "webp";
+    } else if (data.startsWith("\xff\xd8\xff")) {
+        return "jpg";
+    } else if (data.startsWith("GIF87a") || data.startsWith("GIF89a")) {
+        return "gif";
+    } else if (data.startsWith("BM")) {
+        return "bmp";
+    }
+    
+    // Попытка определить через QImageReader
+    QBuffer buffer;
+    buffer.setData(data);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
+    QString format = reader.format();
+    if (!format.isEmpty()) {
+        return format.toLower();
+    }
+    
+    return QString();
+}
+
+bool CacheManager::hasAlphaChannel(const QImage &image) const
+{
+    QImage::Format format = image.format();
+    return format == QImage::Format_ARGB32 ||
+           format == QImage::Format_ARGB32_Premultiplied ||
+           format == QImage::Format_ARGB8565_Premultiplied ||
+           format == QImage::Format_ARGB6666_Premultiplied ||
+           format == QImage::Format_ARGB8555_Premultiplied ||
+           format == QImage::Format_RGBA8888 ||
+           format == QImage::Format_RGBA8888_Premultiplied ||
+           format == QImage::Format_RGBA64 ||
+           format == QImage::Format_RGBA64_Premultiplied ||
+           image.hasAlphaChannel();
+}
+
+QString CacheManager::chooseOptimalFormat(const QImage &image, bool hasAlpha) const
+{
+    if (hasAlpha) {
+        // Для изображений с альфа-каналом используем WebP (если поддерживается) или PNG
+        QList<QByteArray> supportedFormats = QImageWriter::supportedImageFormats();
+        if (supportedFormats.contains("webp")) {
+            return "webp";
+        }
+        return "png";
+    } else {
+        // Для изображений без альфа-канала используем WebP (если поддерживается) или JPEG
+        QList<QByteArray> supportedFormats = QImageWriter::supportedImageFormats();
+        if (supportedFormats.contains("webp")) {
+            return "webp";
+        }
+        return "jpg";
+    }
+}

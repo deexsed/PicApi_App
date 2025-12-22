@@ -723,6 +723,42 @@
         <translation>Управление кэшированными изображениями</translation>
     </message>
     <message>
+        <source>Saved images:</source>
+        <translation>Сохраненные изображения:</translation>
+    </message>
+    <message>
+        <source>Images saved permanently for offline access</source>
+        <translation>Изображения сохранены постоянно для офлайн доступа</translation>
+    </message>
+    <message>
+        <source>Gallery cache:</source>
+        <translation>Кэш галереи:</translation>
+    </message>
+    <message>
+        <source>Temporary cache for gallery preview, cleared automatically on exit</source>
+        <translation>Временный кэш для предпросмотра галереи, очищается автоматически при выходе</translation>
+    </message>
+    <message>
+        <source>Clearing...</source>
+        <translation>Очистка...</translation>
+    </message>
+    <message>
+        <source>thumbnails</source>
+        <translation>миниатюр</translation>
+    </message>
+    <message>
+        <source>Fast access thumbnails in RAM</source>
+        <translation>Быстрый доступ к миниатюрам в оперативной памяти</translation>
+    </message>
+    <message>
+        <source>items</source>
+        <translation>элементов</translation>
+    </message>
+    <message>
+        <source>Gallery preview cache, cleared automatically on exit</source>
+        <translation>Кэш предпросмотра галереи, очищается автоматически при выходе</translation>
+    </message>
+    <message>
         <source>Saved:</source>
         <translation>Сохранено:</translation>
     </message>
@@ -806,6 +842,10 @@
         <translation>Информация</translation>
     </message>
     <message>
+        <source>Image Information</source>
+        <translation>Информация об изображении</translation>
+    </message>
+    <message>
         <source>Resolution</source>
         <translation>Разрешение</translation>
     </message>
@@ -822,8 +862,16 @@
         <translation>Теги</translation>
     </message>
     <message>
+        <source>Status</source>
+        <translation>Статус</translation>
+    </message>
+    <message>
         <source>Cached</source>
         <translation>В кэше</translation>
+    </message>
+    <message>
+        <source>File Size</source>
+        <translation>Размер файла</translation>
     </message>
     <message>
         <source>Not cached</source>
@@ -840,6 +888,30 @@
     <message>
         <source>NSFW</source>
         <translation>NSFW</translation>
+    </message>
+    <message>
+        <source>Basic Information</source>
+        <translation>Основная информация</translation>
+    </message>
+    <message>
+        <source>Image ID</source>
+        <translation>ID изображения</translation>
+    </message>
+    <message>
+        <source>Favorite</source>
+        <translation>Избранное</translation>
+    </message>
+    <message>
+        <source>Loaded</source>
+        <translation>Загружено</translation>
+    </message>
+    <message>
+        <source>Open in browser</source>
+        <translation>Открыть в браузере</translation>
+    </message>
+    <message>
+        <source>Unknown source</source>
+        <translation>Неизвестный источник</translation>
     </message>
 </context>
 <context>

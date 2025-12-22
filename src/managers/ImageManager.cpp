@@ -9,6 +9,7 @@
 #include <QImageReader>
 #include <QImageWriter>
 #include <QBuffer>
+#include <QSize>
 #include <QSettings>
 #include <QDateTime>
 #include <QJsonDocument>
@@ -357,9 +358,8 @@ QMutex* ImageManager::getStateMutex() const
 void ImageManager::clearCache()
 {
     if (m_cacheManager) {
-        // Очистить весь кэш, включая временный
-        m_cacheManager->clearAllCache();
-        m_cacheManager->clearTemporaryCache();
+        // Очистить постоянный кэш асинхронно (временный кэш очищается только при закрытии приложения)
+        m_cacheManager->clearAllCacheAsync();
     }
     
     // Очистить метаданные кэшированных изображений
@@ -371,9 +371,9 @@ void ImageManager::clearCache()
 
 void ImageManager::clearMemoryCache()
 {
-    // Очистить только кэш в памяти, не трогая диск
+    // Очистить только кэш в памяти асинхронно, не трогая диск
     if (m_cacheManager) {
-        m_cacheManager->clearMemoryCache();
+        m_cacheManager->clearMemoryCacheAsync();
     }
     
     emit cachedCountChanged();
@@ -381,9 +381,9 @@ void ImageManager::clearMemoryCache()
 
 void ImageManager::clearTemporaryCache()
 {
-    // Очистить временный кэш галереи
+    // Очистить временный кэш галереи асинхронно
     if (m_cacheManager) {
-        m_cacheManager->clearTemporaryCache();
+        m_cacheManager->clearTemporaryCacheAsync();
     }
     
     emit cachedCountChanged();
@@ -397,7 +397,7 @@ void ImageManager::clearAllImages()
     locker.unlock();
     
     if (m_cacheManager) {
-        m_cacheManager->clearAllCache();
+        m_cacheManager->clearAllCacheAsync();
     }
     
     // Очистить метаданные кэшированных изображений
@@ -423,6 +423,22 @@ double ImageManager::getCacheSizeMB() const
         return 0.0;
     }
     return m_cacheManager->diskCacheSizeMB();
+}
+
+qint64 ImageManager::getImageSize(const QString &imageId) const
+{
+    if (!m_cacheManager) {
+        return 0;
+    }
+    return m_cacheManager->getImageSize(imageId);
+}
+
+double ImageManager::getImageSizeMB(const QString &imageId) const
+{
+    if (!m_cacheManager) {
+        return 0.0;
+    }
+    return m_cacheManager->getImageSizeMB(imageId);
 }
 
 QString ImageManager::getLocalPath(const QString &imageId) const
@@ -452,12 +468,34 @@ QString ImageManager::getTemporaryLocalPath(const QString &imageId) const
         }
     }
     
-    // Проверить, есть ли во временном кэше
-    if (m_cacheManager->isTemporaryCached(imageId, isGif)) {
-        return m_cacheManager->getTemporaryCachePath(imageId, isGif);
+    // Для GIF нужно создать временный файл из данных БД, так как AnimatedImage не поддерживает провайдеры
+    if (isGif && m_cacheManager->isTemporaryCached(imageId, true)) {
+        // Загрузить данные из БД
+        QByteArray data = m_cacheManager->loadFromTemporaryCache(imageId, true);
+        if (!data.isEmpty()) {
+            // Создать временный файл
+            QString tempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+            // Использовать хэш imageId для безопасного имени файла
+            QString safeId = QString::fromUtf8(QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5).toHex());
+            QString tempFile = QString("%1/picapi_%2.gif").arg(tempDir).arg(safeId);
+            
+            // Проверить, существует ли уже файл
+            QFile file(tempFile);
+            if (file.exists()) {
+                return tempFile;
     }
     
-    // Если нет, вернуть пустую строку
+            // Создать новый файл
+            if (file.open(QIODevice::WriteOnly)) {
+                file.write(data);
+                file.close();
+                return tempFile;
+            }
+        }
+    }
+    
+    // Для не-GIF или если нет в кэше, вернуть пустую строку
+    // (обычные изображения используют image:// провайдер)
     return QString();
 }
 
@@ -588,15 +626,32 @@ void ImageManager::onDownloadFinished(QNetworkReply *reply)
         QImageReader reader(&buffer);
         
         if (reader.canRead()) {
-            // Save to cache
-            if (m_cacheManager && m_cacheManager->saveToCache(imageId, data)) {
-                // Загрузить миниатюру для кэширования в памяти
-                QByteArray thumbnailData = m_cacheManager->loadThumbnailFromCache(imageId);
-                if (!thumbnailData.isEmpty()) {
-                    // Добавить миниатюру в кэш памяти
-                    m_cacheManager->addToMemoryCache(imageId, thumbnailData);
+            // Извлечь размеры изображения
+            QSize imageSize = reader.size();
+            if (imageSize.isValid() && imageSize.width() > 0 && imageSize.height() > 0) {
+                // Обновить размеры в ImageInfo (не const метод, можно изменять)
+                QMutexLocker locker(getMutex());
+                auto it = m_imageIndexMap.find(imageId);
+                if (it != m_imageIndexMap.end()) {
+                    int index = it.value();
+                    if (index >= 0 && index < m_images.size()) {
+                        m_images[index].width = imageSize.width();
+                        m_images[index].height = imageSize.height();
+                        // Обновить timestamp при загрузке
+                        m_images[index].timestamp = QDateTime::currentMSecsSinceEpoch();
+                    }
                 }
+            }
+            
+            // Save to cache асинхронно, чтобы не блокировать UI
+            if (m_cacheManager) {
+                // Сохранить основное изображение асинхронно
+                m_cacheManager->saveToCacheAsync(imageId, data);
                 
+                // Сохранить миниатюру асинхронно
+                m_cacheManager->saveThumbnailToCacheAsync(imageId, data);
+                
+                // Эмитировать сигналы сразу (кэш будет сохранен в фоне)
                 emit cachedCountChanged();
                 emit imageCached(imageId);
                 
@@ -686,7 +741,8 @@ int ImageManager::cachedCount() const
     if (!m_cacheManager) {
         return 0;
     }
-    return m_cacheManager->memoryCacheCount();
+    // Возвращаем количество изображений в постоянном кэше (БД)
+    return m_cacheManager->diskCacheCount();
 }
 
 int ImageManager::totalCount() const
@@ -1139,14 +1195,13 @@ void ImageManager::downloadToTemporaryCache(const QString &imageId)
     }
     // Если миниатюры нет, проверить полное изображение
     if (cachedData.isEmpty()) {
-        QString cachePath = m_cacheManager->getCachePath(imageId);
-        if (QFile::exists(cachePath)) {
+        if (m_cacheManager->isCached(imageId)) {
             cachedData = m_cacheManager->loadFromCache(imageId);
         }
     }
     if (!cachedData.isEmpty()) {
-        // Сохранить во временный кэш с учетом типа изображения
-        m_cacheManager->saveToTemporaryCache(imageId, cachedData, info.isGif);
+        // Сохранить во временный кэш асинхронно с учетом типа изображения
+        m_cacheManager->saveToTemporaryCacheAsync(imageId, cachedData, info.isGif);
         // Постоянный кэш уже есть (мы его только что загрузили), не нужно сохранять снова
         return;
     }
@@ -1215,16 +1270,10 @@ void ImageManager::downloadToTemporaryCache(const QString &imageId)
         }
         
         if (isValid && m_cacheManager) {
-            // Сохранить во временный кэш с учетом типа изображения
-            m_cacheManager->saveToTemporaryCache(imageId, data, isGif);
-            // Также сохранить в постоянный кэш для будущего использования
-            if (!m_cacheManager->isCached(imageId)) {
-                if (m_cacheManager->saveToCache(imageId, data)) {
-                    // Обновить счетчик кэшированных изображений
-                    emit cachedCountChanged();
-                    emit imageCached(imageId);
-                }
-            }
+            // Сохранить во временный кэш асинхронно с учетом типа изображения
+            // Временный кэш используется только для предпросмотра в галерее
+            m_cacheManager->saveToTemporaryCacheAsync(imageId, data, isGif);
+            // НЕ сохраняем в постоянный кэш автоматически - только для избранного или явного запроса
         }
     }, Qt::QueuedConnection);
 }

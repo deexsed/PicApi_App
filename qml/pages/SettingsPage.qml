@@ -34,16 +34,16 @@ Item {
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(0.66, 0.33, 0.97, 0.03) }
-                GradientStop { position: 0.5; color: "transparent" }
-                GradientStop { position: 1.0; color: Qt.rgba(0, 0.9, 1, 0.02) }
+                GradientStop { position: 0.0; color: Qt.rgba(themeRef.tertiary.r, themeRef.tertiary.g, themeRef.tertiary.b, 0.03) }
+                GradientStop { position: 0.5; color: themeRef.transparent }
+                GradientStop { position: 1.0; color: Qt.rgba(themeRef.secondary.r, themeRef.secondary.g, themeRef.secondary.b, 0.02) }
             }
         }
     }
     
     RowLayout {
         anchors.fill: parent
-        spacing: 0
+        spacing: themeRef.spacingNone
         
         // Main settings
         Flickable {
@@ -56,21 +56,21 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.VerticalFlick
             flickDeceleration: 1500
-            maximumFlickVelocity: 4000
+            maximumFlickVelocity: themeRef.flickVelocityMax
             
             ScrollBar.vertical: ScrollBar {
                 policy: ScrollBar.AsNeeded
                 
                 background: Rectangle {
                     implicitWidth: themeRef.scrollbarWidth
-                    color: "transparent"
+                    color: themeRef.transparent
                 }
                 
                 contentItem: Rectangle {
                     implicitWidth: themeRef.scrollbarWidth
                     radius: themeRef.scrollbarWidth / 2
                     color: parent.hovered ? themeRef.scrollbarHandleHover : themeRef.scrollbarHandle
-                    opacity: parent.active ? 1 : 0.6
+                    opacity: parent.active ? themeRef.opacityFull : themeRef.opacityMuted
                 }
             }
             
@@ -86,8 +86,8 @@ Item {
                     Layout.leftMargin: themeRef.pageMargin
                     Layout.rightMargin: themeRef.pageMargin
                     
-                    Row {
-                        anchors.verticalCenter: parent.verticalCenter
+                    RowLayout {
+                        anchors.fill: parent
                         spacing: themeRef.spacingMd
                         
                         Icon {
@@ -98,22 +98,27 @@ Item {
                         }
                         
                         Column {
+                            Layout.fillWidth: true
                             spacing: themeRef.spacingXxs
                             
                             Text {
+                                width: parent.width
                                 text: qsTr("Settings")
                                 color: themeRef.textPrimary
                                 font.pixelSize: themeRef.fontSizeXxl
                                 font.bold: true
                                 font.family: themeRef.fontDisplay
-                                font.letterSpacing: 1
+                                font.letterSpacing: themeRef.letterSpacingNormal
+                                elide: Text.ElideRight
                             }
                             
                             Text {
+                                width: parent.width
                                 text: qsTr("Configure your preferences")
                                 color: themeRef.textMuted
                                 font.pixelSize: themeRef.fontSizeSm
                                 font.family: themeRef.fontSecondary
+                                elide: Text.ElideRight
                             }
                         }
                     }
@@ -131,7 +136,7 @@ Item {
                     
                     headerContent: Rectangle {
                         width: addContent.width + themeRef.spacingXl * 2
-                        height: 36
+                        height: themeRef.inputHeightSm
                         radius: themeRef.radiusMd
                         
                         gradient: Gradient {
@@ -145,7 +150,7 @@ Item {
                             shadowEnabled: true
                             shadowColor: themeRef.accent
                             shadowBlur: 0.3
-                            shadowOpacity: 0.3
+                            shadowOpacity: themeRef.shadowOpacityLight
                         }
                         
                         property bool isHovered: false
@@ -201,8 +206,8 @@ Item {
                                 Layout.preferredHeight: expanded ? headerRow.height + detailsColumn.height + themeRef.spacingMd * 3 : 68
                                 color: isHovered || expanded ? themeRef.surfaceHover : themeRef.surface
                                 radius: themeRef.radiusMd
-                                border.width: expanded ? 2 : 1
-                                border.color: expanded ? themeRef.accent : (isHovered ? Qt.rgba(1, 0.88, 0, 0.3) : themeRef.border)
+                                border.width: expanded ? themeRef.borderWidthNormal : themeRef.borderWidthThin
+                                border.color: expanded ? themeRef.accent : (isHovered ? Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.3) : themeRef.border)
                                 clip: true
                                 
                                 property bool expanded: false
@@ -238,11 +243,11 @@ Item {
                                     
                                     // Toggle switch with lock/unlock icon
                                     Rectangle {
-                                        Layout.preferredWidth: 52
-                                        Layout.preferredHeight: 28
-                                        radius: 14
+                                        Layout.preferredWidth: themeRef.toggleWidth
+                                        Layout.preferredHeight: themeRef.toggleHeight
+                                        radius: themeRef.toggleRadius
                                         color: model.enabled ? themeRef.accent : themeRef.backgroundTertiary
-                                        border.width: model.enabled ? 0 : 1
+                                        border.width: model.enabled ? themeRef.borderWidthNone : themeRef.borderWidthThin
                                         border.color: themeRef.border
                                         
                                         Behavior on color { ColorAnimation { duration: themeRef.animFast } }
@@ -250,9 +255,9 @@ Item {
                                         Rectangle {
                                             x: model.enabled ? parent.width - width - 3 : 3
                                             anchors.verticalCenter: parent.verticalCenter
-                                            width: 22
-                                            height: 22
-                                            radius: 11
+                                            width: themeRef.toggleThumbSize
+                                            height: themeRef.toggleThumbSize
+                                            radius: themeRef.toggleThumbRadius
                                             color: model.enabled ? themeRef.textOnAccent : themeRef.textMuted
                                             
                                             Icon {
@@ -277,7 +282,7 @@ Item {
                                         // API info - clickable to expand
                                         Item {
                                         Layout.fillWidth: true
-                                            Layout.preferredHeight: 44
+                                            Layout.preferredHeight: themeRef.inputHeight
                                             
                                             MouseArea {
                                                 anchors.fill: parent
@@ -287,17 +292,20 @@ Item {
                                             
                                             Column {
                                                 anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 4
+                                        spacing: themeRef.spacingXs
                                         
-                                        Row {
+                                        RowLayout {
+                                            width: parent.width
                                             spacing: themeRef.spacingXs
                                             
                                             Text {
+                                                Layout.fillWidth: true
                                                 text: model.name
                                                 color: themeRef.textPrimary
                                                 font.pixelSize: themeRef.fontSizeMd
                                                 font.bold: true
                                                 font.family: themeRef.fontSecondary
+                                                elide: Text.ElideRight
                                             }
                                             
                                             Icon {
@@ -309,13 +317,13 @@ Item {
                                         }
                                         
                                         Text {
+                                            width: Math.min(parent.width, themeRef.inputWidthMd)
                                             text: model.url
                                             color: themeRef.textMuted
                                             font.pixelSize: themeRef.fontSizeSm
                                             font.family: themeRef.fontMono
                                             elide: Text.ElideMiddle
-                                                    width: 250
-                                                }
+                                        }
                                             }
                                         }
                                         
@@ -326,11 +334,11 @@ Item {
                                             // Type badge
                                     Rectangle {
                                                 width: typeBadgeRow.width + themeRef.spacingMd
-                                                height: 26
+                                                height: themeRef.chipHeight
                                         radius: themeRef.radiusSm
                                         color: model.isPredefined ? themeRef.secondaryMuted : themeRef.accentMuted
-                                        border.width: 1
-                                        border.color: model.isPredefined ? Qt.rgba(0, 0.9, 1, 0.3) : Qt.rgba(1, 0.88, 0, 0.3)
+                                        border.width: themeRef.borderWidthThin
+                                        border.color: model.isPredefined ? Qt.rgba(themeRef.secondary.r, themeRef.secondary.g, themeRef.secondary.b, 0.3) : Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.3)
                                         
                                         Row {
                                             id: typeBadgeRow
@@ -358,10 +366,10 @@ Item {
                                             Rectangle {
                                                 visible: apiDelegate.providerInfo.supportsNsfw || false
                                                 width: nsfwBadge.width + themeRef.spacingMd
-                                                height: 26
+                                                height: themeRef.chipHeight
                                                 radius: themeRef.radiusSm
                                                 color: Qt.rgba(themeRef.error.r, themeRef.error.g, themeRef.error.b, 0.15)
-                                                border.width: 1
+                                                border.width: themeRef.borderWidthThin
                                                 border.color: Qt.rgba(themeRef.error.r, themeRef.error.g, themeRef.error.b, 0.3)
                                                 
                                                 Text {
@@ -379,10 +387,10 @@ Item {
                                             Rectangle {
                                                 visible: apiDelegate.providerInfo.requiresAuth || false
                                                 width: authBadge.width + themeRef.spacingMd
-                                                height: 26
+                                                height: themeRef.chipHeight
                                                 radius: themeRef.radiusSm
                                                 color: Qt.rgba(themeRef.warning.r, themeRef.warning.g, themeRef.warning.b, 0.15)
-                                                border.width: 1
+                                                border.width: themeRef.borderWidthThin
                                                 border.color: Qt.rgba(themeRef.warning.r, themeRef.warning.g, themeRef.warning.b, 0.3)
                                                 
                                                 Row {
@@ -410,10 +418,10 @@ Item {
                                         
                                         // Expand/collapse button
                                         Rectangle {
-                                            width: 34
-                                            height: 34
+                                            width: themeRef.buttonIconSizeXs
+                                            height: themeRef.buttonIconSizeXs
                                             radius: themeRef.radiusSm
-                                            color: expandBtnArea.containsMouse ? themeRef.surfaceActive : "transparent"
+                                            color: expandBtnArea.containsMouse ? themeRef.surfaceActive : themeRef.transparent
                                             
                                             MouseArea {
                                                 id: expandBtnArea
@@ -440,10 +448,10 @@ Item {
                                             visible: !model.isPredefined
                                         
                                         Rectangle {
-                                            width: 34
-                                            height: 34
+                                            width: themeRef.buttonIconSizeXs
+                                            height: themeRef.buttonIconSizeXs
                                             radius: themeRef.radiusSm
-                                            color: deleteBtnArea.containsMouse ? themeRef.error : "transparent"
+                                            color: deleteBtnArea.containsMouse ? themeRef.error : themeRef.transparent
                                             border.width: deleteBtnArea.containsMouse ? 0 : 1
                                             border.color: themeRef.border
                                             
@@ -559,7 +567,7 @@ Item {
                                         Rectangle {
                                             id: nsfwSection
                                             Layout.fillWidth: true
-                                            Layout.preferredHeight: 60
+                                            Layout.preferredHeight: themeRef.inputHeightLg
                                             visible: apiDelegate.providerInfo.supportsNsfw || false
                                             radius: themeRef.radiusMd
                                             
@@ -568,7 +576,7 @@ Item {
                                             color: isNsfwEnabled 
                                                 ? Qt.rgba(themeRef.error.r, themeRef.error.g, themeRef.error.b, 0.15)
                                                 : themeRef.backgroundTertiary
-                                            border.width: 1
+                                            border.width: themeRef.borderWidthThin
                                             border.color: isNsfwEnabled 
                                                 ? Qt.rgba(themeRef.error.r, themeRef.error.g, themeRef.error.b, 0.4)
                                                 : themeRef.border
@@ -591,8 +599,8 @@ Item {
                                                 spacing: themeRef.spacingMd
                                                 
                                                 Rectangle {
-                                                    width: 36
-                                                    height: 36
+                                                    width: themeRef.buttonIconSize
+                                                    height: themeRef.buttonIconSize
                                                     radius: themeRef.radiusSm
                                                     color: nsfwSection.isNsfwEnabled 
                                                         ? Qt.rgba(themeRef.error.r, themeRef.error.g, themeRef.error.b, 0.3)
@@ -608,7 +616,7 @@ Item {
                                                 
                                                 Column {
                                                     Layout.fillWidth: true
-                                                    spacing: 2
+                                                    spacing: themeRef.spacingXxs
                                                     
                                                     Text {
                                                         text: qsTr("NSFW Content")
@@ -627,21 +635,21 @@ Item {
                                                 }
                                                 
                                                 Rectangle {
-                                                    width: 56
-                                                    height: 30
-                                                    radius: 15
+                                                    width: themeRef.switchWidth
+                                                    height: themeRef.switchHeight
+                                                    radius: themeRef.switchRadius
                                                     color: nsfwSection.isNsfwEnabled ? themeRef.error : themeRef.backgroundTertiary
-                                                    border.width: nsfwSection.isNsfwEnabled ? 0 : 1
+                                                    border.width: nsfwSection.isNsfwEnabled ? themeRef.borderWidthNone : themeRef.borderWidthThin
                                                     border.color: themeRef.border
                                                     
-                                                    Behavior on color { ColorAnimation { duration: 200 } }
+                                                    Behavior on color { ColorAnimation { duration: themeRef.animNormal } }
                                                     
                                                     Rectangle {
                                                         x: nsfwSection.isNsfwEnabled ? parent.width - width - 3 : 3
                                                         anchors.verticalCenter: parent.verticalCenter
-                                                        width: 24
-                                                        height: 24
-                                                        radius: 12
+                                                        width: themeRef.switchThumbSize
+                                                        height: themeRef.switchThumbSize
+                                                        radius: themeRef.switchThumbRadius
                                                         color: themeRef.textOnAccent
                                                         
                                                         Icon {
@@ -665,7 +673,7 @@ Item {
                                             visible: (apiDelegate.providerInfo.categories || []).length > 0
                                             radius: themeRef.radiusMd
                                             color: themeRef.backgroundTertiary
-                                            border.width: 1
+                                            border.width: themeRef.borderWidthThin
                                             border.color: themeRef.border
                                             
                                             property string currentApiId: model.apiId
@@ -726,8 +734,8 @@ Item {
                                                     // Counter badge
                                                     Rectangle {
                                                         width: catCounterText.width + themeRef.spacingSm * 2
-                                                        height: 20
-                                                        radius: 10
+                                                        height: themeRef.chipHeightXxs
+                                                        radius: themeRef.chipRadiusXxs
                                                         color: themeRef.accentMuted
                                                         
                                                         Text {
@@ -749,8 +757,8 @@ Item {
                                                         
                                                         Rectangle {
                                                             id: selectAllBtn
-                                                            width: 70
-                                                            height: 26
+                                                            width: themeRef.buttonWidthSm
+                                                            height: themeRef.chipHeight
                                                             radius: themeRef.radiusSm
                                                             color: selectAllArea.containsMouse ? themeRef.accent : themeRef.surface
                                                             border.width: selectAllArea.containsMouse ? 0 : 1
@@ -788,8 +796,8 @@ Item {
                                                         
                                                         Rectangle {
                                                             id: deselectAllBtn
-                                                            width: 70
-                                                            height: 26
+                                                            width: themeRef.buttonWidthSm
+                                                            height: themeRef.chipHeight
                                                             radius: themeRef.radiusSm
                                                             color: deselectAllArea.containsMouse ? themeRef.error : themeRef.surface
                                                             border.width: deselectAllArea.containsMouse ? 0 : 1
@@ -830,7 +838,7 @@ Item {
                                                             id: scanTagsBtn
                                                             visible: apiManager && apiManager.supportsTagsFetch(categoriesSection.currentApiId)
                                                             width: scanTagsBtnRow.width + themeRef.spacingSm * 2
-                                                            height: 26
+                                                            height: themeRef.chipHeight
                                                             radius: themeRef.radiusSm
                                                             color: scanTagsArea.containsMouse ? themeRef.secondary : themeRef.surface
                                                             border.width: scanTagsArea.containsMouse ? 0 : 1
@@ -855,7 +863,7 @@ Item {
                                                             Row {
                                                                 id: scanTagsBtnRow
                                                                 anchors.centerIn: parent
-                                                                spacing: 4
+                                                                spacing: themeRef.spacingXs
                                                                 
                                                                 Icon {
                                                                     size: 12
@@ -883,7 +891,7 @@ Item {
                                                             
                                                             ToolTip.visible: scanTagsArea.containsMouse
                                                             ToolTip.text: qsTr("Scan for available tags from API")
-                                                            ToolTip.delay: 500
+                                                            ToolTip.delay: themeRef.tooltipDelay
                                                             
                                                             Connections {
                                                                 target: apiManager
@@ -953,16 +961,16 @@ Item {
                                                             
                                                             contentItem: Rectangle {
                                                                 implicitWidth: 4
-                                                                radius: 2
+                                                                radius: themeRef.radiusXxs
                                                                 color: themeRef.accent
-                                                                opacity: 0.5
+                                                                opacity: themeRef.opacityDisabled
                                                             }
                                                         }
                                                         
                                                         Flow {
                                                             id: catFlowLayout
                                                             width: parent.width
-                                                            spacing: 6
+                                                            spacing: themeRef.spacingSm
                                                             
                                                             Repeater {
                                                                 model: categoriesSection.allCategories
@@ -970,8 +978,8 @@ Item {
                                                                 Rectangle {
                                                                     id: catChipRect
                                                                     width: catChipRow.width + 16
-                                                                    height: 28
-                                                                    radius: 14
+                                                                    height: themeRef.buttonHeightXxxs
+                                                                    radius: themeRef.toggleRadius
                                                                     
                                                                     property bool isEnabled: {
                                                                         // Depend on updateCounter to force recalculation
@@ -1002,12 +1010,12 @@ Item {
                                                                     Row {
                                                                         id: catChipRow
                                                                         anchors.centerIn: parent
-                                                                        spacing: 4
+                                                                        spacing: themeRef.spacingXs
                                                                         
                                                                         Rectangle {
-                                                                            width: 8
-                                                                            height: 8
-                                                                            radius: 4
+                                                                            width: themeRef.dotSize
+                                                                            height: themeRef.dotSize
+                                                                            radius: themeRef.dotRadius
                                                                             color: catChipRect.isEnabled ? themeRef.textOnAccent : themeRef.textMuted
                                                                             anchors.verticalCenter: parent.verticalCenter
                                                                             
@@ -1018,7 +1026,7 @@ Item {
                                                                         Text {
                                                                             text: modelData
                                                                             color: catChipRect.isEnabled ? themeRef.textOnAccent : themeRef.textSecondary
-                                                                            font.pixelSize: 11
+                                                                            font.pixelSize: themeRef.fontSizeXxxs
                                                                             font.family: themeRef.fontMono
                                                                             font.weight: catChipRect.isEnabled ? Font.Medium : Font.Normal
                                                                         }
@@ -1028,8 +1036,8 @@ Item {
                                                                     Rectangle {
                                                                         anchors.fill: parent
                                                                         radius: parent.radius
-                                                                        color: "transparent"
-                                                                        border.width: 2
+                                                                        color: themeRef.transparent
+                                                                        border.width: themeRef.borderWidthNormal
                                                                         border.color: themeRef.accent
                                                                         opacity: catChipRect.isHovered && !catChipRect.isEnabled ? 0.3 : 0
                                                                         
@@ -1048,7 +1056,7 @@ Item {
                                                     font.pixelSize: themeRef.fontSizeXs
                                                     font.family: themeRef.fontSecondary
                                                     font.italic: true
-                                                    opacity: 0.7
+                                                    opacity: themeRef.opacityNormal
                                                 }
                                             }
                                         }
@@ -1079,7 +1087,7 @@ Item {
                                                 TextField {
                                                     id: apiKeyInput
                                                     Layout.fillWidth: true
-                                                    Layout.preferredHeight: 36
+                                                    Layout.preferredHeight: themeRef.inputHeightSm
                                                     
                                                     placeholderText: qsTr("Enter API key...")
                                                     placeholderTextColor: themeRef.textMuted
@@ -1106,10 +1114,10 @@ Item {
                                                         anchors.right: parent.right
                                                         anchors.rightMargin: 2
                                                         anchors.verticalCenter: parent.verticalCenter
-                                                        width: 32
-                                                        height: 32
+                                                        width: themeRef.buttonIconSizeSm
+                                                        height: themeRef.buttonIconSizeSm
                                                         radius: themeRef.radiusSm
-                                                        color: keyEyeArea.containsMouse ? themeRef.surfaceHover : "transparent"
+                                                        color: keyEyeArea.containsMouse ? themeRef.surfaceHover : themeRef.transparent
                                                         
                                                         MouseArea {
                                                             id: keyEyeArea
@@ -1130,7 +1138,7 @@ Item {
                                                 
                                                 Rectangle {
                                                     width: saveKeyBtnRow.width + themeRef.spacingMd * 2
-                                                    height: 36
+                                                    height: themeRef.inputHeightSm
                                                     radius: themeRef.radiusSm
                                                     color: saveKeyArea.containsMouse ? themeRef.accentHover : themeRef.accent
                                                     
@@ -1180,10 +1188,10 @@ Item {
                                             
                                             Rectangle {
                                                 width: editBtnContentRow.width + themeRef.spacingLg * 2
-                                                height: 36
+                                                height: themeRef.inputHeightSm
                                                 radius: themeRef.radiusSm
                                                 color: editBtnArea.containsMouse ? themeRef.surfaceActive : themeRef.surface
-                                                border.width: 1
+                                                border.width: themeRef.borderWidthThin
                                                 border.color: editBtnArea.containsMouse ? themeRef.accent : themeRef.border
                                                 
                                                 MouseArea {
@@ -1259,8 +1267,8 @@ Item {
                                     
                                     Rectangle {
                                         id: imgSizeBtn
-                                        width: 80
-                                        height: 38
+                                        width: themeRef.buttonWidthMd
+                                        height: themeRef.inputHeightSm
                                         radius: themeRef.radiusMd
                                         color: settingsManager.imageSize === modelData.id ? themeRef.accent : 
                                                (imgSizeArea.containsMouse ? themeRef.surfaceHover : themeRef.surface)
@@ -1291,7 +1299,7 @@ Item {
                             }
                         }
                         
-                        Rectangle { Layout.fillWidth: true; height: 1; color: themeRef.divider }
+                        Rectangle { Layout.fillWidth: true; height: themeRef.separatorWidth; color: themeRef.divider }
                         
                         // Autoplay GIF
                         SettingsRow {
@@ -1318,7 +1326,7 @@ Item {
                             }
                         }
                         
-                        Rectangle { Layout.fillWidth: true; height: 1; color: themeRef.divider }
+                        Rectangle { Layout.fillWidth: true; height: themeRef.separatorWidth; color: themeRef.divider }
                         
                         // Slideshow
                         SettingsRow {
@@ -1367,8 +1375,8 @@ Item {
                                     model: [3, 5, 10, 15, 30]
                                     
                                     Rectangle {
-                                        width: 50
-                                        height: 34
+                                        width: themeRef.inputWidthSm
+                                        height: themeRef.inputHeightSm
                                         radius: themeRef.radiusSm
                                         color: settingsManager.slideshowInterval === modelData ? themeRef.accent : themeRef.surface
                                         border.width: settingsManager.slideshowInterval === modelData ? 0 : 1
@@ -1429,7 +1437,7 @@ Item {
                                     
                                     Column {
                                         Layout.fillWidth: true
-                                        spacing: 2
+                                        spacing: themeRef.spacingXxs
                                         
                                         Text {
                                             text: qsTr("Enable Auto-Scan")
@@ -1480,8 +1488,8 @@ Item {
                                             ]
                                             
                                             Rectangle {
-                                                width: 48
-                                                height: 32
+                                                width: themeRef.chipWidthMd
+                                                height: themeRef.buttonIconSizeSm
                                                 radius: themeRef.radiusSm
                                                 color: settingsManager.autoScanTagsInterval === modelData.value 
                                                     ? themeRef.accent 
@@ -1520,7 +1528,7 @@ Item {
                         Rectangle {
                             id: scanAllBtn
                             Layout.fillWidth: true
-                            height: 44
+                            height: themeRef.inputHeight
                             radius: themeRef.radiusMd
                             color: scanAllArea.containsMouse ? themeRef.accent : themeRef.secondary
                             
@@ -1586,7 +1594,7 @@ Item {
                                     size: 16
                                     source: "resources/icons/chevron-right.svg"
                                     color: themeRef.textOnAccent
-                                    opacity: 0.7
+                                    opacity: themeRef.opacityNormal
                                     visible: !scanAllBtn.isScanning
                                 }
                             }
@@ -1633,13 +1641,13 @@ Item {
                             
                             Rectangle {
                                 id: langItemRect
-                                width: 110
-                                height: 44
+                                width: themeRef.buttonWidthLg
+                                height: themeRef.inputHeight
                                 radius: themeRef.radiusMd
                                 color: settingsManager.language === modelData ? themeRef.accent : 
                                        (langItemArea.containsMouse ? themeRef.surfaceHover : themeRef.surface)
                                 border.width: settingsManager.language === modelData ? 0 : 1
-                                border.color: langItemArea.containsMouse ? Qt.rgba(1, 0.88, 0, 0.3) : themeRef.border
+                                border.color: langItemArea.containsMouse ? Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.3) : themeRef.border
                                 
                                 Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                                 
@@ -1686,8 +1694,8 @@ Item {
                             
                             Rectangle {
                                 id: themeItemRect
-                                width: 140
-                                height: 70
+                                width: themeRef.buttonWidthXl
+                                height: themeRef.buttonHeightXl
                                 radius: themeRef.radiusMd
                                 color: themeRef.currentThemeId === modelData.id ? themeRef.accent : 
                                        (themeItemArea.containsMouse ? themeRef.surfaceHover : themeRef.surface)
@@ -1733,7 +1741,7 @@ Item {
                                     width: themeRef.spacingXl
                                     height: 3
                                     radius: themeRef.radiusXs
-                                    color: themeRef.currentThemeId === modelData.id ? themeRef.textOnAccent : "transparent"
+                                    color: themeRef.currentThemeId === modelData.id ? themeRef.textOnAccent : themeRef.transparent
                                     visible: themeRef.currentThemeId === modelData.id
                                 }
                                 
@@ -1761,19 +1769,19 @@ Item {
                         // Statistics
                         Column {
                             Layout.fillWidth: true
-                            spacing: themeRef.spacingSm
+                            spacing: themeRef.spacingMd
                             
                             // Permanent cache info
                             Rectangle {
                                 width: parent.width
-                                height: cachePermanentRow.height + themeRef.spacingMd * 2
+                                height: cacheDbRow.height + themeRef.spacingMd * 2
                                 radius: themeRef.radiusMd
                                 color: themeRef.backgroundTertiary
-                                border.width: 1
+                                border.width: themeRef.borderWidthThin
                                 border.color: themeRef.border
                                 
                                 RowLayout {
-                                    id: cachePermanentRow
+                                    id: cacheDbRow
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1782,13 +1790,13 @@ Item {
                                     
                                     Column {
                                         Layout.fillWidth: true
-                                        spacing: 4
+                                        spacing: themeRef.spacingXs
                                         
                                         Row {
                                             spacing: themeRef.spacingSm
                                             
                                             Text {
-                                                text: qsTr("Permanent cache:")
+                                                text: qsTr("Saved images:")
                                                 color: themeRef.textSecondary
                                                 font.pixelSize: themeRef.fontSizeSm
                                                 font.family: themeRef.fontSecondary
@@ -1803,92 +1811,76 @@ Item {
                                             }
                                             
                                             Text {
-                                                text: "(" + imageManager.getCacheSizeMB().toFixed(2) + " " + qsTr("MB") + ")"
+                                                text: "(" + (cacheManager ? cacheManager.diskCacheSizeMB.toFixed(2) : "0.00") + " " + qsTr("MB") + ")"
                                                 color: themeRef.textMuted
                                                 font.pixelSize: themeRef.fontSizeSm
                                                 font.family: themeRef.fontMono
                                             }
                                         }
                                         
-                                        // Cache path
-                                        Row {
-                                            spacing: themeRef.spacingXs
-                                            
-                                            Icon {
-                                                size: 12
-                                                source: "resources/icons/folder.svg"
-                                                color: themeRef.textMuted
-                                                anchors.verticalCenter: parent.verticalCenter
-                                            }
-                                            
-                                            Text {
-                                                text: cacheManager ? cacheManager.getCacheBasePath() : ""
-                                                color: themeRef.textMuted
-                                                font.pixelSize: themeRef.fontSizeXs
-                                                font.family: themeRef.fontMono
-                                                elide: Text.ElideMiddle
-                                                width: 300
-                                            }
-                                            
-                                            Rectangle {
-                                                width: 24
-                                                height: 24
-                                                radius: themeRef.radiusSm
-                                                color: openPermCacheArea.containsMouse ? themeRef.surfaceHover : "transparent"
-                                                
-                                                MouseArea {
-                                                    id: openPermCacheArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: {
-                                                        if (cacheManager) {
-                                                            cacheManager.openCacheFolder()
-                                                        }
-                                                    }
-                                                }
-                                                
-                                                Icon {
-                                                    anchors.centerIn: parent
-                                                    size: 14
-                                                    source: "resources/icons/external-link.svg"
-                                                    color: themeRef.textMuted
-                                                }
-                                            }
+                                        Text {
+                                            text: qsTr("Images saved permanently for offline access")
+                                            color: themeRef.textMuted
+                                            font.pixelSize: themeRef.fontSizeXxs
+                                            font.family: themeRef.fontSecondary
+                                            font.italic: true
                                         }
                                     }
                                     
                                     Rectangle {
-                                        width: clearPermCacheRow.width + themeRef.spacingMd * 2
-                                        height: 32
+                                        id: clearDbCacheBtn
+                                        width: clearDbCacheRow.width + themeRef.spacingMd * 2
+                                        height: themeRef.buttonIconSizeSm
                                         radius: themeRef.radiusSm
-                                        color: clearPermCacheArea.containsMouse ? themeRef.error : themeRef.surface
-                                        border.width: 1
-                                        border.color: clearPermCacheArea.containsMouse ? themeRef.error : themeRef.border
+                                        color: clearDbCacheArea.containsMouse ? themeRef.error : themeRef.surface
+                                        border.width: themeRef.borderWidthThin
+                                        border.color: clearDbCacheArea.containsMouse ? themeRef.error : themeRef.border
+                                        
+                                        property bool isClearing: false
                                         
                                         MouseArea {
-                                            id: clearPermCacheArea
+                                            id: clearDbCacheArea
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: imageManager.clearCache()
+                                            enabled: !parent.isClearing
+                                            onClicked: {
+                                                parent.isClearing = true
+                                                imageManager.clearCache()
+                                                // Сбросить флаг через небольшую задержку
+                                                clearDbCacheTimer.start()
+                                            }
+                                        }
+                                        
+                                        Timer {
+                                            id: clearDbCacheTimer
+                                            interval: 2000
+                                            onTriggered: clearDbCacheBtn.isClearing = false
                                         }
                                         
                                         Row {
-                                            id: clearPermCacheRow
+                                            id: clearDbCacheRow
                                             anchors.centerIn: parent
                                             spacing: themeRef.spacingXs
                                             
                                             Icon {
                                                 size: 12
-                                                source: "resources/icons/delete.svg"
-                                                color: clearPermCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
+                                                source: clearDbCacheBtn.isClearing ? "resources/icons/loader.svg" : "resources/icons/delete.svg"
+                                                color: clearDbCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
                                                 anchors.verticalCenter: parent.verticalCenter
+                                                
+                                                RotationAnimation on rotation {
+                                                    running: clearDbCacheBtn.isClearing
+                                                    loops: Animation.Infinite
+                                                    from: 0
+                                                    to: 360
+                                                    duration: 1000
+                                                }
                                             }
                                             
                                             Text {
-                                                text: qsTr("Clear")
-                                                color: clearPermCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
+                                                text: clearDbCacheBtn.isClearing ? qsTr("Clearing...") : qsTr("Clear")
+                                                color: clearDbCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
                                                 font.pixelSize: themeRef.fontSizeXs
                                                 font.family: themeRef.fontSecondary
                                                 anchors.verticalCenter: parent.verticalCenter
@@ -1904,7 +1896,7 @@ Item {
                                 height: cacheTempRow.height + themeRef.spacingMd * 2
                                 radius: themeRef.radiusMd
                                 color: themeRef.backgroundTertiary
-                                border.width: 1
+                                border.width: themeRef.borderWidthThin
                                 border.color: themeRef.border
                                 
                                 RowLayout {
@@ -1917,20 +1909,20 @@ Item {
                                     
                                     Column {
                                         Layout.fillWidth: true
-                                        spacing: 4
+                                        spacing: themeRef.spacingXs
                                         
                                         Row {
                                             spacing: themeRef.spacingSm
                                             
                                             Text {
-                                                text: qsTr("Temporary cache:")
+                                                text: qsTr("Gallery cache:")
                                                 color: themeRef.textSecondary
                                                 font.pixelSize: themeRef.fontSizeSm
                                                 font.family: themeRef.fontSecondary
                                             }
                                             
                                             Text {
-                                                text: (cacheManager ? cacheManager.temporaryCacheCount : 0) + " " + qsTr("files")
+                                                text: (cacheManager ? cacheManager.temporaryCacheCount : 0) + " " + qsTr("images")
                                                 color: themeRef.secondary
                                                 font.pixelSize: themeRef.fontSizeSm
                                                 font.bold: true
@@ -1945,55 +1937,8 @@ Item {
                                             }
                                         }
                                         
-                                        // Temporary cache path
-                                        Row {
-                                            spacing: themeRef.spacingXs
-                                            
-                                            Icon {
-                                                size: 12
-                                                source: "resources/icons/folder.svg"
-                                                color: themeRef.textMuted
-                                                anchors.verticalCenter: parent.verticalCenter
-                                            }
-                                            
-                                            Text {
-                                                text: cacheManager ? cacheManager.getTemporaryCacheBasePath() : ""
-                                                color: themeRef.textMuted
-                                                font.pixelSize: themeRef.fontSizeXs
-                                                font.family: themeRef.fontMono
-                                                elide: Text.ElideMiddle
-                                                width: 300
-                                            }
-                                            
-                                            Rectangle {
-                                                width: 24
-                                                height: 24
-                                                radius: themeRef.radiusSm
-                                                color: openTempCacheArea.containsMouse ? themeRef.surfaceHover : "transparent"
-                                                
-                                                MouseArea {
-                                                    id: openTempCacheArea
-                                                    anchors.fill: parent
-                                                    hoverEnabled: true
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: {
-                                                        if (cacheManager) {
-                                                            cacheManager.openTemporaryCacheFolder()
-                                                        }
-                                                    }
-                                                }
-                                                
-                                                Icon {
-                                                    anchors.centerIn: parent
-                                                    size: 14
-                                                    source: "resources/icons/external-link.svg"
-                                                    color: themeRef.textMuted
-                                                }
-                                            }
-                                        }
-                                        
                                         Text {
-                                            text: qsTr("Cleared automatically on exit")
+                                            text: qsTr("Temporary cache for gallery preview, cleared automatically on exit")
                                             color: themeRef.textMuted
                                             font.pixelSize: themeRef.fontSizeXxs
                                             font.family: themeRef.fontSecondary
@@ -2002,19 +1947,33 @@ Item {
                                     }
                                     
                                     Rectangle {
+                                        id: clearTempCacheBtn
                                         width: clearTempCacheRow.width + themeRef.spacingMd * 2
-                                        height: 32
+                                        height: themeRef.buttonIconSizeSm
                                         radius: themeRef.radiusSm
                                         color: clearTempCacheArea.containsMouse ? themeRef.warning : themeRef.surface
-                                        border.width: 1
+                                        border.width: themeRef.borderWidthThin
                                         border.color: clearTempCacheArea.containsMouse ? themeRef.warning : themeRef.border
+                                        
+                                        property bool isClearing: false
                                         
                                         MouseArea {
                                             id: clearTempCacheArea
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: imageManager.clearTemporaryCache()
+                                            enabled: !parent.isClearing
+                                            onClicked: {
+                                                parent.isClearing = true
+                                                imageManager.clearTemporaryCache()
+                                                clearTempCacheTimer.start()
+                                            }
+                                        }
+                                        
+                                        Timer {
+                                            id: clearTempCacheTimer
+                                            interval: 1500
+                                            onTriggered: clearTempCacheBtn.isClearing = false
                                         }
                                         
                                         Row {
@@ -2024,13 +1983,21 @@ Item {
                                             
                                             Icon {
                                                 size: 12
-                                                source: "resources/icons/delete.svg"
+                                                source: clearTempCacheBtn.isClearing ? "resources/icons/loader.svg" : "resources/icons/delete.svg"
                                                 color: clearTempCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
                                                 anchors.verticalCenter: parent.verticalCenter
+                                                
+                                                RotationAnimation on rotation {
+                                                    running: clearTempCacheBtn.isClearing
+                                                    loops: Animation.Infinite
+                                                    from: 0
+                                                    to: 360
+                                                    duration: 1000
+                                                }
                                             }
                                             
                                             Text {
-                                                text: qsTr("Clear")
+                                                text: clearTempCacheBtn.isClearing ? qsTr("Clearing...") : qsTr("Clear")
                                                 color: clearTempCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
                                                 font.pixelSize: themeRef.fontSizeXs
                                                 font.family: themeRef.fontSecondary
@@ -2067,6 +2034,7 @@ Item {
                                     font.family: themeRef.fontMono
                                 }
                             }
+                            
                         }
                     }
                 }
@@ -2098,9 +2066,9 @@ Item {
                     GradientStop { position: 0.0; color: themeRef.accent }
                     GradientStop { position: 0.2; color: themeRef.border }
                     GradientStop { position: 0.8; color: themeRef.border }
-                    GradientStop { position: 1.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
                 }
-                opacity: 0.6
+                opacity: themeRef.opacityMuted
             }
             
             Loader {
@@ -2155,9 +2123,9 @@ Item {
     // Toggle switch component
     component ToggleSwitch: Rectangle {
         id: toggle
-        width: 52
-        height: 28
-        radius: 14
+        width: themeRef.toggleWidth
+        height: themeRef.toggleHeight
+        radius: themeRef.toggleRadius
         color: checked ? themeRef.accent : themeRef.backgroundTertiary
         border.width: checked ? 0 : 1
         border.color: themeRef.border
@@ -2172,9 +2140,9 @@ Item {
         Rectangle {
             x: toggle.checked ? parent.width - width - 3 : 3
             anchors.verticalCenter: parent.verticalCenter
-            width: 22
-            height: 22
-            radius: 11
+            width: themeRef.toggleThumbSize
+            height: themeRef.toggleThumbSize
+            radius: themeRef.toggleThumbRadius
             color: toggle.checked ? themeRef.textOnAccent : themeRef.textMuted
             
             Behavior on x {
@@ -2203,7 +2171,7 @@ Item {
         
         Column {
             Layout.fillWidth: true
-            spacing: 4
+                                                                spacing: themeRef.spacingXs
             
             Text {
                 text: settingsRow.title
@@ -2233,7 +2201,7 @@ Item {
         id: section
         color: themeRef.surface
         radius: themeRef.radiusLg
-        border.width: 1
+        border.width: themeRef.borderWidthThin
         border.color: themeRef.border
         implicitHeight: sectionContent.implicitHeight + themeRef.spacingXl * 2
         
@@ -2271,7 +2239,7 @@ Item {
                 
                 Column {
                     Layout.fillWidth: true
-                    spacing: 2
+                    spacing: themeRef.spacingXxs
                     
                     Text {
                         text: section.title

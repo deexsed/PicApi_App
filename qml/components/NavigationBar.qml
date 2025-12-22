@@ -6,7 +6,7 @@ import QtQuick.Effects
 Rectangle {
     id: root
     width: expanded ? themeRef.navBarWidthExpanded : themeRef.navBarWidth
-    color: "transparent"
+    color: themeRef.transparent
     
     required property QtObject themeRef
     property int currentIndex: 0
@@ -30,9 +30,9 @@ Rectangle {
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.03) }
-                GradientStop { position: 0.5; color: "transparent" }
-                GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.1) }
+                GradientStop { position: 0.0; color: themeRef.overlayWhiteLight }
+                GradientStop { position: 0.5; color: themeRef.transparent }
+                GradientStop { position: 1.0; color: themeRef.overlayBlackLight }
             }
         }
     }
@@ -42,10 +42,10 @@ Rectangle {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 120
+        height: themeRef.navAccentGlowHeight
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Qt.rgba(1, 0.88, 0, 0.06) }
-            GradientStop { position: 1.0; color: "transparent" }
+            GradientStop { position: 0.0; color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.06) }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
         }
     }
     
@@ -54,12 +54,12 @@ Rectangle {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: 1
+        width: themeRef.separatorWidth
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Qt.rgba(1, 0.88, 0, 0.3) }
+            GradientStop { position: 0.0; color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.3) }
             GradientStop { position: 0.3; color: themeRef.border }
             GradientStop { position: 0.7; color: themeRef.border }
-            GradientStop { position: 1.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
         }
     }
     
@@ -116,7 +116,7 @@ Rectangle {
         // Version info
         Column {
             Layout.fillWidth: true
-            spacing: 2
+            spacing: themeRef.spacingXxs
             visible: root.expanded
             
             opacity: root.expanded ? 0.5 : 0
@@ -127,11 +127,11 @@ Rectangle {
             Rectangle {
                 width: parent.width - themeRef.spacingMd * 2
                 anchors.horizontalCenter: parent.horizontalCenter
-                height: 1
+                height: themeRef.separatorWidth
                 color: themeRef.border
             }
             
-            Item { width: 1; height: themeRef.spacingSm }
+            Item { width: themeRef.separatorWidth; height: themeRef.spacingSm }
             
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -152,7 +152,7 @@ Rectangle {
             Layout.alignment: root.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             Layout.leftMargin: root.expanded ? themeRef.spacingXs : 0
             Layout.rightMargin: root.expanded ? themeRef.spacingXs : 0
-            color: themeToggleHover.hovered ? themeRef.surfaceHover : "transparent"
+            color: themeToggleHover.hovered ? themeRef.surfaceHover : themeRef.transparent
             radius: themeRef.radiusMd
             border.width: themeToggleHover.hovered ? 1 : 0
             border.color: themeRef.border
@@ -212,7 +212,7 @@ Rectangle {
             Layout.alignment: root.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             Layout.leftMargin: root.expanded ? themeRef.spacingXs : 0
             Layout.rightMargin: root.expanded ? themeRef.spacingXs : 0
-            color: expandHover.hovered ? themeRef.surfaceHover : "transparent"
+            color: expandHover.hovered ? themeRef.surfaceHover : themeRef.transparent
             radius: themeRef.radiusMd
             border.width: expandHover.hovered ? 1 : 0
             border.color: themeRef.border
@@ -276,7 +276,7 @@ Rectangle {
             height: themeRef.navItemHeight - themeRef.spacingSm
             radius: themeRef.radiusMd
             color: navItem.isActive ? themeRef.accent : 
-                   (itemHover.hovered ? Qt.rgba(1, 1, 1, 0.06) : "transparent")
+                   (itemHover.hovered ? themeRef.overlayWhiteLight : themeRef.transparent)
             
             Behavior on color {
                 ColorAnimation { duration: themeRef.animFast }

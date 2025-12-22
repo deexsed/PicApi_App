@@ -32,9 +32,7 @@ int main(int argc, char *argv[])
     
     QQuickStyle::setStyle("Basic");
     
-    // Create cache directory
-    QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    QDir().mkpath(cacheDir + "/images");
+    // Cache directory will be created automatically by CacheManager
     
     // Initialize managers
     SettingsManager settingsManager;
@@ -79,17 +77,18 @@ int main(int argc, char *argv[])
     
     ApiManager apiManager;
     
+    // Initialize ResourceManager (должен быть создан до других менеджеров)
+    ResourceManager resourceManager;
+    resourceManager.setLockManager(&lockManager);
+    
     // Initialize CacheManager (должен быть создан до ImageManager)
     CacheManager cacheManager;
     cacheManager.setLockManager(&lockManager);
+    cacheManager.setResourceManager(&resourceManager);
     
     ImageManager imageManager;
     imageManager.setCacheManager(&cacheManager);
     imageManager.setLockManager(&lockManager);
-    
-    // Initialize ResourceManager (должен быть создан до других менеджеров)
-    ResourceManager resourceManager;
-    resourceManager.setLockManager(&lockManager);
     
     // Initialize models
     ApiModel apiModel;

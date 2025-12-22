@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2 Network Concurrent LinguistTools)
+find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2 Network Concurrent LinguistTools Sql)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -164,6 +164,7 @@ target_link_libraries(picapiApp PRIVATE
     Qt6::QuickControls2
     Qt6::Network
     Qt6::Concurrent
+    Qt6::Sql
 )
 
 # Windows-specific libraries for Aero Snap support and resource monitoring

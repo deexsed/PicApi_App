@@ -42,6 +42,8 @@ public:
     Q_INVOKABLE QString getTemporaryLocalPath(const QString &imageId) const;  // Путь к временному кэшу (для GIF)
     Q_INVOKABLE QVariantMap getImageInfo(const QString &imageId) const;
     Q_INVOKABLE double getCacheSizeMB() const;
+    Q_INVOKABLE qint64 getImageSize(const QString &imageId) const;  // Размер в байтах
+    Q_INVOKABLE double getImageSizeMB(const QString &imageId) const;  // Размер в МБ
     
     // Установить менеджеры
     void setCacheManager(CacheManager *cacheManager);

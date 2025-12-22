@@ -5,7 +5,7 @@ import QtQuick.Effects
 
 Rectangle {
     id: root
-    color: "transparent"
+    color: themeRef.transparent
     
     required property QtObject themeRef
     property var apiManager: null
@@ -108,7 +108,7 @@ Rectangle {
                 }
                 
                 Column {
-                    spacing: 2
+                    spacing: themeRef.spacingXxs
                     
                     Text {
                         text: root.isEditing ? qsTr("Edit API") : qsTr("Add API")
@@ -132,14 +132,14 @@ Rectangle {
             // Separator
             Rectangle {
                 Layout.fillWidth: true
-                height: 1
+                height: themeRef.separatorWidth
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
                     GradientStop { position: 0.0; color: themeRef.accent }
                     GradientStop { position: 0.5; color: themeRef.border }
-                    GradientStop { position: 1.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
                 }
-                opacity: 0.5
+                opacity: themeRef.opacityDisabled
             }
             
             // ========== Basic Info Section ==========
@@ -298,7 +298,7 @@ Rectangle {
                         Rectangle {
                             id: autoDetectBtn
                             Layout.fillWidth: true
-                            height: 36
+                            height: themeRef.inputHeightSm
                             radius: themeRef.radiusSm
                             color: autoDetectArea.containsMouse ? themeRef.secondaryHover : themeRef.secondary
                             
@@ -386,11 +386,11 @@ Rectangle {
                         }
                         
                         Rectangle {
-                            width: 36
-                            height: 36
+                            width: themeRef.buttonIconSize
+                            height: themeRef.buttonIconSize
                             radius: themeRef.radiusSm
                             color: cancelDetectArea.containsMouse ? themeRef.error : themeRef.surface
-                            border.width: 1
+                            border.width: themeRef.borderWidthThin
                             border.color: themeRef.border
                             visible: autoDetectBtn.isSearching
                             
@@ -447,7 +447,7 @@ Rectangle {
                     TextArea {
                         id: categoriesField
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 80
+                        Layout.preferredHeight: themeRef.inputHeightXl
                         enabled: !root.isBuiltIn
                         wrapMode: TextArea.Wrap
                         
@@ -478,7 +478,7 @@ Rectangle {
                 spacing: themeRef.spacingMd
                 
                 Column {
-                    spacing: 2
+                    spacing: themeRef.spacingXxs
                     
                     Text {
                         text: qsTr("Supports NSFW")
@@ -506,16 +506,16 @@ Rectangle {
                         implicitHeight: 24
                         x: supportsNsfwSwitch.leftPadding
                         y: parent.height / 2 - height / 2
-                        radius: 12
+                        radius: themeRef.radiusLg
                         color: supportsNsfwSwitch.checked ? themeRef.accent : themeRef.backgroundTertiary
                         border.color: supportsNsfwSwitch.checked ? themeRef.accent : themeRef.border
                         
                         Rectangle {
                             x: supportsNsfwSwitch.checked ? parent.width - width - 2 : 2
                             y: 2
-                            width: 20
-                            height: 20
-                            radius: 10
+                            width: themeRef.iconSm
+                            height: themeRef.iconSm
+                            radius: themeRef.chipRadiusXxs
                             color: themeRef.textOnAccent
                             
                             Behavior on x { NumberAnimation { duration: 150 } }
@@ -552,7 +552,7 @@ Rectangle {
                     background: Rectangle {
                         color: authTypeCombo.enabled ? themeRef.surface : themeRef.backgroundTertiary
                         radius: themeRef.radiusMd
-                        border.width: 1
+                        border.width: themeRef.borderWidthThin
                         border.color: themeRef.border
                     }
                     
@@ -577,7 +577,7 @@ Rectangle {
                         y: authTypeCombo.height + 4
                         width: authTypeCombo.width
                         implicitHeight: contentItem.implicitHeight
-                        padding: 1
+                        padding: themeRef.spacingXxs
                         
                         contentItem: ListView {
                             clip: true
@@ -606,7 +606,7 @@ Rectangle {
                         }
                         
                         background: Rectangle {
-                            color: highlighted ? themeRef.accent : "transparent"
+                            color: highlighted ? themeRef.accent : themeRef.transparent
                         }
                         
                         highlighted: authTypeCombo.highlightedIndex === index
@@ -650,10 +650,10 @@ Rectangle {
                         anchors.right: parent.right
                         anchors.rightMargin: 4
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 32
-                        height: 32
+                        width: themeRef.buttonIconSizeSm
+                        height: themeRef.buttonIconSizeSm
                         radius: themeRef.radiusSm
-                        color: eyeHover.hovered ? themeRef.surfaceHover : "transparent"
+                        color: eyeHover.hovered ? themeRef.surfaceHover : themeRef.transparent
                         
                         HoverHandler { id: eyeHover }
                         
@@ -708,7 +708,7 @@ Rectangle {
                 visible: root.isBuiltIn
                 radius: themeRef.radiusMd
                 color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.1)
-                border.width: 1
+                border.width: themeRef.borderWidthThin
                 border.color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.3)
                 
                 Row {
@@ -745,11 +745,11 @@ Rectangle {
                 
                 // Cancel button
                 Rectangle {
-                    Layout.preferredWidth: 100
+                    Layout.preferredWidth: themeRef.buttonWidthMd
                     Layout.preferredHeight: themeRef.buttonHeightMd
                     radius: themeRef.radiusMd
                     color: cancelHover.hovered ? themeRef.surfaceHover : themeRef.surface
-                    border.width: 1
+                    border.width: themeRef.borderWidthThin
                     border.color: cancelHover.hovered ? themeRef.accent : themeRef.border
                     
                     Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
@@ -774,7 +774,7 @@ Rectangle {
                 
                 // Save button
                 Rectangle {
-                    Layout.preferredWidth: 120
+                    Layout.preferredWidth: themeRef.buttonWidthLg
                     Layout.preferredHeight: themeRef.buttonHeightMd
                     radius: themeRef.radiusMd
                     opacity: canSave ? 1 : 0.5
@@ -794,7 +794,7 @@ Rectangle {
                         shadowEnabled: true
                         shadowColor: themeRef.accent
                         shadowBlur: 0.3
-                        shadowOpacity: 0.3
+                        shadowOpacity: themeRef.shadowOpacityLight
                     }
                     
                     HoverHandler {
@@ -899,9 +899,9 @@ Rectangle {
         
         Rectangle {
             Layout.fillWidth: true
-            height: 1
+            height: themeRef.separatorWidth
             color: themeRef.border
-            opacity: 0.5
+            opacity: themeRef.opacityDisabled
         }
     }
     
@@ -916,7 +916,7 @@ Rectangle {
             color: themeRef.textSecondary
             font.pixelSize: themeRef.fontSizeSm
             font.family: themeRef.fontMono
-            font.letterSpacing: 0.5
+            font.letterSpacing: themeRef.letterSpacingTight
         }
         
         default property alias content: contentContainer.children

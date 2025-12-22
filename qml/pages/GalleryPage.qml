@@ -16,7 +16,7 @@ Item {
     signal imageClicked(string imageId, int index)
     signal loadMoreRequested(bool nsfw)
     
-    // Background with subtle gradient
+            // Background with subtle gradient
     Rectangle {
         anchors.fill: parent
         color: themeRef.background
@@ -30,26 +30,26 @@ Item {
             
             gradient: Gradient {
                 GradientStop { position: 0.0; color: themeRef.meshColor1 }
-                GradientStop { position: 1.0; color: "transparent" }
+                GradientStop { position: 1.0; color: themeRef.transparent }
             }
         }
     }
     
     RowLayout {
         anchors.fill: parent
-        spacing: 0
+        spacing: themeRef.spacingNone
         
         // Main content area
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 0
+            spacing: themeRef.spacingNone
             
-            // Header
+            // Header - улучшенный дизайн
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: themeRef.pageHeaderHeight
-                color: "transparent"
+                color: themeRef.transparent
                 
                 RowLayout {
                     anchors.fill: parent
@@ -81,7 +81,7 @@ Item {
                                     font.pixelSize: themeRef.fontSizeXxl
                             font.bold: true
                                     font.family: themeRef.fontDisplay
-                                    font.letterSpacing: 1
+                                    font.letterSpacing: themeRef.letterSpacingNormal
                                 }
                                 
                                 // Status indicator
@@ -112,16 +112,16 @@ Item {
                     
                     Item { Layout.fillWidth: true }
                     
-                    // Image size selector
+                    // Image size selector - улучшенный дизайн
                     Row {
                         spacing: themeRef.spacingXs
                         
                         Rectangle {
                             width: row.width + themeRef.spacingSm
                             height: themeRef.buttonHeightMd
-                            radius: themeRef.radiusMd
+                            radius: themeRef.radiusLg
                             color: themeRef.surface
-                            border.width: 1
+                            border.width: themeRef.borderWidthThin
                             border.color: themeRef.border
                             
                             Row {
@@ -129,30 +129,32 @@ Item {
                                 anchors.centerIn: parent
                                 spacing: themeRef.spacingXxs
                         
-                        Repeater {
-                            model: [
+                                Repeater {
+                                    model: [
                                         { id: "small", label: qsTr("Small") },
                                         { id: "normal", label: qsTr("Medium") },
                                         { id: "large", label: qsTr("Large") }
-                            ]
-                            
-                            Rectangle {
+                                    ]
+                                    
+                                    Rectangle {
                                         width: sizeText.implicitWidth + themeRef.spacingMd * 2
                                         height: themeRef.buttonHeightSm
-                                radius: themeRef.radiusSm
-                                color: settingsManager.imageSize === modelData.id ? themeRef.accent : 
-                                               (sizeHover.hovered ? themeRef.surfaceHover : "transparent")
-                                
-                                HoverHandler { id: sizeHover }
-                                TapHandler { onTapped: settingsManager.imageSize = modelData.id }
-                                
-                                Text {
+                                        radius: themeRef.radiusSm
+                                        color: settingsManager.imageSize === modelData.id ? themeRef.accent : 
+                                               (sizeHover.hovered ? themeRef.surfaceHover : themeRef.transparent)
+                                        
+                                        HoverHandler { id: sizeHover }
+                                        TapHandler { onTapped: settingsManager.imageSize = modelData.id }
+                                        
+                                        Behavior on color { ColorAnimation { duration: themeRef.animFast } }
+                                        
+                                        Text {
                                             id: sizeText
-                                    anchors.centerIn: parent
-                                    text: modelData.label
+                                            anchors.centerIn: parent
+                                            text: modelData.label
                                             color: settingsManager.imageSize === modelData.id ? 
                                                    themeRef.textOnAccent : themeRef.textSecondary
-                                    font.pixelSize: themeRef.fontSizeSm
+                                            font.pixelSize: themeRef.fontSizeSm
                                             font.family: themeRef.fontSecondary
                                             font.weight: settingsManager.imageSize === modelData.id ? Font.DemiBold : Font.Normal
                                         }
@@ -169,7 +171,7 @@ Item {
                         color: themeRef.border
                     }
                     
-                    // NSFW controls
+                    // NSFW controls - улучшенный дизайн
                     Row {
                         spacing: themeRef.spacingSm
                         
@@ -177,13 +179,16 @@ Item {
                         Rectangle {
                             width: nsfwSearchRow.width + themeRef.spacingMd * 2
                             height: themeRef.buttonHeightMd
-                            radius: themeRef.radiusMd
+                            radius: themeRef.radiusLg
                             color: root.searchNsfw ? themeRef.error : themeRef.surface
-                            border.width: 1
+                            border.width: themeRef.borderWidthThin
                             border.color: root.searchNsfw ? themeRef.error : themeRef.border
                             
                             HoverHandler { id: nsfwSearchHover }
                             TapHandler { onTapped: root.searchNsfw = !root.searchNsfw }
+                            
+                            Behavior on color { ColorAnimation { duration: themeRef.animFast } }
+                            Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
                             
                             Row {
                                 id: nsfwSearchRow
@@ -207,22 +212,25 @@ Item {
                                 }
                             }
                             
-                            scale: nsfwSearchHover.hovered ? 1.02 : 1.0
-                            Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
+                            scale: nsfwSearchHover.hovered ? themeRef.scaleHover : 1.0
+                            Behavior on scale { NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic } }
                         }
                         
-                        // Show/Hide NSFW button
+                        // Show/Hide NSFW button - всегда видим
                         Rectangle {
                             width: nsfwShowRow.width + themeRef.spacingMd * 2
                             height: themeRef.buttonHeightMd
-                            radius: themeRef.radiusMd
+                            radius: themeRef.radiusLg
                             color: root.showNsfwImages ? themeRef.warning : themeRef.surface
-                            border.width: 1
+                            border.width: themeRef.borderWidthThin
                             border.color: root.showNsfwImages ? themeRef.warning : themeRef.border
-                            visible: imageModel.hasNsfwImages
+                            visible: true  // Всегда видим, не только когда есть NSFW изображения
                             
                             HoverHandler { id: nsfwShowHover }
                             TapHandler { onTapped: root.showNsfwImages = !root.showNsfwImages }
+                            
+                            Behavior on color { ColorAnimation { duration: themeRef.animFast } }
+                            Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
                             
                             Row {
                                 id: nsfwShowRow
@@ -241,12 +249,13 @@ Item {
                                     color: root.showNsfwImages ? themeRef.textPrimary : themeRef.textSecondary
                                     font.pixelSize: themeRef.fontSizeXs
                                     font.family: themeRef.fontMono
+                                    font.weight: Font.Medium
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                             }
                             
-                            scale: nsfwShowHover.hovered ? 1.02 : 1.0
-                            Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
+                            scale: nsfwShowHover.hovered ? themeRef.scaleHover : 1.0
+                            Behavior on scale { NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic } }
                         }
                     }
                     
@@ -257,52 +266,58 @@ Item {
                         color: themeRef.border
                     }
 
-                                        // Clear button
-                    Rectangle {
+                        // Clear button - улучшенный дизайн
+                        Rectangle {
                             width: themeRef.buttonHeightMd
                             height: themeRef.buttonHeightMd
-                        radius: themeRef.radiusMd
+                            radius: themeRef.radiusLg
                             color: clearHover.hovered ? themeRef.error : themeRef.surface
-                            border.width: 1
+                            border.width: themeRef.borderWidthThin
                             border.color: clearHover.hovered ? themeRef.error : themeRef.border
-                        visible: imageModel.count > 0
-                        
-                        HoverHandler { id: clearHover }
-                        TapHandler { onTapped: imageManager.clearAllImages() }
-                        
+                            visible: imageModel.count > 0
+                            
+                            HoverHandler { id: clearHover }
+                            TapHandler { onTapped: imageManager.clearAllImages() }
+                            
+                            Behavior on color { ColorAnimation { duration: themeRef.animFast } }
+                            Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
+                            
                             Icon {
-                            anchors.centerIn: parent
+                                anchors.centerIn: parent
                                 size: themeRef.iconSm
                                 source: "resources/icons/delete.svg"
                                 color: clearHover.hovered ? themeRef.textPrimary : themeRef.textSecondary
                             }
                             
-                            scale: clearHover.hovered ? 1.05 : 1.0
-                            Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
-                    }
+                            scale: clearHover.hovered ? themeRef.scaleHoverExtreme : 1.0
+                            Behavior on scale { NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic } }
+                        }
                     
-                    // Filter toggle
-                    Rectangle {
+                        // Filter toggle - улучшенный дизайн
+                        Rectangle {
                             width: themeRef.buttonHeightMd
                             height: themeRef.buttonHeightMd
-                        radius: themeRef.radiusMd
-                        color: root.filtersVisible ? themeRef.accentMuted : 
+                            radius: themeRef.radiusLg
+                            color: root.filtersVisible ? themeRef.accentMuted : 
                                    (filterHover.hovered ? themeRef.surfaceHover : themeRef.surface)
-                            border.width: root.filtersVisible ? 2 : 1
+                            border.width: root.filtersVisible ? themeRef.borderWidthNormal : themeRef.borderWidthThin
                             border.color: root.filtersVisible ? themeRef.accent : themeRef.border
-                        
-                        HoverHandler { id: filterHover }
-                        TapHandler { onTapped: root.filtersVisible = !root.filtersVisible }
-                        
+                            
+                            HoverHandler { id: filterHover }
+                            TapHandler { onTapped: root.filtersVisible = !root.filtersVisible }
+                            
+                            Behavior on color { ColorAnimation { duration: themeRef.animFast } }
+                            Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
+                            
                             Icon {
-                            anchors.centerIn: parent
+                                anchors.centerIn: parent
                                 size: themeRef.iconSm
                                 source: root.filtersVisible ? "resources/icons/layers.svg" : "resources/icons/filter.svg"
                                 color: root.filtersVisible ? themeRef.accent : themeRef.textSecondary
-                                }
+                            }
                             
-                            scale: filterHover.hovered ? 1.05 : 1.0
-                            Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
+                            scale: filterHover.hovered ? themeRef.scaleHoverExtreme : 1.0
+                            Behavior on scale { NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic } }
                         }
                 }
             }
@@ -310,14 +325,14 @@ Item {
             // Header separator with gradient
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 1
+                Layout.preferredHeight: themeRef.separatorWidth
                 
                 Rectangle {
                     anchors.left: parent.left
                     anchors.leftMargin: themeRef.pageMargin
                     anchors.right: parent.right
                     anchors.rightMargin: themeRef.pageMargin
-                    height: 1
+                    height: themeRef.separatorWidth
                     
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
@@ -325,7 +340,7 @@ Item {
                         GradientStop { position: 0.3; color: themeRef.border }
                         GradientStop { position: 1.0; color: themeRef.border }
                     }
-                    opacity: 0.5
+                    opacity: themeRef.opacityDisabled
                 }
             }
             
@@ -369,15 +384,15 @@ Item {
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
-                width: 1
+                width: themeRef.separatorWidth
                 
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: themeRef.accent }
                     GradientStop { position: 0.2; color: themeRef.border }
                     GradientStop { position: 0.8; color: themeRef.border }
-                    GradientStop { position: 1.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: themeRef.transparent }
                 }
-                opacity: 0.6
+                opacity: themeRef.opacityMuted
             }
             
             TagSelector {
@@ -436,7 +451,7 @@ Item {
             visible: imageManager.isDownloading
             
             gradient: Gradient {
-                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.0; color: themeRef.transparent }
                 GradientStop { position: 1.0; color: themeRef.accentMuted }
             }
         }
