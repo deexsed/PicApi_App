@@ -53,7 +53,7 @@ Rectangle {
                 Text {
                     id: historyCountText
                     anchors.centerIn: parent
-                    text: historyListModel.count + " " + qsTr("images")
+                    text: (imageManager ? imageManager.historyCount : historyListModel.count) + " " + qsTr("images")
                     color: themeRef.textOnSecondary
                     font.pixelSize: themeRef.fontSizeSm
                     font.family: themeRef.fontMono
@@ -509,6 +509,26 @@ Rectangle {
         target: imageManager
         function onHistoryChanged() {
             updateHistoryModel()
+        }
+        
+        function onFavoriteToggled(imageId, isFavorite) {
+            // Обновить только конкретный элемент в модели, если он есть
+            for (var i = 0; i < historyListModel.count; i++) {
+                if (historyListModel.get(i).imageId === imageId) {
+                    historyListModel.setProperty(i, "isFavorite", isFavorite)
+                    break
+                }
+            }
+        }
+        
+        function onImageCached(imageId) {
+            // Обновить только конкретный элемент в модели, если он есть
+            for (var i = 0; i < historyListModel.count; i++) {
+                if (historyListModel.get(i).imageId === imageId) {
+                    historyListModel.setProperty(i, "isCached", imageManager.isImageCached(imageId))
+                    break
+                }
+            }
         }
     }
     

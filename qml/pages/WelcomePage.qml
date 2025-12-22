@@ -416,7 +416,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     themeRef: root.themeRef
-                    value: imageManager.favoritesCount()
+                    value: imageManager.favoritesCount
                     label: qsTr("Favorites")
                     iconSource: "resources/icons/star.svg"
                     accentColor: themeRef.ruby

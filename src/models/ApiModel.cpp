@@ -105,6 +105,12 @@ void ApiModel::loadFromSettings()
         entry.enabled = a["enabled"].toBool();
         entry.isNsfw = false;
         entry.isPredefined = true;
+        
+        // Если имя пустое, попробовать получить из baseUrl
+        if (entry.name.isEmpty() && a.contains("baseUrl")) {
+            entry.name = a["baseUrl"].toString();
+        }
+        
         m_apis.append(entry);
     }
     
@@ -188,6 +194,10 @@ QStringList ApiModel::getEnabledApiIds() const
 
 void ApiModel::onApisChanged()
 {
-    loadFromSettings();
+    // Загружаем настройки только если модель уже инициализирована
+    // Это предотвращает лишние обновления при инициализации
+    if (m_settingsManager && !m_apis.isEmpty()) {
+        loadFromSettings();
+    }
 }
 

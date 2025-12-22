@@ -17,6 +17,8 @@ void ImageModel::setImageManager(ImageManager *manager)
     if (m_imageManager) {
         connect(m_imageManager, &ImageManager::imageCached,
                 this, &ImageModel::onImageCached);
+        connect(m_imageManager, &ImageManager::favoriteToggled,
+                this, &ImageModel::onFavoriteToggled);
     }
 }
 
@@ -202,6 +204,19 @@ void ImageModel::onImageCached(const QString &imageId)
         if (row >= 0 && row < m_filteredImages.size()) {
             QModelIndex idx = index(row);
             emit dataChanged(idx, idx, {IsCachedRole, ThumbnailUrlRole, LocalPathRole});
+        }
+    }
+}
+
+void ImageModel::onFavoriteToggled(const QString &imageId, bool isFavorite)
+{
+    // Find the image in filtered list using index for O(1) lookup
+    auto it = m_filteredIndexMap.find(imageId);
+    if (it != m_filteredIndexMap.end()) {
+        int row = it.value();
+        if (row >= 0 && row < m_filteredImages.size()) {
+            QModelIndex idx = index(row);
+            emit dataChanged(idx, idx, {IsFavoriteRole});
         }
     }
 }

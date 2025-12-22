@@ -5,7 +5,7 @@ Item {
     id: root
     
     property string source: ""
-    property color color: "#ffffff"  // Default white, should be overridden with themeRef
+    property color color: Qt.rgba(1, 1, 1, 1)  // Default white, should be overridden with themeRef
     property int size: 24
     
     width: size

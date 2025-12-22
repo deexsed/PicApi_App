@@ -11,7 +11,20 @@ Item {
     required property QtObject themeRef
     property string imageId: ""
     property int imageIndex: -1
-    property var imageInfo: imageId.length > 0 ? imageModel.getImage(imageIndex) : null
+    property var imageInfo: {
+        // Вычисляемое свойство с зависимостями для динамического обновления
+        var _ = imageId  // Зависимость от imageId
+        var __ = imageIndex  // Зависимость от imageIndex
+        var ___ = imageModel.count  // Зависимость от количества изображений
+        var ____ = _imageInfoUpdateCounter  // Зависимость от счетчика обновлений
+        if (imageId.length > 0 && imageIndex >= 0) {
+            return imageModel.getImage(imageIndex)
+        }
+        return null
+    }
+    
+    // Счетчик для принудительного обновления imageInfo при изменении данных
+    property int _imageInfoUpdateCounter: 0
     
     signal closeRequested()
     signal navigateImage(int newIndex)
@@ -91,6 +104,36 @@ Item {
         if (flickable) {
             flickable.contentX = 0
             flickable.contentY = 0
+        }
+        
+        // Обновить imageInfo при смене индекса
+        _imageInfoUpdateCounter++
+    }
+    
+    // Обновление imageInfo при изменении данных модели
+    Connections {
+        target: imageModel
+        function onDataChanged(topLeft, bottomRight, roles) {
+            // Проверить, относится ли изменение к текущему изображению
+            if (root.imageIndex >= topLeft.row && root.imageIndex <= bottomRight.row) {
+                root._imageInfoUpdateCounter++
+            }
+        }
+    }
+    
+    // Обновление imageInfo при кэшировании изображения
+    Connections {
+        target: imageManager
+        function onImageCached(imageId) {
+            if (imageId === root.imageId) {
+                root._imageInfoUpdateCounter++
+            }
+        }
+        
+        function onFavoriteToggled(imageId, isFavorite) {
+            if (imageId === root.imageId) {
+                root._imageInfoUpdateCounter++
+            }
         }
     }
     
@@ -890,10 +933,10 @@ Item {
                             spacing: themeRef.spacingSm
                             
                             Icon {
+                                Layout.alignment: Qt.AlignVCenter
                                 size: 20
                                 source: "resources/icons/info.svg"
                                 color: themeRef.accent
-                                anchors.verticalCenter: parent.verticalCenter
                             }
                             
                             Text {
@@ -1100,10 +1143,10 @@ Item {
                                 spacing: themeRef.spacingSm
                                 
                                 Icon {
+                                    Layout.alignment: Qt.AlignVCenter
                                     size: 14
                                     source: "resources/icons/calendar.svg"
                                     color: themeRef.textMuted
-                                    anchors.verticalCenter: parent.verticalCenter
                                 }
                                 
                                 Text {

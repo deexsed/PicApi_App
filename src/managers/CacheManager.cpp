@@ -130,13 +130,17 @@ bool CacheManager::ensureDatabaseInitialized() const
 void CacheManager::closeDatabase()
 {
     QMutexLocker locker(getMutex());
+    
+    // Закрыть соединение, если оно открыто
     if (m_database.isOpen()) {
         m_database.close();
     }
-    if (!m_connectionName.isEmpty()) {
-        QSqlDatabase::removeDatabase(m_connectionName);
-        m_connectionName.clear();
-    }
+    
+    // Не удаляем соединение явно, так как могут оставаться активные QSqlQuery объекты
+    // Qt автоматически очистит все соединения при завершении приложения
+    // Это безопаснее, чем пытаться удалить соединение, которое может быть еще в использовании
+    m_connectionName.clear();
+    m_databaseInitialized = false;
 }
 
 QByteArray CacheManager::compressData(const QByteArray &data) const
@@ -175,56 +179,124 @@ QByteArray CacheManager::decompressData(const QByteArray &compressedData) const
 
 bool CacheManager::saveToDatabase(const QString &tableName, const QString &imageId, const QByteArray &data)
 {
-    if (!ensureDatabaseInitialized()) {
+    try {
+        if (!ensureDatabaseInitialized()) {
+            return false;
+        }
+        
+        // Сжать данные вне блокировки (это может быть долго)
+        QByteArray compressedData;
+        try {
+            compressedData = compressData(data);
+        } catch (const std::exception &e) {
+            qWarning() << "Exception in compressData:" << e.what();
+            // Использовать несжатые данные при ошибке сжатия
+            compressedData = data;
+        } catch (...) {
+            qWarning() << "Unknown exception in compressData";
+            compressedData = data;
+        }
+        
+        QMutexLocker locker(getMutex());
+        
+        // Обработка исключений при SQL операциях
+        try {
+            QSqlQuery query(m_database);
+            if (!query.prepare(QString(
+                "INSERT OR REPLACE INTO %1 (id, data, size, created_at) VALUES (?, ?, ?, ?)"
+            ).arg(tableName))) {
+                qWarning() << "Failed to prepare query:" << query.lastError().text();
+                return false;
+            }
+            
+            query.addBindValue(imageId);
+            query.addBindValue(compressedData);
+            query.addBindValue(compressedData.size());
+            query.addBindValue(QDateTime::currentSecsSinceEpoch());
+            
+            if (!query.exec()) {
+                qWarning() << "Failed to save to database:" << query.lastError().text();
+                // Проверить, не является ли ошибка критической (например, повреждение БД)
+                if (query.lastError().type() == QSqlError::ConnectionError ||
+                    query.lastError().type() == QSqlError::StatementError) {
+                    qWarning() << "Critical database error, attempting to reinitialize";
+                    // Попытка переинициализации БД
+                    m_databaseInitialized = false;
+                    if (!ensureDatabaseInitialized()) {
+                        qWarning() << "Failed to reinitialize database";
+                        return false;
+                    }
+                }
+                return false;
+            }
+            
+            return true;
+        } catch (const std::exception &e) {
+            qWarning() << "Exception in SQL operation:" << e.what();
+            return false;
+        } catch (...) {
+            qWarning() << "Unknown exception in SQL operation";
+            return false;
+        }
+    } catch (const std::exception &e) {
+        qWarning() << "Exception in saveToDatabase:" << e.what();
+        return false;
+    } catch (...) {
+        qWarning() << "Unknown exception in saveToDatabase";
         return false;
     }
-    
-    // Сжать данные вне блокировки (это может быть долго)
-    QByteArray compressedData = compressData(data);
-    
-    QMutexLocker locker(getMutex());
-    
-    QSqlQuery query(m_database);
-    query.prepare(QString(
-        "INSERT OR REPLACE INTO %1 (id, data, size, created_at) VALUES (?, ?, ?, ?)"
-    ).arg(tableName));
-    
-    query.addBindValue(imageId);
-    query.addBindValue(compressedData);
-    query.addBindValue(compressedData.size());
-    query.addBindValue(QDateTime::currentSecsSinceEpoch());
-    
-    if (!query.exec()) {
-        qWarning() << "Failed to save to database:" << query.lastError().text();
-        return false;
-    }
-    
-    return true;
 }
 
 QByteArray CacheManager::loadFromDatabase(const QString &tableName, const QString &imageId) const
 {
-    if (!ensureDatabaseInitialized()) {
+    try {
+        if (!ensureDatabaseInitialized()) {
+            return QByteArray();
+        }
+        
+        QMutexLocker locker(getMutex());
+        
+        try {
+            QSqlQuery query(m_database);
+            if (!query.prepare(QString("SELECT data FROM %1 WHERE id = ?").arg(tableName))) {
+                qWarning() << "Failed to prepare query:" << query.lastError().text();
+                return QByteArray();
+            }
+            query.addBindValue(imageId);
+            
+            if (!query.exec() || !query.next()) {
+                return QByteArray();
+            }
+            
+            QByteArray compressedData = query.value(0).toByteArray();
+            if (compressedData.isEmpty()) {
+                return QByteArray();
+            }
+            
+            // Распаковать данные с обработкой исключений
+            try {
+                return decompressData(compressedData);
+            } catch (const std::exception &e) {
+                qWarning() << "Exception in decompressData:" << e.what();
+                return QByteArray();
+            } catch (...) {
+                qWarning() << "Unknown exception in decompressData";
+                return QByteArray();
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "Exception in SQL query:" << e.what();
+            return QByteArray();
+        } catch (...) {
+            qWarning() << "Unknown exception in SQL query";
+            return QByteArray();
+        }
+    } catch (const std::exception &e) {
+        qWarning() << "Exception in loadFromDatabase:" << e.what();
+        return QByteArray();
+    } catch (...) {
+        qWarning() << "Unknown exception in loadFromDatabase";
         return QByteArray();
     }
-    
-    QMutexLocker locker(getMutex());
-    
-    QSqlQuery query(m_database);
-    query.prepare(QString("SELECT data FROM %1 WHERE id = ?").arg(tableName));
-    query.addBindValue(imageId);
-    
-    if (!query.exec() || !query.next()) {
-        return QByteArray();
-    }
-    
-    QByteArray compressedData = query.value(0).toByteArray();
-    if (compressedData.isEmpty()) {
-        return QByteArray();
-    }
-    
-    // Распаковать данные
-    return decompressData(compressedData);
 }
 
 bool CacheManager::existsInDatabase(const QString &tableName, const QString &imageId) const
@@ -248,19 +320,33 @@ bool CacheManager::existsInDatabase(const QString &tableName, const QString &ima
 
 void CacheManager::clearTable(const QString &tableName)
 {
-    if (!ensureDatabaseInitialized()) {
-        return;
-    }
-    
-    QMutexLocker locker(getMutex());
-    
-    QSqlQuery query(m_database);
-    if (!query.exec(QString("DELETE FROM %1").arg(tableName))) {
-        qWarning() << "Failed to clear table:" << query.lastError().text();
-}
+    try {
+        if (!ensureDatabaseInitialized()) {
+            return;
+        }
+        
+        QMutexLocker locker(getMutex());
+        
+        try {
+            QSqlQuery query(m_database);
+            if (!query.exec(QString("DELETE FROM %1").arg(tableName))) {
+                qWarning() << "Failed to clear table:" << query.lastError().text();
+            }
 
-    // Оптимизировать базу данных после очистки
-    query.exec("VACUUM");
+            // Оптимизировать базу данных после очистки
+            if (!query.exec("VACUUM")) {
+                qWarning() << "Failed to VACUUM database:" << query.lastError().text();
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "Exception in clearTable SQL operation:" << e.what();
+        } catch (...) {
+            qWarning() << "Unknown exception in clearTable SQL operation";
+        }
+    } catch (const std::exception &e) {
+        qWarning() << "Exception in clearTable:" << e.what();
+    } catch (...) {
+        qWarning() << "Unknown exception in clearTable";
+    }
 }
 
 qint64 CacheManager::getTableSize(const QString &tableName) const

@@ -166,7 +166,7 @@ Item {
                     
                     // Separator
                     Rectangle { 
-                        width: 1
+                        width: themeRef.separatorWidth
                         height: themeRef.buttonHeightSm
                         color: themeRef.border
                     }
@@ -261,7 +261,7 @@ Item {
                     
                     // Separator
                     Rectangle { 
-                        width: 1
+                        width: themeRef.separatorWidth
                         height: themeRef.buttonHeightSm
                         color: themeRef.border
                     }

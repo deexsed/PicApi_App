@@ -77,18 +77,22 @@ int main(int argc, char *argv[])
     
     ApiManager apiManager;
     
-    // Initialize ResourceManager (должен быть создан до других менеджеров)
+    // Initialize CacheManager (должен быть создан до ImageManager, требует LockManager)
+    CacheManager cacheManager;
+    cacheManager.setLockManager(&lockManager);
+    
+    // Initialize ResourceManager (должен быть создан после CacheManager, требует LockManager)
     ResourceManager resourceManager;
     resourceManager.setLockManager(&lockManager);
     
-    // Initialize CacheManager (должен быть создан до ImageManager)
-    CacheManager cacheManager;
-    cacheManager.setLockManager(&lockManager);
+    // Подключить ResourceManager к CacheManager и ApiManager для асинхронных операций
     cacheManager.setResourceManager(&resourceManager);
+    apiManager.setResourceManager(&resourceManager);
     
     ImageManager imageManager;
     imageManager.setCacheManager(&cacheManager);
     imageManager.setLockManager(&lockManager);
+    imageManager.setResourceManager(&resourceManager);
     
     // Initialize models
     ApiModel apiModel;
@@ -100,22 +104,23 @@ int main(int argc, char *argv[])
     imageModel.setImageManager(&imageManager);
     tagModel.setApiManager(&apiManager);
     
-    // Connect ApiManager to ImageManager
+    // Connect ApiManager to ImageManager (используем Qt::QueuedConnection для асинхронности)
     QObject::connect(&apiManager, &ApiManager::imageReceived,
-                     &imageManager, &ImageManager::addImage);
+                     &imageManager, &ImageManager::addImage, Qt::QueuedConnection);
     QObject::connect(&apiManager, &ApiManager::tagsReceived,
-                     &tagModel, &TagModel::updateTags);
+                     &tagModel, &TagModel::updateTags, Qt::QueuedConnection);
     
-    // Connect ImageManager to ImageModel
+    // Connect ImageManager to ImageModel (используем Qt::QueuedConnection для асинхронности)
     QObject::connect(&imageManager, &ImageManager::imageAdded,
-                     &imageModel, &ImageModel::addImage);
+                     &imageModel, &ImageModel::addImage, Qt::QueuedConnection);
     QObject::connect(&imageManager, &ImageManager::imagesCleared,
-                     &imageModel, &ImageModel::clear);
+                     &imageModel, &ImageModel::clear, Qt::QueuedConnection);
     
     // Connect ImageManager to TagModel for collecting tags from loaded images
     // This only adds tags to the model, does NOT trigger API requests
+    // Используем Qt::QueuedConnection для асинхронности
     QObject::connect(&imageManager, &ImageManager::imageAdded,
-                     [&tagModel](const ImageInfo &info) {
+                     &tagModel, [&tagModel](const ImageInfo &info) {
         // Add primary tag if exists
         if (!info.tag.isEmpty()) {
             tagModel.addTagFromImage(info.tag, info.sourceApi);
@@ -126,9 +131,9 @@ int main(int argc, char *argv[])
                 tagModel.addTagFromImage(tag, info.sourceApi);
             }
         }
-    });
+    }, Qt::QueuedConnection);
     QObject::connect(&imageManager, &ImageManager::imagesCleared,
-                     &tagModel, &TagModel::clearTags);
+                     &tagModel, &TagModel::clearTags, Qt::QueuedConnection);
     
     // Create QML engine
     QQmlApplicationEngine engine;

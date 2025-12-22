@@ -300,6 +300,8 @@ void ResourceManager::updateCpuUsage()
 {
     static qint64 lastCpuTime = 0;
     static qint64 lastWallTime = 0;
+    static int cpuCoreCount = QThread::idealThreadCount();
+    if (cpuCoreCount <= 0) cpuCoreCount = 1;  // Защита от деления на ноль
     
     qint64 currentWallTime = QDateTime::currentMSecsSinceEpoch();
     qint64 currentCpuTime = 0;
@@ -313,17 +315,23 @@ void ResourceManager::updateCpuUsage()
         kernel.HighPart = kernelTime.dwHighDateTime;
         user.LowPart = userTime.dwLowDateTime;
         user.HighPart = userTime.dwHighDateTime;
-        currentCpuTime = (kernel.QuadPart + user.QuadPart) / 10000;  // Конвертация в миллисекунды
+        // FILETIME в 100-наносекундных интервалах, конвертируем в миллисекунды
+        currentCpuTime = (kernel.QuadPart + user.QuadPart) / 10000;
+    } else {
+        // Если не удалось получить время, пропускаем обновление
+        return;
     }
 #elif defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
     struct rusage usage;
     if (getrusage(RUSAGE_SELF, &usage) == 0) {
+        // Конвертируем в миллисекунды
         currentCpuTime = (usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000 +
                          (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1000;
+    } else {
+        return;
     }
 #else
     // Fallback: используем простую оценку на основе времени
-    // Это не точное измерение CPU, но лучше чем ничего
     if (lastWallTime > 0) {
         currentCpuTime = currentWallTime - lastWallTime;
     } else {
@@ -332,37 +340,79 @@ void ResourceManager::updateCpuUsage()
 #endif
     
     double cpuPercent = 0.0;
+    
+    // Вычисляем процент только если есть предыдущие значения
     if (lastWallTime > 0 && lastCpuTime >= 0) {
         qint64 wallDelta = currentWallTime - lastWallTime;
         qint64 cpuDelta = currentCpuTime - lastCpuTime;
         
-        if (wallDelta > 0 && cpuDelta >= 0) {
-            cpuPercent = (static_cast<double>(cpuDelta) / static_cast<double>(wallDelta)) * 100.0;
+        // Если прошло слишком много времени (более 5 секунд), очищаем историю
+        // Это означает, что приложение было в фоне или неактивно
+        QMutexLocker locker(getMutex());
+        if (wallDelta > 5000) {
+            m_cpuHistory.clear();
+            locker.unlock();
+            // Обновляем значения и выходим, не добавляя в историю
+            lastWallTime = currentWallTime;
+            lastCpuTime = currentCpuTime;
+            return;
+        }
+        locker.unlock();
+        
+        // Проверяем, что прошло достаточно времени (минимум 100 мс для точности)
+        if (wallDelta >= 100 && cpuDelta >= 0) {
+            // Вычисляем процент использования CPU процессом
+            // cpuDelta - время CPU, использованное процессом (все потоки) за wallDelta миллисекунд
+            // GetProcessTimes возвращает суммарное время CPU для всех потоков процесса
+            // Если процесс использует 100% одного ядра, cpuDelta = wallDelta для этого ядра
+            // Для многоядерной системы: если процесс использует 100% всех ядер,
+            // то cpuDelta = wallDelta * cpuCoreCount
+            // Поэтому процент = (cpuDelta / wallDelta) / cpuCoreCount * 100
+            // Или проще: процент = (cpuDelta / (wallDelta * cpuCoreCount)) * 100
+            cpuPercent = (static_cast<double>(cpuDelta) / (static_cast<double>(wallDelta) * cpuCoreCount)) * 100.0;
             cpuPercent = qBound(0.0, cpuPercent, 100.0);
         }
     }
     
-    // Обновить значения для следующего вызова
-    lastWallTime = currentWallTime;
-    lastCpuTime = currentCpuTime;
-    
-    // Сглаживание через историю
-    QMutexLocker locker(getMutex());
-    m_cpuHistory.append(cpuPercent);
-    if (m_cpuHistory.size() > CPU_HISTORY_SIZE) {
-        m_cpuHistory.removeFirst();
+    // Обновить значения для следующего вызова только если прошло достаточно времени
+    // Это предотвращает накопление ошибок при частых вызовах
+    if (lastWallTime == 0 || (currentWallTime - lastWallTime) >= 100) {
+        lastWallTime = currentWallTime;
+        lastCpuTime = currentCpuTime;
     }
     
-    // Среднее значение
+    // Сглаживание через историю (только если получили валидное значение)
+    QMutexLocker locker(getMutex());
+    if (cpuPercent > 0.0 || m_cpuHistory.isEmpty()) {
+        m_cpuHistory.append(cpuPercent);
+        if (m_cpuHistory.size() > CPU_HISTORY_SIZE) {
+            m_cpuHistory.removeFirst();
+        }
+    }
+    
+    // Среднее значение (исключаем нулевые значения из расчета, если их слишком много)
     double avgCpu = 0.0;
     if (!m_cpuHistory.isEmpty()) {
+        int validCount = 0;
         for (double value : m_cpuHistory) {
-            avgCpu += value;
+            if (value > 0.0) {
+                avgCpu += value;
+                validCount++;
+            }
         }
-        avgCpu /= m_cpuHistory.size();
+        if (validCount > 0) {
+            avgCpu /= validCount;
+        } else {
+            // Если все значения нулевые, используем простое среднее
+            for (double value : m_cpuHistory) {
+                avgCpu += value;
+            }
+            avgCpu /= m_cpuHistory.size();
+        }
     }
     
-    if (qAbs(m_cpuUsagePercent - avgCpu) > 0.5) {
+    // Обновляем только если изменение значительное (более 0.1%)
+    if (qAbs(m_cpuUsagePercent - avgCpu) > 0.1) {
         m_cpuUsagePercent = avgCpu;
         locker.unlock();
         emit cpuUsageChanged();
@@ -488,9 +538,7 @@ void ResourceManager::performCpuThrottling()
     // можно приостановить некоторые операции
     // Например, уменьшить количество одновременных загрузок
     
-    // Это будет реализовано через интеграцию с ImageManager
-    // Пока просто логируем
-    qDebug() << "CPU throttling active, CPU usage:" << cpuUsage << "%";
+    // CPU throttling активен - ограничиваем операции для снижения нагрузки
 }
 
 void ResourceManager::enforceMemoryLimits()
@@ -583,9 +631,8 @@ void ResourceManager::forceMemoryUnload()
     double memoryAfter = m_memoryUsageMB;
     double freedMB = memoryBefore - memoryAfter;
     
-    if (freedMB > 5.0) {  // Если освобождено больше 5 МБ
-        qDebug() << "Периодическая выгрузка ОЗУ: освобождено" << freedMB << "МБ памяти";
-    }
+    // Периодическая выгрузка ОЗУ выполнена
+    // Освобождено памяти: freedMB МБ
     
     // Обновить размер кэша
     if (m_imageManager) {

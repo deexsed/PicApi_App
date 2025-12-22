@@ -13,6 +13,7 @@
 
 class CacheManager;
 class LockManager;
+class ResourceManager;
 
 class ImageManager : public QObject
 {
@@ -21,6 +22,8 @@ class ImageManager : public QObject
     Q_PROPERTY(int totalCount READ totalCount NOTIFY totalCountChanged)
     Q_PROPERTY(bool isDownloading READ isDownloading NOTIFY isDownloadingChanged)
     Q_PROPERTY(double downloadProgress READ downloadProgress NOTIFY downloadProgressChanged)
+    Q_PROPERTY(int favoritesCount READ favoritesCount NOTIFY favoritesCountChanged)
+    Q_PROPERTY(int historyCount READ historyCount NOTIFY historyCountChanged)
     
 public:
     explicit ImageManager(QObject *parent = nullptr);
@@ -48,18 +51,19 @@ public:
     // Установить менеджеры
     void setCacheManager(CacheManager *cacheManager);
     void setLockManager(LockManager *lockManager);
+    void setResourceManager(ResourceManager *resourceManager);
     
     // Favorites
     Q_INVOKABLE void toggleFavorite(const QString &imageId);
     Q_INVOKABLE bool isFavorite(const QString &imageId) const;
     Q_INVOKABLE QStringList getFavoriteIds() const;
-    Q_INVOKABLE int favoritesCount() const { return m_favorites.size(); }
+    int favoritesCount() const { return m_favorites.size(); }
     
     // History
     Q_INVOKABLE void addToHistory(const QString &imageId);
     Q_INVOKABLE QStringList getHistoryIds() const;
     Q_INVOKABLE void clearHistory();
-    Q_INVOKABLE int historyCount() const { return m_history.size(); }
+    int historyCount() const { return m_history.size(); }
     
     // Download to file
     Q_INVOKABLE void saveImageToFile(const QString &imageId, const QString &filePath);
@@ -87,6 +91,8 @@ signals:
     void favoriteToggled(const QString &imageId, bool isFavorite);
     void historyChanged();
     void imageSaved(const QString &imageId, const QString &path);
+    void favoritesCountChanged();
+    void historyCountChanged();
     
 private slots:
     void onDownloadFinished(QNetworkReply *reply);
@@ -112,9 +118,14 @@ private:
     // Загрузка во временный кэш
     void downloadToTemporaryCache(const QString &imageId);
     
+    // Вспомогательные методы для валидации изображений
+    bool validateImageData(const QByteArray &data, bool isGif = false) const;
+    QSize getImageSize(const QByteArray &data) const;
+    
     std::unique_ptr<QNetworkAccessManager> m_networkManager;
     CacheManager *m_cacheManager = nullptr;  // Менеджер кэширования
     LockManager *m_lockManager = nullptr;    // Менеджер блокировок
+    ResourceManager *m_resourceManager = nullptr;  // Менеджер ресурсов для асинхронных операций
     QList<ImageInfo> m_images;
     QMap<QString, int> m_imageIndexMap;  // imageId -> index in m_images для O(1) поиска
     QTimer *m_cleanupTimer;

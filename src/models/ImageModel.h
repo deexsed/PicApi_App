@@ -69,6 +69,7 @@ signals:
     
 private slots:
     void onImageCached(const QString &imageId);
+    void onFavoriteToggled(const QString &imageId, bool isFavorite);
     
 private:
     void applyFilters();

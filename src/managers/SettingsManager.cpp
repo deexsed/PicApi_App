@@ -67,6 +67,7 @@ QVariantList SettingsManager::getAllProviders() const
         info["id"] = provider.id;
         info["name"] = provider.name;
         info["baseUrl"] = provider.baseUrl;
+        info["url"] = provider.baseUrl;  // Для совместимости с ApiModel
         info["supportsNsfw"] = provider.supportsNsfw;
         info["requiresAuth"] = provider.requiresAuth();
         info["enabled"] = isProviderEnabled(provider.id);

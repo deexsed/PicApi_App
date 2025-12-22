@@ -1,7 +1,9 @@
 #include "ImageManager.h"
 #include "CacheManager.h"
 #include "LockManager.h"
+#include "ResourceManager.h"
 #include <QStandardPaths>
+#include <QTimer>
 #include <QDir>
 #include <QFile>
 #include <QCryptographicHash>
@@ -26,20 +28,17 @@ ImageManager::ImageManager(QObject *parent)
     connect(m_networkManager.get(), &QNetworkAccessManager::finished,
             this, &ImageManager::onDownloadFinished);
     
-    // Настроить таймер для периодической очистки старых изображений
-    // Увеличено до 10 минут для баланса между очисткой и производительностью
-    m_cleanupTimer->setInterval(10 * 60 * 1000);  // Каждые 10 минут
+    // Настроить единый таймер для периодической очистки старых изображений
+    // Объединены две функции очистки в один таймер для оптимизации производительности
+    // Интервал: 5 минут - баланс между очисткой и производительностью
+    m_cleanupTimer->setInterval(5 * 60 * 1000);  // Каждые 5 минут
     m_cleanupTimer->setSingleShot(false);
-    connect(m_cleanupTimer, &QTimer::timeout, this, &ImageManager::cleanupOldImages);
-    m_cleanupTimer->start();
-    
-    // Принудительная очистка памяти каждые 5 минут
-    QTimer *forceCleanupTimer = new QTimer(this);
-    forceCleanupTimer->setInterval(5 * 60 * 1000);  // Каждые 5 минут
-    forceCleanupTimer->setSingleShot(false);
-    connect(forceCleanupTimer, &QTimer::timeout, this, [this]() {
+    connect(m_cleanupTimer, &QTimer::timeout, this, [this]() {
+        // Выполнить стандартную очистку старых изображений
+        cleanupOldImages();
+        
+        // Дополнительная принудительная очистка памяти при превышении лимита
         QMutexLocker locker(getMutex());
-        // Очистить старые изображения из списка
         if (m_images.size() > MAX_IMAGES_IN_MEMORY * 0.8) {
             int removeCount = m_images.size() - static_cast<int>(MAX_IMAGES_IN_MEMORY * 0.7);
             if (removeCount > 0) {
@@ -71,10 +70,80 @@ ImageManager::ImageManager(QObject *parent)
             }
         }
     });
-    forceCleanupTimer->start();
+    m_cleanupTimer->start();
     
-    loadFavorites();
-    loadHistory();
+    // Загрузить метаданные в фоновом потоке при старте
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this]() {
+            // Загрузить избранное
+            QSettings settings;
+            QStringList favList = settings.value("favorites").toStringList();
+            QSet<QString> favorites = QSet<QString>(favList.begin(), favList.end());
+            
+            // Загрузить историю
+            QStringList history = settings.value("history").toStringList();
+            QByteArray historyMetaData = settings.value("historyMeta").toByteArray();
+            
+            // Вернуться в главный поток для обновления данных
+            QTimer::singleShot(0, this, [this, favorites, history, historyMetaData]() {
+                m_favorites = favorites;
+                m_history = history;
+                
+                // Загрузить метаданные изображений из истории
+                if (!historyMetaData.isEmpty()) {
+                    QJsonDocument doc = QJsonDocument::fromJson(historyMetaData);
+                    if (doc.isArray()) {
+                        QJsonArray array = doc.array();
+                        
+                        QMutexLocker locker(getMutex());
+                        for (const auto &val : array) {
+                            QJsonObject obj = val.toObject();
+                            QString id = obj["id"].toString();
+                            
+                            if (m_imageIndexMap.contains(id)) {
+                                continue;
+                            }
+                            
+                            if (!m_history.contains(id)) continue;
+                            
+                            ImageInfo info;
+                            info.id = id;
+                            info.url = obj["url"].toString();
+                            info.sourceApi = obj["sourceApi"].toString();
+                            info.tag = obj["tag"].toString();
+                            info.isGif = obj["isGif"].toBool();
+                            info.isNsfw = obj["isNsfw"].toBool();
+                            info.width = obj["width"].toInt();
+                            info.height = obj["height"].toInt();
+                            info.timestamp = obj["timestamp"].toVariant().toLongLong();
+                            info.isFavorite = m_favorites.contains(id);
+                            
+                            QJsonArray tagsArray = obj["tags"].toArray();
+                            for (const auto &tagVal : tagsArray) {
+                                info.tags.append(tagVal.toString());
+                            }
+                            
+                            QByteArray hash = QCryptographicHash::hash(info.url.toUtf8(), QCryptographicHash::Sha256);
+                            QString hashStr = QString(hash.toHex());
+                            info.urlHash = hashStr;
+                            m_urlHashes.insert(hashStr);
+                            
+                            int newIndex = m_images.size();
+                            m_images.append(info);
+                            m_imageIndexMap[info.id] = newIndex;
+                            
+                            locker.unlock();
+                            emit imageAdded(info);
+                            locker.relock();
+                        }
+                    }
+                }
+            });
+        });
+    } else {
+        loadFavorites();
+        loadHistory();
+    }
     // loadCachedImages() будет вызван после установки CacheManager через setCacheManager
 }
 
@@ -313,7 +382,71 @@ void ImageManager::setCacheManager(CacheManager *cacheManager)
     
     // Загрузить метаданные кэшированных изображений после установки CacheManager
     if (m_cacheManager) {
-        loadCachedImages();
+        if (m_resourceManager) {
+            // Загрузить в фоновом потоке
+            m_resourceManager->runInBackground([this]() {
+                QSettings settings;
+                QByteArray data = settings.value("cachedImagesMeta").toByteArray();
+                if (data.isEmpty()) return;
+                
+                QJsonDocument doc = QJsonDocument::fromJson(data);
+                if (!doc.isArray()) return;
+                
+                QJsonArray array = doc.array();
+                QList<ImageInfo> imagesToAdd;
+                
+                QMutexLocker locker(getMutex());
+                for (const auto &val : array) {
+                    QJsonObject obj = val.toObject();
+                    QString id = obj["id"].toString();
+                    
+                    if (!m_cacheManager || !m_cacheManager->isCached(id)) continue;
+                    if (m_imageIndexMap.contains(id)) continue;
+                    
+                    ImageInfo info;
+                    info.id = id;
+                    info.url = obj["url"].toString();
+                    info.sourceApi = obj["sourceApi"].toString();
+                    info.tag = obj["tag"].toString();
+                    info.isGif = obj["isGif"].toBool();
+                    info.isNsfw = obj["isNsfw"].toBool();
+                    info.width = obj["width"].toInt();
+                    info.height = obj["height"].toInt();
+                    info.timestamp = obj["timestamp"].toVariant().toLongLong();
+                    info.isFavorite = m_favorites.contains(id);
+                    
+                    QJsonArray tagsArray = obj["tags"].toArray();
+                    for (const auto &tagVal : tagsArray) {
+                        info.tags.append(tagVal.toString());
+                    }
+                    
+                    QByteArray hash = QCryptographicHash::hash(info.url.toUtf8(), QCryptographicHash::Sha256);
+                    QString hashStr = QString(hash.toHex());
+                    info.urlHash = hashStr;
+                    m_urlHashes.insert(hashStr);
+                    
+                    int newIndex = m_images.size();
+                    m_images.append(info);
+                    m_imageIndexMap[info.id] = newIndex;
+                    imagesToAdd.append(info);
+                }
+                locker.unlock();
+                
+                // Вернуться в главный поток для эмиссии сигналов
+                QTimer::singleShot(0, this, [this, imagesToAdd]() {
+                    for (const ImageInfo &info : imagesToAdd) {
+                        emit imageAdded(info);
+                    }
+                    
+                    if (!imagesToAdd.isEmpty()) {
+                        emit totalCountChanged();
+                        emit cachedCountChanged();
+                    }
+                });
+            });
+        } else {
+            loadCachedImages();
+        }
     }
 }
 
@@ -323,6 +456,11 @@ void ImageManager::setLockManager(LockManager *lockManager)
     // Сбросить кэш мьютексов при изменении LockManager
     m_cachedMutex = nullptr;
     m_cachedStateMutex = nullptr;
+}
+
+void ImageManager::setResourceManager(ResourceManager *resourceManager)
+{
+    m_resourceManager = resourceManager;
 }
 
 QMutex* ImageManager::getMutex() const
@@ -400,9 +538,16 @@ void ImageManager::clearAllImages()
         m_cacheManager->clearAllCacheAsync();
     }
     
-    // Очистить метаданные кэшированных изображений
-    QSettings settings;
-    settings.remove("cachedImagesMeta");
+    // Очистить метаданные кэшированных изображений в фоновом потоке
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([]() {
+            QSettings settings;
+            settings.remove("cachedImagesMeta");
+        });
+    } else {
+        QSettings settings;
+        settings.remove("cachedImagesMeta");
+    }
     
     emit totalCountChanged();
     emit cachedCountChanged();
@@ -587,6 +732,73 @@ QList<ImageInfo> ImageManager::getAllImages() const
     return m_images;
 }
 
+bool ImageManager::validateImageData(const QByteArray &data, bool isGif) const
+{
+    if (data.isEmpty()) {
+        return false;
+    }
+    
+    try {
+        if (isGif) {
+            // Для GIF проверяем заголовок файла
+            return (data.size() > 6 && (data.startsWith("GIF87a") || data.startsWith("GIF89a")));
+        } else {
+            // Валидация обычного изображения через QImageReader
+            // Обработка исключений при работе с поврежденными изображениями
+            try {
+                QBuffer buffer;
+                buffer.setData(data);
+                if (!buffer.open(QIODevice::ReadOnly)) {
+                    qWarning() << "Failed to open buffer for image validation";
+                    return false;
+                }
+                QImageReader reader(&buffer);
+                return reader.canRead();
+            } catch (const std::exception &e) {
+                qWarning() << "Exception in image validation:" << e.what();
+                return false;
+            } catch (...) {
+                qWarning() << "Unknown exception in image validation";
+                return false;
+            }
+        }
+    } catch (const std::exception &e) {
+        qWarning() << "Exception in validateImageData:" << e.what();
+        return false;
+    } catch (...) {
+        qWarning() << "Unknown exception in validateImageData";
+        return false;
+    }
+}
+
+QSize ImageManager::getImageSize(const QByteArray &data) const
+{
+    try {
+        QBuffer buffer;
+        buffer.setData(data);
+        if (!buffer.open(QIODevice::ReadOnly)) {
+            qWarning() << "Failed to open buffer for image size";
+            return QSize();
+        }
+        QImageReader reader(&buffer);
+        try {
+            return reader.size();
+        } catch (const std::exception &e) {
+            qWarning() << "Exception in getImageSize:" << e.what();
+            return QSize();
+        } catch (...) {
+            qWarning() << "Unknown exception in getImageSize";
+            return QSize();
+        }
+    } catch (const std::exception &e) {
+        qWarning() << "Exception in getImageSize (outer):" << e.what();
+        return QSize();
+    } catch (...) {
+        qWarning() << "Unknown exception in getImageSize (outer)";
+        return QSize();
+    }
+}
+
 void ImageManager::onDownloadFinished(QNetworkReply *reply)
 {
     // Проверить, не является ли это временной загрузкой
@@ -620,46 +832,238 @@ void ImageManager::onDownloadFinished(QNetworkReply *reply)
     } else {
         QByteArray data = reply->readAll();
         
-        // Validate image data
-        QBuffer buffer(&data);
-        buffer.open(QIODevice::ReadOnly);
-        QImageReader reader(&buffer);
-        
-        if (reader.canRead()) {
-            // Извлечь размеры изображения
-            QSize imageSize = reader.size();
-            if (imageSize.isValid() && imageSize.width() > 0 && imageSize.height() > 0) {
-                // Обновить размеры в ImageInfo (не const метод, можно изменять)
-                QMutexLocker locker(getMutex());
-                auto it = m_imageIndexMap.find(imageId);
-                if (it != m_imageIndexMap.end()) {
-                    int index = it.value();
-                    if (index >= 0 && index < m_images.size()) {
-                        m_images[index].width = imageSize.width();
-                        m_images[index].height = imageSize.height();
-                        // Обновить timestamp при загрузке
-                        m_images[index].timestamp = QDateTime::currentMSecsSinceEpoch();
+        // Обработка изображения в фоновом потоке
+        if (m_resourceManager) {
+            QByteArray dataCopy = data;  // Создать копию для использования в лямбде
+            m_resourceManager->runInBackground([this, imageId, dataCopy]() mutable {
+                try {
+                    // Validate image data
+                    bool isValid = false;
+                    try {
+                        isValid = validateImageData(dataCopy);
+                    } catch (const std::exception &e) {
+                        qWarning() << "Exception in validateImageData:" << e.what();
+                        isValid = false;
+                    } catch (...) {
+                        qWarning() << "Unknown exception in validateImageData";
+                        isValid = false;
+                    }
+                    
+                    if (!isValid) {
+                        // Вернуться в главный поток для эмиссии ошибки
+                        QTimer::singleShot(0, this, [this, imageId]() {
+                            emit downloadError(imageId, "Invalid image data");
+                        });
+                        return;
+                    }
+                    
+                    // Извлечь размеры изображения
+                    QSize imageSize;
+                    int width = 0;
+                    int height = 0;
+                    try {
+                        imageSize = getImageSize(dataCopy);
+                        if (imageSize.isValid() && imageSize.width() > 0 && imageSize.height() > 0) {
+                            width = imageSize.width();
+                            height = imageSize.height();
+                        }
+                    } catch (const std::exception &e) {
+                        qWarning() << "Exception in getImageSize:" << e.what();
+                        width = 0;
+                        height = 0;
+                    } catch (...) {
+                        qWarning() << "Unknown exception in getImageSize";
+                        width = 0;
+                        height = 0;
+                    }
+                    
+                    // Save to cache асинхронно (уже в фоновом потоке)
+                    if (m_cacheManager) {
+                        try {
+                            // Сохранить основное изображение
+                            m_cacheManager->saveToCache(imageId, dataCopy);
+                            
+                            // Сохранить миниатюру
+                            m_cacheManager->saveThumbnailToCache(imageId, dataCopy);
+                        } catch (const std::exception &e) {
+                            qWarning() << "Exception saving to cache:" << e.what();
+                            QString errorMsg = QString::fromUtf8(e.what());
+                            QTimer::singleShot(0, this, [this, imageId, errorMsg]() {
+                                emit downloadError(imageId, QString("Failed to save to cache: %1").arg(errorMsg));
+                            });
+                            return;
+                        } catch (...) {
+                            qWarning() << "Unknown exception saving to cache";
+                            QTimer::singleShot(0, this, [this, imageId]() {
+                                emit downloadError(imageId, "Failed to save to cache: unknown error");
+                            });
+                            return;
+                        }
+                    }
+                
+                    // Вернуться в главный поток для обновления UI
+                    QTimer::singleShot(0, this, [this, imageId, width, height]() {
+                        try {
+                            // Обновить размеры в ImageInfo
+                            if (width > 0 && height > 0) {
+                                QMutexLocker locker(getMutex());
+                                auto it = m_imageIndexMap.find(imageId);
+                                if (it != m_imageIndexMap.end()) {
+                                    int index = it.value();
+                                    if (index >= 0 && index < m_images.size()) {
+                                        m_images[index].width = width;
+                                        m_images[index].height = height;
+                                        // Обновить timestamp при загрузке
+                                        m_images[index].timestamp = QDateTime::currentMSecsSinceEpoch();
+                                    }
+                                }
+                            }
+                            
+                            // Эмитировать сигналы
+                            emit cachedCountChanged();
+                            emit imageCached(imageId);
+                            
+                            // Сохраняем метаданные после успешного кэширования в фоновом потоке
+                            if (m_resourceManager) {
+                                QList<ImageInfo> imagesCopy;
+                                {
+                                    QMutexLocker locker(getMutex());
+                                    for (const auto &img : m_images) {
+                                        if (isImageCached(img.id)) {
+                                            imagesCopy.append(img);
+                                        }
+                                    }
+                                }
+                                m_resourceManager->runInBackground([imagesCopy]() {
+                                    try {
+                                        QSettings settings;
+                                        QJsonArray array;
+                                        
+                                        for (const auto &img : imagesCopy) {
+                                            QJsonObject obj;
+                                            obj["id"] = img.id;
+                                            obj["url"] = img.url;
+                                            obj["sourceApi"] = img.sourceApi;
+                                            obj["tag"] = img.tag;
+                                            obj["tags"] = QJsonArray::fromStringList(img.tags);
+                                            obj["isGif"] = img.isGif;
+                                            obj["isNsfw"] = img.isNsfw;
+                                            obj["width"] = img.width;
+                                            obj["height"] = img.height;
+                                            obj["timestamp"] = img.timestamp;
+                                            array.append(obj);
+                                        }
+                                        
+                                        settings.setValue("cachedImagesMeta", QJsonDocument(array).toJson(QJsonDocument::Compact));
+                                    } catch (const std::exception &e) {
+                                        qWarning() << "Exception saving cached images meta:" << e.what();
+                                    } catch (...) {
+                                        qWarning() << "Unknown exception saving cached images meta";
+                                    }
+                                });
+                            } else {
+                                try {
+                                    saveCachedImagesMeta();
+                                } catch (const std::exception &e) {
+                                    qWarning() << "Exception in saveCachedImagesMeta:" << e.what();
+                                } catch (...) {
+                                    qWarning() << "Unknown exception in saveCachedImagesMeta";
+                                }
+                            }
+                        } catch (const std::exception &e) {
+                            qWarning() << "Exception in UI update callback:" << e.what();
+                        } catch (...) {
+                            qWarning() << "Unknown exception in UI update callback";
+                        }
+                    });
+                } catch (const std::exception &e) {
+                    qWarning() << "Exception in image download handler:" << e.what();
+                    QString errorMsg = QString::fromUtf8(e.what());
+                    QTimer::singleShot(0, this, [this, imageId, errorMsg]() {
+                        emit downloadError(imageId, QString("Exception: %1").arg(errorMsg));
+                    });
+                } catch (...) {
+                    qWarning() << "Unknown exception in image download handler";
+                    QTimer::singleShot(0, this, [this, imageId]() {
+                        emit downloadError(imageId, "Unknown exception during image processing");
+                    });
+                }
+            });
+        } else {
+            // Fallback на синхронную обработку (если ResourceManager не установлен)
+            QBuffer buffer(&data);
+            buffer.open(QIODevice::ReadOnly);
+            QImageReader reader(&buffer);
+            
+            if (reader.canRead()) {
+                // Извлечь размеры изображения
+                QSize imageSize = reader.size();
+                if (imageSize.isValid() && imageSize.width() > 0 && imageSize.height() > 0) {
+                    // Обновить размеры в ImageInfo
+                    QMutexLocker locker(getMutex());
+                    auto it = m_imageIndexMap.find(imageId);
+                    if (it != m_imageIndexMap.end()) {
+                        int index = it.value();
+                        if (index >= 0 && index < m_images.size()) {
+                            m_images[index].width = imageSize.width();
+                            m_images[index].height = imageSize.height();
+                            // Обновить timestamp при загрузке
+                            m_images[index].timestamp = QDateTime::currentMSecsSinceEpoch();
+                        }
                     }
                 }
+                
+                // Save to cache асинхронно, чтобы не блокировать UI
+                if (m_cacheManager) {
+                    // Сохранить основное изображение асинхронно
+                    m_cacheManager->saveToCacheAsync(imageId, data);
+                    
+                    // Сохранить миниатюру асинхронно
+                    m_cacheManager->saveThumbnailToCacheAsync(imageId, data);
+                    
+                    // Эмитировать сигналы сразу (кэш будет сохранен в фоне)
+                    emit cachedCountChanged();
+                    emit imageCached(imageId);
+                    
+                    // Сохраняем метаданные после успешного кэширования в фоновом потоке
+                    if (m_resourceManager) {
+                        QList<ImageInfo> imagesCopy;
+                        {
+                            QMutexLocker locker(getMutex());
+                            for (const auto &img : m_images) {
+                                if (isImageCached(img.id)) {
+                                    imagesCopy.append(img);
+                                }
+                            }
+                        }
+                        m_resourceManager->runInBackground([imagesCopy]() {
+                            QSettings settings;
+                            QJsonArray array;
+                            
+                            for (const auto &img : imagesCopy) {
+                                QJsonObject obj;
+                                obj["id"] = img.id;
+                                obj["url"] = img.url;
+                                obj["sourceApi"] = img.sourceApi;
+                                obj["tag"] = img.tag;
+                                obj["tags"] = QJsonArray::fromStringList(img.tags);
+                                obj["isGif"] = img.isGif;
+                                obj["isNsfw"] = img.isNsfw;
+                                obj["width"] = img.width;
+                                obj["height"] = img.height;
+                                obj["timestamp"] = img.timestamp;
+                                array.append(obj);
+                            }
+                            
+                            settings.setValue("cachedImagesMeta", QJsonDocument(array).toJson(QJsonDocument::Compact));
+                        });
+                    } else {
+                        saveCachedImagesMeta();
+                    }
+                }
+            } else {
+                emit downloadError(imageId, "Invalid image data");
             }
-            
-            // Save to cache асинхронно, чтобы не блокировать UI
-            if (m_cacheManager) {
-                // Сохранить основное изображение асинхронно
-                m_cacheManager->saveToCacheAsync(imageId, data);
-                
-                // Сохранить миниатюру асинхронно
-                m_cacheManager->saveThumbnailToCacheAsync(imageId, data);
-                
-                // Эмитировать сигналы сразу (кэш будет сохранен в фоне)
-                emit cachedCountChanged();
-                emit imageCached(imageId);
-                
-                // Сохраняем метаданные после успешного кэширования
-                saveCachedImagesMeta();
-            }
-        } else {
-            emit downloadError(imageId, "Invalid image data");
         }
     }
     
@@ -792,9 +1196,51 @@ void ImageManager::toggleFavorite(const QString &imageId)
     }
     locker.unlock();
     
-    saveFavorites();
-    saveCachedImagesMeta();  // Сохранить метаданные кэшированных изображений
+    // Сохранить в фоновом потоке
+    if (m_resourceManager) {
+        QSet<QString> favoritesCopy = m_favorites;
+        m_resourceManager->runInBackground([this, favoritesCopy]() {
+            QSettings settings;
+            settings.setValue("favorites", QStringList(favoritesCopy.begin(), favoritesCopy.end()));
+        });
+        
+        // Сохранить метаданные в фоновом потоке
+        QList<ImageInfo> imagesCopy;
+        {
+            QMutexLocker locker(getMutex());
+            for (const auto &img : m_images) {
+                if (isImageCached(img.id)) {
+                    imagesCopy.append(img);
+                }
+            }
+        }
+        m_resourceManager->runInBackground([this, imagesCopy]() {
+            QSettings settings;
+            QJsonArray array;
+            
+            for (const auto &img : imagesCopy) {
+                QJsonObject obj;
+                obj["id"] = img.id;
+                obj["url"] = img.url;
+                obj["sourceApi"] = img.sourceApi;
+                obj["tag"] = img.tag;
+                obj["tags"] = QJsonArray::fromStringList(img.tags);
+                obj["isGif"] = img.isGif;
+                obj["isNsfw"] = img.isNsfw;
+                obj["width"] = img.width;
+                obj["height"] = img.height;
+                obj["timestamp"] = img.timestamp;
+                array.append(obj);
+            }
+            
+            settings.setValue("cachedImagesMeta", QJsonDocument(array).toJson(QJsonDocument::Compact));
+        });
+    } else {
+        saveFavorites();
+        saveCachedImagesMeta();
+    }
     emit favoriteToggled(imageId, nowFavorite);
+    emit favoritesCountChanged();
 }
 
 bool ImageManager::isFavorite(const QString &imageId) const
@@ -847,6 +1293,7 @@ void ImageManager::addToHistory(const QString &imageId)
     
     saveHistory();
     emit historyChanged();
+    emit historyCountChanged();
 }
 
 QStringList ImageManager::getHistoryIds() const
@@ -857,8 +1304,18 @@ QStringList ImageManager::getHistoryIds() const
 void ImageManager::clearHistory()
 {
     m_history.clear();
-    saveHistory();
+    // Сохранить в фоновом потоке
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([]() {
+            QSettings settings;
+            settings.setValue("history", QStringList());
+            settings.setValue("historyMeta", QByteArray());
+        });
+    } else {
+        saveHistory();
+    }
     emit historyChanged();
+    emit historyCountChanged();
 }
 
 void ImageManager::loadHistory()
@@ -1005,23 +1462,48 @@ void ImageManager::saveImageToFile(const QString &imageId, const QString &filePa
         }
         
         // Валидация изображения
-        QBuffer buffer(&data);
-        buffer.open(QIODevice::ReadOnly);
-        QImageReader reader(&buffer);
-        
-        if (!reader.canRead()) {
+        if (!validateImageData(data)) {
             emit downloadError(imageId, "Invalid image data");
             return;
         }
         
-        // Сохранить файл
-        QFile file(filePath);
-        if (file.open(QIODevice::WriteOnly)) {
-            file.write(data);
-            file.close();
-            emit imageSaved(imageId, filePath);
+        // Сохранить файл в фоновом потоке
+        if (m_resourceManager) {
+            m_resourceManager->runInBackground([this, imageId, filePath, data]() {
+                QFile file(filePath);
+                bool success = false;
+                QString errorString;
+                
+                if (file.open(QIODevice::WriteOnly)) {
+                    if (file.write(data) == data.size()) {
+                        file.close();
+                        success = true;
+                    } else {
+                        errorString = "Failed to write all data";
+                    }
+                } else {
+                    errorString = file.errorString();
+                }
+                
+                // Вернуться в главный поток для эмиссии сигналов
+                QTimer::singleShot(0, this, [this, imageId, filePath, success, errorString]() {
+                    if (success) {
+                        emit imageSaved(imageId, filePath);
+                    } else {
+                        emit downloadError(imageId, "Cannot write to file: " + errorString);
+                    }
+                });
+            });
         } else {
-            emit downloadError(imageId, "Cannot write to file: " + file.errorString());
+            // Fallback на синхронное сохранение
+            QFile file(filePath);
+            if (file.open(QIODevice::WriteOnly)) {
+                file.write(data);
+                file.close();
+                emit imageSaved(imageId, filePath);
+            } else {
+                emit downloadError(imageId, "Cannot write to file: " + file.errorString());
+            }
         }
     });
 }
@@ -1256,24 +1738,35 @@ void ImageManager::downloadToTemporaryCache(const QString &imageId)
             return;
         }
         
-        // Для GIF сохраняем как есть, для обычных изображений валидируем
-        bool isValid = false;
-        if (isGif) {
-            // Для GIF проверяем заголовок файла
-            isValid = (data.size() > 6 && (data.startsWith("GIF87a") || data.startsWith("GIF89a")));
+        // Валидация и сохранение в фоновом потоке
+        if (m_resourceManager) {
+            QByteArray dataCopy = data;  // Создать копию для использования в лямбде
+            m_resourceManager->runInBackground([this, imageId, dataCopy, isGif]() mutable {
+                // Валидация изображения (для GIF и обычных изображений)
+                bool isValid = validateImageData(dataCopy, isGif);
+                
+                if (isValid && m_cacheManager) {
+                    // Сохранить во временный кэш с учетом типа изображения
+                    // Временный кэш используется только для предпросмотра в галерее
+                    m_cacheManager->saveToTemporaryCache(imageId, dataCopy, isGif);
+                    // НЕ сохраняем в постоянный кэш автоматически - только для избранного или явного запроса
+                }
+            });
         } else {
-            // Валидация обычного изображения
-            QBuffer buffer(&data);
-            buffer.open(QIODevice::ReadOnly);
-            QImageReader reader(&buffer);
-            isValid = reader.canRead();
-        }
-        
-        if (isValid && m_cacheManager) {
-            // Сохранить во временный кэш асинхронно с учетом типа изображения
-            // Временный кэш используется только для предпросмотра в галерее
-            m_cacheManager->saveToTemporaryCacheAsync(imageId, data, isGif);
-            // НЕ сохраняем в постоянный кэш автоматически - только для избранного или явного запроса
+            // Fallback на синхронную валидацию
+            bool isValid = false;
+            if (isGif) {
+                isValid = (data.size() > 6 && (data.startsWith("GIF87a") || data.startsWith("GIF89a")));
+            } else {
+                QBuffer buffer(&data);
+                buffer.open(QIODevice::ReadOnly);
+                QImageReader reader(&buffer);
+                isValid = reader.canRead();
+            }
+            
+            if (isValid && m_cacheManager) {
+                m_cacheManager->saveToTemporaryCacheAsync(imageId, data, isGif);
+            }
         }
     }, Qt::QueuedConnection);
 }

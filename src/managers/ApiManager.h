@@ -44,6 +44,8 @@ public:
  * Менеджер API запросов.
  * Использует ApiProviderRegistry для работы с любым зарегистрированным API.
  */
+class ResourceManager;
+
 class ApiManager : public QObject
 {
     Q_OBJECT
@@ -55,6 +57,9 @@ class ApiManager : public QObject
 public:
     explicit ApiManager(QObject *parent = nullptr);
     ~ApiManager() override = default;
+    
+    // Установить ResourceManager для асинхронных операций
+    void setResourceManager(ResourceManager *resourceManager);
     
     bool isLoading() const { return m_isLoading; }
     QString currentApi() const { return m_currentApi; }
@@ -242,6 +247,7 @@ private:
     void tryNextTagsEndpoint();
     
     std::unique_ptr<QNetworkAccessManager> m_networkManager;
+    ResourceManager *m_resourceManager = nullptr;  // Менеджер ресурсов для асинхронных операций
     
     // reply -> (apiId, category, nsfw, requestType)
     enum class RequestType { Image, Tags, TagsDiscovery };

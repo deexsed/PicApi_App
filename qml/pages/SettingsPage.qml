@@ -91,10 +91,10 @@ Item {
                         spacing: themeRef.spacingMd
                         
                         Icon {
+                            Layout.alignment: Qt.AlignVCenter
                             size: themeRef.iconLg
                             source: "resources/icons/settings.svg"
                             color: themeRef.accent
-                            anchors.verticalCenter: parent.verticalCenter
                         }
                         
                         Column {
@@ -197,13 +197,34 @@ Item {
                         width: parent.width
                         spacing: themeRef.spacingSm
                         
+                        // Модель загружается автоматически при инициализации через SettingsManager
+                        // Не нужно вызывать loadFromSettings() здесь, чтобы избежать пересоздания элементов
+                        
                         Repeater {
                             model: apiModel
                             
                             delegate: Rectangle {
                                 id: apiDelegate
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: expanded ? headerRow.height + detailsColumn.height + themeRef.spacingMd * 3 : 68
+                                
+                                // Высота свернутого состояния = высота headerRow + отступы
+                                property real collapsedHeight: headerRow.implicitHeight + themeRef.spacingMd * 2
+                                
+                                // Кэшированная высота развернутого состояния
+                                property real cachedExpandedHeight: 0
+                                
+                                Layout.preferredHeight: {
+                                    if (expanded) {
+                                        // Если высота еще не кэширована, используем implicitHeight detailsColumn
+                                        if (cachedExpandedHeight === 0) {
+                                            var detailsHeight = detailsColumn.implicitHeight > 0 ? detailsColumn.implicitHeight : 0
+                                            return collapsedHeight + detailsHeight + themeRef.spacingMd
+                                        }
+                                        return cachedExpandedHeight
+                                    }
+                                    return collapsedHeight
+                                }
+                                
                                 color: isHovered || expanded ? themeRef.surfaceHover : themeRef.surface
                                 radius: themeRef.radiusMd
                                 border.width: expanded ? themeRef.borderWidthNormal : themeRef.borderWidthThin
@@ -212,9 +233,57 @@ Item {
                                 
                                 property bool expanded: false
                                 property bool isHovered: false
-                                property var providerInfo: apiManager ? apiManager.getProviderInfo(model.apiId) : ({})
                                 
-                                Behavior on Layout.preferredHeight { NumberAnimation { duration: themeRef.animNormal; easing.type: Easing.OutCubic } }
+                                // Вычисляемое свойство для получения информации о провайдере
+                                property var providerInfo: {
+                                    if (apiManager && model.apiId) {
+                                        var info = apiManager.getProviderInfo(model.apiId)
+                                        return info || {}
+                                    }
+                                    return {}
+                                }
+                                
+                                // Плавная анимация высоты
+                                Behavior on Layout.preferredHeight { 
+                                    NumberAnimation { 
+                                        duration: themeRef.animNormal
+                                        easing.type: Easing.OutCubic
+                                        easing.overshoot: 0
+                                    } 
+                                }
+                                
+                                // Обновляем кэш высоты после первого измерения (однократно)
+                                Timer {
+                                    id: heightUpdateTimer
+                                    interval: 150
+                                    running: false
+                                    repeat: false
+                                    onTriggered: {
+                                        if (apiDelegate.expanded) {
+                                            var detailsHeight = detailsColumn.implicitHeight > 0 ? detailsColumn.implicitHeight : detailsColumn.height
+                                            if (detailsHeight > 0) {
+                                                apiDelegate.cachedExpandedHeight = apiDelegate.collapsedHeight + detailsHeight + themeRef.spacingMd
+                                            }
+                                        }
+                                    }
+                                }
+                                
+                                // Запускаем таймер при разворачивании для измерения реальной высоты
+                                onExpandedChanged: {
+                                    if (expanded && cachedExpandedHeight === 0) {
+                                        heightUpdateTimer.start()
+                                    }
+                                }
+                                
+                                // Также обновляем кэш при изменении implicitHeight detailsColumn
+                                Connections {
+                                    target: detailsColumn
+                                    function onImplicitHeightChanged() {
+                                        if (apiDelegate.expanded && detailsColumn.implicitHeight > 0 && apiDelegate.cachedExpandedHeight === 0) {
+                                            apiDelegate.cachedExpandedHeight = apiDelegate.collapsedHeight + detailsColumn.implicitHeight + themeRef.spacingMd
+                                        }
+                                    }
+                                }
                                 Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                                 Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
                                 Behavior on border.width { NumberAnimation { duration: themeRef.animFast } }
@@ -225,9 +294,9 @@ Item {
                                     propagateComposedEvents: true
                                     onEntered: apiDelegate.isHovered = true
                                     onExited: apiDelegate.isHovered = false
-                                    onClicked: mouse.accepted = false
-                                    onPressed: mouse.accepted = false
-                                    onReleased: mouse.accepted = false
+                                    onClicked: function(mouse) { mouse.accepted = false }
+                                    onPressed: function(mouse) { mouse.accepted = false }
+                                    onReleased: function(mouse) { mouse.accepted = false }
                                 }
                                 
                                 ColumnLayout {
@@ -281,7 +350,7 @@ Item {
                                     
                                         // API info - clickable to expand
                                         Item {
-                                        Layout.fillWidth: true
+                                            Layout.fillWidth: true
                                             Layout.preferredHeight: themeRef.inputHeight
                                             
                                             MouseArea {
@@ -290,40 +359,59 @@ Item {
                                                 onClicked: apiDelegate.expanded = !apiDelegate.expanded
                                             }
                                             
-                                            Column {
-                                                anchors.verticalCenter: parent.verticalCenter
-                                        spacing: themeRef.spacingXs
-                                        
-                                        RowLayout {
-                                            width: parent.width
-                                            spacing: themeRef.spacingXs
-                                            
-                                            Text {
-                                                Layout.fillWidth: true
-                                                text: model.name
-                                                color: themeRef.textPrimary
-                                                font.pixelSize: themeRef.fontSizeMd
-                                                font.bold: true
-                                                font.family: themeRef.fontSecondary
-                                                elide: Text.ElideRight
-                                            }
-                                            
-                                            Icon {
-                                                size: themeRef.iconXs
-                                                source: model.enabled ? "resources/icons/link.svg" : "resources/icons/unlink.svg"
-                                                color: model.enabled ? themeRef.success : themeRef.textMuted
-                                                anchors.verticalCenter: parent.verticalCenter
-                                            }
-                                        }
-                                        
-                                        Text {
-                                            width: Math.min(parent.width, themeRef.inputWidthMd)
-                                            text: model.url
-                                            color: themeRef.textMuted
-                                            font.pixelSize: themeRef.fontSizeSm
-                                            font.family: themeRef.fontMono
-                                            elide: Text.ElideMiddle
-                                        }
+                                            ColumnLayout {
+                                                anchors.fill: parent
+                                                spacing: themeRef.spacingXs
+                                                
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: themeRef.spacingXs
+                                                    
+                                                    Text {
+                                                        Layout.fillWidth: true
+                                                        
+                                                        // Прямое обращение к model.name - данные точно есть (проверено в логах)
+                                                        // QML автоматически отслеживает изменения model.name
+                                                        text: {
+                                                            var name = model.name
+                                                            if (name && name.length > 0) {
+                                                                return name
+                                                            }
+                                                            // Fallback: получаем из apiManager
+                                                            if (apiManager && model.apiId) {
+                                                                var info = apiManager.getProviderInfo(model.apiId)
+                                                                if (info && info.name && info.name.length > 0) {
+                                                                    return info.name
+                                                                }
+                                                            }
+                                                            // В крайнем случае используем apiId
+                                                            return model.apiId || ""
+                                                        }
+                                                        
+                                                        color: themeRef.textPrimary
+                                                        font.pixelSize: themeRef.fontSizeMd
+                                                        font.bold: true
+                                                        font.family: themeRef.fontSecondary
+                                                        elide: Text.ElideRight
+                                                    }
+                                                    
+                                                    Icon {
+                                                        Layout.alignment: Qt.AlignVCenter
+                                                        size: themeRef.iconXs
+                                                        source: model.enabled ? "resources/icons/link.svg" : "resources/icons/unlink.svg"
+                                                        color: model.enabled ? themeRef.success : themeRef.textMuted
+                                                    }
+                                                }
+                                                
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    Layout.maximumWidth: themeRef.inputWidthMd
+                                                    text: model.url
+                                                    color: themeRef.textMuted
+                                                    font.pixelSize: themeRef.fontSizeSm
+                                                    font.family: themeRef.fontMono
+                                                    elide: Text.ElideMiddle
+                                                }
                                             }
                                         }
                                         
@@ -477,16 +565,27 @@ Item {
                                     ColumnLayout {
                                         id: detailsColumn
                                         Layout.fillWidth: true
-                                        visible: apiDelegate.expanded
+                                        // Всегда видим для правильного расчета высоты, но используем opacity для визуального скрытия
                                         opacity: apiDelegate.expanded ? 1 : 0
                                         spacing: themeRef.spacingMd
                                         
-                                        Behavior on opacity { NumberAnimation { duration: themeRef.animFast } }
+                                        // Отключаем интерактивность когда скрыто
+                                        enabled: apiDelegate.expanded
+                                        
+                                        // Используем implicitHeight для правильного расчета
+                                        Layout.preferredHeight: implicitHeight
+                                        
+                                        Behavior on opacity { 
+                                            NumberAnimation { 
+                                                duration: themeRef.animFast
+                                                easing.type: Easing.OutCubic
+                                            } 
+                                        }
                                         
                                         // Separator
                                         Rectangle {
                                             Layout.fillWidth: true
-                                            height: 1
+                                            height: themeRef.separatorWidth
                                             color: themeRef.border
                                         }
                                         
@@ -1069,7 +1168,7 @@ Item {
                                             
                                             Rectangle {
                                                 Layout.fillWidth: true
-                                                height: 1
+                                                height: themeRef.separatorWidth
                                                 color: themeRef.border
                                             }
                                             
@@ -1739,7 +1838,7 @@ Item {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     anchors.bottomMargin: themeRef.spacingXs
                                     width: themeRef.spacingXl
-                                    height: 3
+                                    height: themeRef.separatorWidth * 3
                                     radius: themeRef.radiusXs
                                     color: themeRef.currentThemeId === modelData.id ? themeRef.textOnAccent : themeRef.transparent
                                     visible: themeRef.currentThemeId === modelData.id
@@ -2060,7 +2159,7 @@ Item {
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
-                width: 1
+                width: themeRef.separatorWidth
                 
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: themeRef.accent }

@@ -104,7 +104,7 @@ Item {
         cellWidth: root.cellSize + themeRef.spacingMd
         cellHeight: root.cellSize + themeRef.spacingMd
         clip: true
-        cacheBuffer: (root.cellSize + themeRef.spacingMd) * 1  // Кэшировать 1 экран вперед и назад (уменьшено для экономии ОЗУ)
+        cacheBuffer: Math.max(0, (root.cellSize + themeRef.spacingMd) * 1)  // Кэшировать 1 экран вперед и назад (уменьшено для экономии ОЗУ)
         boundsBehavior: Flickable.StopAtBounds
         flickDeceleration: 2000  // Более плавное замедление
         maximumFlickVelocity: themeRef.flickVelocityMax
