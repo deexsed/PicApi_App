@@ -13,12 +13,19 @@ qt_standard_project_setup(REQUIRES 6.8)
 # Source files
 set(SOURCES
     src/main.cpp
+    src/core/ServiceLocator.cpp
+    src/core/Logger.cpp
+    src/core/Profiler.cpp
+    src/core/UserActionTracker.cpp
+    src/core/CrashHandler.cpp
     src/managers/ApiManager.cpp
     src/managers/ImageManager.cpp
     src/managers/SettingsManager.cpp
     src/managers/ResourceManager.cpp
     src/managers/CacheManager.cpp
     src/managers/LockManager.cpp
+    src/managers/FavoriteManager.cpp
+    src/managers/HistoryManager.cpp
     src/models/ApiModel.cpp
     src/models/ImageModel.cpp
     src/models/TagModel.cpp
@@ -27,12 +34,31 @@ set(SOURCES
 )
 
 set(HEADERS
+    src/core/ServiceLocator.h
+    src/core/Constants.h
+    src/core/Logger.h
+    src/core/Profiler.h
+    src/core/interfaces/ICacheManager.h
+    src/core/interfaces/ILogger.h
+    src/core/interfaces/IProfiler.h
+    src/core/interfaces/IImageManager.h
+    src/core/interfaces/IApiManager.h
+    src/core/interfaces/ISettingsManager.h
+    src/core/interfaces/ILockManager.h
+    src/core/interfaces/IResourceManager.h
+    src/core/interfaces/IFavoriteManager.h
+    src/core/interfaces/IHistoryManager.h
+    src/core/interfaces/IUserActionTracker.h
+    src/core/UserActionTracker.h
+    src/core/CrashHandler.h
     src/managers/ApiManager.h
     src/managers/ImageManager.h
     src/managers/SettingsManager.h
     src/managers/ResourceManager.h
     src/managers/CacheManager.h
     src/managers/LockManager.h
+    src/managers/FavoriteManager.h
+    src/managers/HistoryManager.h
     src/models/ApiModel.h
     src/models/ImageModel.h
     src/models/TagModel.h
@@ -153,6 +179,7 @@ set_target_properties(picapiApp PROPERTIES
 
 target_include_directories(picapiApp PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
     ${CMAKE_CURRENT_SOURCE_DIR}/src/managers
     ${CMAKE_CURRENT_SOURCE_DIR}/src/models
     ${CMAKE_CURRENT_SOURCE_DIR}/src/providers

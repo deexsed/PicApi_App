@@ -6,6 +6,7 @@
 #include "ApiManager.h"
 
 class ImageManager;
+class FavoriteManager;
 
 class ImageModel : public QAbstractListModel
 {
@@ -37,6 +38,7 @@ public:
     ~ImageModel() override = default;
     
     void setImageManager(ImageManager *manager);
+    void setFavoriteManager(FavoriteManager *manager);
     
     // QAbstractListModel interface
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
@@ -76,6 +78,7 @@ private:
     bool matchesFilters(const ImageInfo &info) const;
     
     QPointer<ImageManager> m_imageManager;
+    QPointer<FavoriteManager> m_favoriteManager;
     QList<ImageInfo> m_allImages;
     QList<ImageInfo> m_filteredImages;
     QMap<QString, int> m_filteredIndexMap;  // imageId -> index в m_filteredImages для O(1) поиска

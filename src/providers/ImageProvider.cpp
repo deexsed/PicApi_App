@@ -1,12 +1,14 @@
 #include "ImageProvider.h"
 #include "ImageManager.h"
 #include "LockManager.h"
+#include "../core/Logger.h"
+#include "../core/Profiler.h"
 #include <QMutexLocker>
 
 ImageProvider::ImageProvider(ImageManager *imageManager)
     : QQuickImageProvider(QQuickImageProvider::Image)
     , m_imageManager(imageManager)
-    , m_imageCache(MAX_CACHED_IMAGES)
+    , m_imageCache(Constants::MAX_CACHED_IMAGES)
 {
 }
 
@@ -25,6 +27,8 @@ QMutex* ImageProvider::getCacheMutex() const
 
 QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
 {
+    PROFILE_OPERATION(QString("ImageProvider request: %1").arg(id), Logger::CATEGORY_IMAGE);
+    
     // Создать ключ кэша с учетом запрошенного размера
     QString cacheKey = id;
     if (requestedSize.isValid()) {
@@ -48,18 +52,22 @@ QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &
     if (m_imageManager) {
         // Оптимизация: загрузить данные напрямую, избегая множественных проверок кэша
         // getImageData() уже проверяет кэш внутри, поэтому не нужно вызывать isImageCached() отдельно
-        QByteArray imageData = m_imageManager->getImageData(id);
-        if (!imageData.isEmpty()) {
-            // Проверить, не является ли это GIF
-            bool isGif = (imageData.size() > 6 && 
-                        (imageData.startsWith("GIF87a") || imageData.startsWith("GIF89a")));
-            
-            if (!isGif) {
+        QByteArray imageData;
+        {
+            PROFILE_OPERATION(QString("Load image data: %1").arg(id), Logger::CATEGORY_CACHE);
+            imageData = m_imageManager->getImageData(id);
+        }
+            if (!imageData.isEmpty()) {
+                // Проверить, не является ли это GIF
+                bool isGif = (imageData.size() > 6 && 
+                            (imageData.startsWith("GIF87a") || imageData.startsWith("GIF89a")));
+                
+                if (!isGif) {
                 // Для обычных изображений загружаем из уже полученных данных
                 // Избегаем повторного вызова getImageData() через getImage()
                 image.loadFromData(imageData);
-            }
-            // Для GIF возвращаем пустое изображение - QML должен использовать оригинальный URL
+                }
+                // Для GIF возвращаем пустое изображение - QML должен использовать оригинальный URL
         }
     }
     

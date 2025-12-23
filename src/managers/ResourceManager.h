@@ -11,6 +11,8 @@
 #include <QPointer>
 #include <functional>
 #include <memory>
+#include "../core/interfaces/IResourceManager.h"
+#include "../core/Constants.h"
 
 class ImageManager;
 class ImageProvider;
@@ -27,7 +29,7 @@ class LockManager;
  * - Применение политик ограничения ресурсов
  * - Автоматическую очистку при превышении лимитов
  */
-class ResourceManager : public QObject
+class ResourceManager : public IResourceManager
 {
     Q_OBJECT
     Q_PROPERTY(double memoryUsageMB READ memoryUsageMB NOTIFY memoryUsageChanged)
@@ -42,34 +44,34 @@ public:
     ~ResourceManager() override;
     
     // Мониторинг ресурсов
-    double memoryUsageMB() const;
-    double memoryLimitMB() const;
-    void setMemoryLimitMB(double limitMB);
-    double cpuUsagePercent() const;
-    int cacheSize() const;
-    bool isLowMemory() const;
-    bool isHighCpu() const;
+    double memoryUsageMB() const override;
+    double memoryLimitMB() const override;
+    void setMemoryLimitMB(double limitMB) override;
+    double cpuUsagePercent() const override;
+    int cacheSize() const override;
+    bool isLowMemory() const override;
+    bool isHighCpu() const override;
     
-    // Управление кэшами
+    // Управление кэшами (дополнительные методы, не в интерфейсе)
     void registerImageManager(ImageManager *manager);
     void registerImageProvider(ImageProvider *provider);
     void registerCacheManager(CacheManager *cacheManager);
     void setLockManager(LockManager *lockManager);
     
     // Управление потоками (централизованное)
-    void runInBackground(std::function<void()> task);
-    void setMaxThreadCount(int maxThreads);
-    int maxThreadCount() const;
-    int activeThreadCount() const;
+    void runInBackground(std::function<void()> task) override;
+    void setMaxThreadCount(int maxThreads) override;
+    int maxThreadCount() const override;
+    int activeThreadCount() const override;
     
     // Политики управления ресурсами
-    Q_INVOKABLE void requestMemoryCleanup();
-    Q_INVOKABLE void requestFullCleanup();
-    Q_INVOKABLE void setAggressiveMode(bool enabled);
-    Q_INVOKABLE bool aggressiveMode() const { return m_aggressiveMode; }
+    Q_INVOKABLE void requestMemoryCleanup() override;
+    Q_INVOKABLE void requestFullCleanup() override;
+    Q_INVOKABLE void setAggressiveMode(bool enabled) override;
+    Q_INVOKABLE bool aggressiveMode() const override { return m_aggressiveMode; }
     
     // Статистика
-    Q_INVOKABLE QVariantMap getResourceStats() const;
+    Q_INVOKABLE QVariantMap getResourceStats() const override;
     
 signals:
     void memoryUsageChanged();
@@ -106,18 +108,14 @@ private:
     
     // Метрики
     double m_memoryUsageMB = 0.0;
-    double m_memoryLimitMB = 512.0;  // Лимит по умолчанию: 512 МБ
+    double m_memoryLimitMB = Constants::DEFAULT_MEMORY_LIMIT_MB;  // Лимит по умолчанию
     double m_cpuUsagePercent = 0.0;
     int m_cacheSize = 0;
     bool m_isLowMemory = false;
     bool m_isHighCpu = false;
     bool m_aggressiveMode = false;
     
-    // Пороги для предупреждений
-    static constexpr double MEMORY_WARNING_THRESHOLD = 0.75;  // 75% от лимита
-    static constexpr double MEMORY_CRITICAL_THRESHOLD = 0.90;  // 90% от лимита
-    static constexpr double CPU_WARNING_THRESHOLD = 70.0;     // 70% CPU
-    static constexpr double CPU_CRITICAL_THRESHOLD = 85.0;    // 85% CPU
+    // Константы вынесены в Constants.h
     
     // Зарегистрированные компоненты (QPointer для автоматической проверки валидности)
     QPointer<ImageManager> m_imageManager;

@@ -49,18 +49,30 @@ ApplicationWindow {
     
     // Navigation functions
     function navigateToHome() {
+        if (userActionTracker) {
+            userActionTracker.recordUserAction("Navigate to Home", {"page": "Home", "type": "PageNavigation"})
+        }
         currentPage = 0
     }
     
     function navigateToGallery() {
+        if (userActionTracker) {
+            userActionTracker.recordUserAction("Navigate to Gallery", {"page": "Gallery", "type": "PageNavigation"})
+        }
         currentPage = 1
     }
     
     function navigateToSettings() {
+        if (userActionTracker) {
+            userActionTracker.recordUserAction("Navigate to Settings", {"page": "Settings", "type": "PageNavigation"})
+        }
         currentPage = 2
     }
     
     function navigateToHistory() {
+        if (userActionTracker) {
+            userActionTracker.recordUserAction("Navigate to History", {"page": "History", "type": "PageNavigation"})
+        }
         currentPage = 4
     }
     
@@ -69,6 +81,18 @@ ApplicationWindow {
         selectedImageIndex = index
         previousPage = currentPage  // Remember where we came from
         currentPage = 3
+        
+        // Логировать просмотр изображения
+        if (userActionTracker) {
+            var img = imageModel.getImage(index)
+            userActionTracker.recordUserAction("Image view opened", {
+                "imageId": imageId,
+                "imageIndex": index,
+                "imageUrl": img ? img.url : "",
+                "sourceApi": img ? img.sourceApi : "",
+                "type": "ImageView"
+            })
+        }
     }
     
     function closeViewer() {
@@ -85,6 +109,16 @@ ApplicationWindow {
         imageManager.clearAllImages()
         var nsfwEnabled = nsfw || false
         var enabledProviders = settingsManager.getEnabledProviderIds()
+        
+        // Логировать обновление изображений
+        if (userActionTracker) {
+            userActionTracker.recordUserAction("Images refreshed", {
+                "nsfwEnabled": nsfwEnabled,
+                "providers": enabledProviders.join(","),
+                "type": "ImageRefresh"
+            })
+        }
+        
         apiManager.fetchFromEnabledApis(enabledProviders, 5, nsfwEnabled)
     }
     
@@ -93,6 +127,17 @@ ApplicationWindow {
         if (!apiManager.isLoading) {
             var nsfwEnabled = nsfw || false
             var enabledProviders = settingsManager.getEnabledProviderIds()
+            
+            // Логировать загрузку дополнительных изображений
+            if (userActionTracker) {
+                userActionTracker.recordUserAction("More images loaded", {
+                    "nsfwEnabled": nsfwEnabled,
+                    "providers": enabledProviders.join(","),
+                    "currentCount": imageModel.count,
+                    "type": "ImageLoadMore"
+                })
+            }
+            
             apiManager.fetchFromEnabledApis(enabledProviders, 3, nsfwEnabled)
         }
     }
@@ -444,7 +489,24 @@ ApplicationWindow {
                     themeRef: theme
                     apiManagerRef: apiManager
                     onImageClicked: function(imageId, index) {
-                        imageManager.addToHistory(imageId)
+                        // Логировать клик по изображению в галерее
+                        if (userActionTracker) {
+                            var img = imageModel.getImage(index)
+                            userActionTracker.recordUserAction("Image clicked in gallery", {
+                                "imageId": imageId,
+                                "imageIndex": index,
+                                "imageUrl": img ? img.url : "",
+                                "sourceApi": img ? img.sourceApi : "",
+                                "type": "ImageClick"
+                            })
+                            // Логировать добавление в историю
+                            userActionTracker.recordUserAction("Image added to history", {
+                                "imageId": imageId,
+                                "imageIndex": index,
+                                "type": "HistoryAdd"
+                            })
+                        }
+                        historyManager.addToHistory(imageId)
                         root.openViewer(imageId, index)
                     }
                     onLoadMoreRequested: function(nsfw) { loadMoreImages(nsfw) }
@@ -468,6 +530,20 @@ ApplicationWindow {
                             var img = imageModel.getImage(newIndex)
                             root.selectedImageId = img.id
                             root.selectedImageIndex = newIndex
+                            
+                            // Логировать навигацию между изображениями
+                            if (userActionTracker) {
+                                var direction = newIndex > root.selectedImageIndex ? "next" : "prev"
+                                userActionTracker.recordUserAction("Image navigation in viewer", {
+                                    "imageId": img.id,
+                                    "imageIndex": newIndex,
+                                    "previousIndex": root.selectedImageIndex,
+                                    "direction": direction,
+                                    "imageUrl": img ? img.url : "",
+                                    "sourceApi": img ? img.sourceApi : "",
+                                    "type": "ImageNavigation"
+                                })
+                            }
                         }
                     }
                     onLoadMoreRequested: function(nsfw) { 
@@ -517,7 +593,15 @@ ApplicationWindow {
                     id: historyPage
                     themeRef: theme
                     onImageClicked: function(imageId, index) {
-                        imageManager.addToHistory(imageId)
+                        // Логировать добавление в историю (если еще не добавлено)
+                        if (userActionTracker) {
+                            userActionTracker.recordUserAction("Image added to history from history page", {
+                                "imageId": imageId,
+                                "imageIndex": index,
+                                "type": "HistoryAdd"
+                            })
+                        }
+                        historyManager.addToHistory(imageId)
                         root.openViewer(imageId, index)
                     }
                 }
@@ -694,6 +778,11 @@ ApplicationWindow {
         repeat: true
         running: settingsManager.autoScanTags
         onTriggered: {
+            if (userActionTracker) {
+                userActionTracker.recordUserAction("Auto scan tags triggered", {
+                    "type": "ApiRequest"
+                })
+            }
             scanAllApiTags()
         }
     }

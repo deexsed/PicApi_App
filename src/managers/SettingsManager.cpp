@@ -1,12 +1,14 @@
 #include "SettingsManager.h"
 #include "../providers/ApiProvider.h"
+#include "../core/Constants.h"
+#include "../core/Logger.h"
 #include <QUuid>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
 
 SettingsManager::SettingsManager(QObject *parent)
-    : QObject(parent)
+    : ISettingsManager(parent)
     , m_settings(std::make_unique<QSettings>())
 {
     initializeProviderSettings();
@@ -43,6 +45,11 @@ void SettingsManager::setProviderEnabled(const QString &providerId, bool enabled
         m_settings->setValue(key, enabled);
         emit providerSettingsChanged();
     }
+}
+
+QStringList SettingsManager::getEnabledProviders() const
+{
+    return getEnabledProviderIds();
 }
 
 QStringList SettingsManager::getEnabledProviderIds() const
@@ -108,7 +115,7 @@ void SettingsManager::setAutoRefresh(bool enabled)
 
 int SettingsManager::refreshInterval() const
 {
-    return m_settings->value("general/refreshInterval", 60).toInt();
+    return m_settings->value("general/refreshInterval", Constants::DEFAULT_REFRESH_INTERVAL_SEC).toInt();
 }
 
 void SettingsManager::setRefreshInterval(int seconds)
@@ -193,7 +200,7 @@ void SettingsManager::setSlideshowEnabled(bool enabled)
 
 int SettingsManager::slideshowInterval() const
 {
-    return m_settings->value("ui/slideshowInterval", 5).toInt();
+    return m_settings->value("ui/slideshowInterval", Constants::DEFAULT_SLIDESHOW_INTERVAL_SEC).toInt();
 }
 
 void SettingsManager::setSlideshowInterval(int seconds)
@@ -221,14 +228,14 @@ void SettingsManager::setAutoScanTags(bool enabled)
 
 int SettingsManager::autoScanTagsInterval() const
 {
-    // По умолчанию 24 часа, минимум 6 часов
-    return m_settings->value("tags/autoScanInterval", 24).toInt();
+    // По умолчанию DEFAULT_AUTO_SCAN_TAGS_INTERVAL_HOURS, минимум MIN_AUTO_SCAN_TAGS_INTERVAL_HOURS
+    return m_settings->value("tags/autoScanInterval", Constants::DEFAULT_AUTO_SCAN_TAGS_INTERVAL_HOURS).toInt();
 }
 
 void SettingsManager::setAutoScanTagsInterval(int hours)
 {
-    // Минимум 6 часов чтобы избежать блокировок
-    int safeHours = qMax(6, hours);
+    // Минимум MIN_AUTO_SCAN_TAGS_INTERVAL_HOURS чтобы избежать блокировок
+    int safeHours = qMax(Constants::MIN_AUTO_SCAN_TAGS_INTERVAL_HOURS, hours);
     if (autoScanTagsInterval() != safeHours) {
         m_settings->setValue("tags/autoScanInterval", safeHours);
         emit autoScanTagsIntervalChanged();
@@ -269,35 +276,50 @@ QVariantList SettingsManager::customApis() const
     return result;
 }
 
-void SettingsManager::addApi(const QString &name, const QString &url)
+void SettingsManager::addCustomApi(const QVariantMap &api)
 {
-    QString id = generateApiId();
+    QVariantMap newApi = api;
+    if (!newApi.contains("id") || newApi["id"].toString().isEmpty()) {
+        newApi["id"] = generateApiId();
+    }
+    if (!newApi.contains("enabled")) {
+        newApi["enabled"] = true;
+    }
+    if (!newApi.contains("isNsfw")) {
+        newApi["isNsfw"] = false;
+    }
     
     QVariantList apis = customApis();
-    QVariantMap api;
-    api["id"] = id;
-    api["name"] = name;
-    api["url"] = url;
-    api["enabled"] = true;
-    api["isNsfw"] = false;
-    apis.append(api);
-    
+    apis.append(newApi);
     saveCustomApis(apis);
     
     emit customApisChanged();
-    emit apiAdded(id);
+    emit apiAdded(newApi["id"].toString());
 }
 
-void SettingsManager::updateApi(const QString &id, const QString &name, const QString &url)
+void SettingsManager::addApi(const QString &name, const QString &url)
+{
+    QVariantMap api;
+    api["name"] = name;
+    api["url"] = url;
+    addCustomApi(api);
+}
+
+void SettingsManager::updateCustomApi(const QString &id, const QVariantMap &api)
 {
     QVariantList apis = customApis();
     
     for (int i = 0; i < apis.size(); ++i) {
-        QVariantMap api = apis[i].toMap();
-        if (api["id"].toString() == id) {
-            api["name"] = name;
-            api["url"] = url;
-            apis[i] = api;
+        QVariantMap existingApi = apis[i].toMap();
+        if (existingApi["id"].toString() == id) {
+            // Обновляем существующие поля
+            QVariantMap updatedApi = existingApi;
+            for (auto it = api.begin(); it != api.end(); ++it) {
+                if (it.key() != "id") {  // Не обновляем ID
+                    updatedApi[it.key()] = it.value();
+                }
+            }
+            apis[i] = updatedApi;
             break;
         }
     }
@@ -308,7 +330,15 @@ void SettingsManager::updateApi(const QString &id, const QString &name, const QS
     emit apiUpdated(id);
 }
 
-void SettingsManager::removeApi(const QString &id)
+void SettingsManager::updateApi(const QString &id, const QString &name, const QString &url)
+{
+    QVariantMap api;
+    api["name"] = name;
+    api["url"] = url;
+    updateCustomApi(id, api);
+}
+
+void SettingsManager::removeCustomApi(const QString &id)
 {
     QVariantList apis = customApis();
     
@@ -324,6 +354,11 @@ void SettingsManager::removeApi(const QString &id)
     
     emit customApisChanged();
     emit apiRemoved(id);
+}
+
+void SettingsManager::removeApi(const QString &id)
+{
+    removeCustomApi(id);
 }
 
 void SettingsManager::setApiEnabled(const QString &id, bool enabled)
@@ -350,6 +385,19 @@ void SettingsManager::setApiEnabled(const QString &id, bool enabled)
     emit customApisChanged();
 }
 
+QVariantMap SettingsManager::getCustomApi(const QString &id) const
+{
+    QVariantList apis = customApis();
+    for (const QVariant &api : apis) {
+        QVariantMap a = api.toMap();
+        if (a["id"].toString() == id) {
+            return a;
+        }
+    }
+    
+    return QVariantMap();
+}
+
 QVariantMap SettingsManager::getApi(const QString &id) const
 {
     // Сначала проверяем встроенные провайдеры
@@ -365,15 +413,7 @@ QVariantMap SettingsManager::getApi(const QString &id) const
     }
     
     // Проверяем кастомные API
-    QVariantList apis = customApis();
-    for (const QVariant &api : apis) {
-        QVariantMap a = api.toMap();
-        if (a["id"].toString() == id) {
-            return a;
-        }
-    }
-    
-    return QVariantMap();
+    return getCustomApi(id);
 }
 
 QStringList SettingsManager::getEnabledApiIds() const

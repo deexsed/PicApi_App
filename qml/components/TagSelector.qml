@@ -82,6 +82,11 @@ Rectangle {
                 HoverHandler { id: clearHover }
                 TapHandler {
                     onTapped: {
+                        if (userActionTracker) {
+                            userActionTracker.recordUserAction("Filters cleared", {
+                                "type": "FilterChange"
+                            })
+                        }
                         root.selectedTag = ""
                         root.selectedApi = ""
                         root.tagSelected("")

@@ -41,27 +41,70 @@ Item {
     
     // Keyboard navigation
     focus: true
-    Keys.onLeftPressed: navigatePrev()
-    Keys.onRightPressed: navigateNext()
-    Keys.onEscapePressed: closeRequested()
+    Keys.onLeftPressed: {
+        if (userActionTracker) {
+            userActionTracker.recordUserAction("Keyboard navigation: previous image", {
+                "imageId": root.imageId,
+                "imageIndex": root.imageIndex,
+                "key": "Left",
+                "type": "ImageNavigation"
+            })
+        }
+        navigatePrev()
+    }
+    Keys.onRightPressed: {
+        if (userActionTracker) {
+            userActionTracker.recordUserAction("Keyboard navigation: next image", {
+                "imageId": root.imageId,
+                "imageIndex": root.imageIndex,
+                "key": "Right",
+                "type": "ImageNavigation"
+            })
+        }
+        navigateNext()
+    }
+    Keys.onEscapePressed: {
+        if (userActionTracker) {
+            userActionTracker.recordUserAction("Keyboard navigation: close viewer", {
+                "imageId": root.imageId,
+                "imageIndex": root.imageIndex,
+                "key": "Escape",
+                "type": "ViewerClose"
+            })
+        }
+        closeRequested()
+    }
     Keys.onSpacePressed: {
         if (imageInfo && imageInfo.isGif) {
-            animatedMainImage.playing = !animatedMainImage.playing
+            var newValue = !animatedMainImage.playing
+            if (userActionTracker) {
+                userActionTracker.recordUserAction("Keyboard navigation: GIF play/pause", {
+                    "imageId": root.imageId,
+                    "imageIndex": root.imageIndex,
+                    "key": "Space",
+                    "playing": newValue,
+                    "type": "ImageView"
+                })
+            }
+            animatedMainImage.playing = newValue
         }
     }
     
     function navigatePrev() {
+        var newIndex
         if (imageIndex > 0) {
-            navigateImage(imageIndex - 1)
+            newIndex = imageIndex - 1
         } else {
             // Бесконечный скроллинг - переход к последнему изображению
-            navigateImage(imageModel.count - 1)
+            newIndex = imageModel.count - 1
         }
+        navigateImage(newIndex)
     }
     
     function navigateNext() {
+        var newIndex
         if (imageIndex < imageModel.count - 1) {
-            navigateImage(imageIndex + 1)
+            newIndex = imageIndex + 1
             
             // Предзагрузка: если осталось 3 или меньше изображений до конца
             if (imageIndex + 1 >= imageModel.count - 3 && !apiManager.isLoading) {
@@ -75,7 +118,9 @@ Item {
             root.loadMoreRequested(nsfwEnabled)
             // После загрузки новых изображений автоматически перейдем к следующему
             // (это произойдет через Connections в Main.qml)
+            return
         }
+        navigateImage(newIndex)
     }
     
     // Slideshow timer
@@ -129,7 +174,11 @@ Item {
                 root._imageInfoUpdateCounter++
             }
         }
-        
+    }
+    
+    // Обновление imageInfo при изменении избранного
+    Connections {
+        target: favoriteManager
         function onFavoriteToggled(imageId, isFavorite) {
             if (imageId === root.imageId) {
                 root._imageInfoUpdateCounter++
@@ -146,6 +195,17 @@ Item {
             var ext = root.imageInfo && root.imageInfo.isGif ? ".gif" : ".png"
             var filename = root.imageId + ext
             var fullPath = folder + "/" + filename
+            // Логировать сохранение изображения
+            if (userActionTracker) {
+                userActionTracker.recordUserAction("Image saved to file", {
+                    "imageId": root.imageId,
+                    "imageIndex": root.imageIndex,
+                    "filePath": fullPath,
+                    "imageUrl": root.imageInfo ? root.imageInfo.url : "",
+                    "sourceApi": root.imageInfo ? root.imageInfo.sourceApi : "",
+                    "type": "ImageSave"
+                })
+            }
             imageManager.saveImageToFile(root.imageId, fullPath)
         }
     }
@@ -206,7 +266,21 @@ Item {
                     border.color: themeRef.accent
                     
                     HoverHandler { id: closeHover }
-                    TapHandler { onTapped: root.closeRequested() }
+                    TapHandler { 
+                        onTapped: {
+                            // Логировать закрытие просмотрщика
+                            if (userActionTracker) {
+                                userActionTracker.recordUserAction("Viewer closed", {
+                                    "imageId": root.imageId,
+                                    "imageIndex": root.imageIndex,
+                                    "imageUrl": root.imageInfo ? root.imageInfo.url : "",
+                                    "sourceApi": root.imageInfo ? root.imageInfo.sourceApi : "",
+                                    "type": "ViewerClose"
+                                })
+                            }
+                            root.closeRequested()
+                        }
+                    }
                     
                     Icon {
                         anchors.centerIn: parent
@@ -347,7 +421,24 @@ Item {
                         border.color: root.imageInfo && root.imageInfo.isFavorite ? themeRef.ruby : themeRef.border
                         
                         HoverHandler { id: favViewHover }
-                        TapHandler { onTapped: imageManager.toggleFavorite(root.imageId) }
+                        TapHandler { 
+                            onTapped: {
+                                var isFavorite = root.imageInfo && root.imageInfo.isFavorite
+                                favoriteManager.toggleFavorite(root.imageId)
+                                // Логировать изменение избранного
+                                if (userActionTracker) {
+                                    userActionTracker.recordUserAction("Favorite toggled in viewer", {
+                                        "imageId": root.imageId,
+                                        "imageIndex": root.imageIndex,
+                                        "wasFavorite": isFavorite,
+                                        "isFavorite": !isFavorite,
+                                        "imageUrl": root.imageInfo ? root.imageInfo.url : "",
+                                        "sourceApi": root.imageInfo ? root.imageInfo.sourceApi : "",
+                                        "type": "FavoriteToggle"
+                                    })
+                                }
+                            }
+                        }
                         
                         Icon {
                             anchors.centerIn: parent
@@ -379,7 +470,21 @@ Item {
                         border.color: downloadViewHover.hovered ? themeRef.accent : themeRef.border
                         
                         HoverHandler { id: downloadViewHover }
-                        TapHandler { onTapped: saveDialog.open() }
+                        TapHandler { 
+                            onTapped: {
+                                // Логировать попытку сохранения
+                                if (userActionTracker) {
+                                    userActionTracker.recordUserAction("Save image dialog opened", {
+                                        "imageId": root.imageId,
+                                        "imageIndex": root.imageIndex,
+                                        "imageUrl": root.imageInfo ? root.imageInfo.url : "",
+                                        "sourceApi": root.imageInfo ? root.imageInfo.sourceApi : "",
+                                        "type": "ImageSave"
+                                    })
+                                }
+                                saveDialog.open()
+                            }
+                        }
                         
                         Icon {
                             anchors.centerIn: parent
@@ -417,6 +522,16 @@ Item {
                         TapHandler { 
                             onTapped: {
                                 if (root.imageInfo && root.imageInfo.url) {
+                                    // Логировать открытие в браузере
+                                    if (userActionTracker) {
+                                        userActionTracker.recordUserAction("Image opened in browser", {
+                                            "imageId": root.imageId,
+                                            "imageIndex": root.imageIndex,
+                                            "imageUrl": root.imageInfo.url,
+                                            "sourceApi": root.imageInfo.sourceApi,
+                                            "type": "ImageOpenExternal"
+                                        })
+                                    }
                                     Qt.openUrlExternally(root.imageInfo.url)
                                 }
                             }
@@ -457,7 +572,16 @@ Item {
                         
                         HoverHandler { id: slideshowHover }
                         TapHandler { 
-                            onTapped: settingsManager.slideshowEnabled = !settingsManager.slideshowEnabled
+                            onTapped: {
+                                var newValue = !settingsManager.slideshowEnabled
+                                if (userActionTracker) {
+                                    userActionTracker.recordUserAction("Slideshow toggled in viewer", {
+                                        "enabled": newValue,
+                                        "type": "SettingsChange"
+                                    })
+                                }
+                                settingsManager.slideshowEnabled = newValue
+                            }
                         }
                         
                         Icon {
@@ -698,7 +822,17 @@ Item {
                             
                             TapHandler {
                                 onDoubleTapped: animatedMainImage.scale = animatedMainImage.scale > 1 ? 1 : 2
-                                onTapped: animatedMainImage.playing = !animatedMainImage.playing
+                                onTapped: {
+                                    var newValue = !animatedMainImage.playing
+                                    if (userActionTracker) {
+                                        userActionTracker.recordUserAction("GIF play/pause toggled", {
+                                            "imageId": root.imageId,
+                                            "playing": newValue,
+                                            "type": "ImageView"
+                                        })
+                                    }
+                                    animatedMainImage.playing = newValue
+                                }
                             }
                             
                             PinchHandler {

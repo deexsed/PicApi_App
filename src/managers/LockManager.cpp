@@ -1,5 +1,5 @@
 #include "LockManager.h"
-#include <QDebug>
+#include "../core/Logger.h"
 #include <QDateTime>
 #include <QMutexLocker>
 #include <QThread>
@@ -7,7 +7,7 @@
 #include <algorithm>
 
 LockManager::LockManager(QObject *parent)
-    : QObject(parent)
+    : ILockManager(parent)
 {
 }
 
@@ -373,7 +373,7 @@ bool LockManager::deadlockDetected() const
         const LockInfo &lockInfo = pair.second;
         if (lockInfo.lastLockTime > 0) {
             qint64 lockAge = currentTime - lockInfo.lastLockTime;
-            if (lockAge > DEADLOCK_TIMEOUT_MS) {
+            if (lockAge > Constants::DEADLOCK_TIMEOUT_MS) {
                 return true;
             }
         }
@@ -446,17 +446,23 @@ void LockManager::checkDeadlock(const QString &resourceName)
     // Проверить, не заблокирован ли ресурс слишком долго
     if (info.lastLockTime > 0) {
         qint64 lockAge = currentTime - info.lastLockTime;
-        if (lockAge > DEADLOCK_TIMEOUT_MS) {
-            emit deadlockWarning(QString("Возможный deadlock на ресурсе '%1': блокировка удерживается %2 мс")
-                                  .arg(resourceName)
-                                  .arg(lockAge));
+        if (lockAge > Constants::DEADLOCK_TIMEOUT_MS) {
+            QString msg = QString("Possible deadlock detected for resource '%1': lock held for %2 ms")
+                          .arg(resourceName)
+                          .arg(lockAge);
+            LOG_CRITICAL(Logger::CATEGORY_LOCK, msg);
+            emit deadlockWarning(msg);
         }
     }
     
     // Проверить общее количество блокировок
     int totalLocks = activeLocks();
-    if (totalLocks > MAX_LOCK_COUNT) {
-        emit deadlockWarning(QString("Превышено максимальное количество блокировок: %1").arg(totalLocks));
+    if (totalLocks > Constants::MAX_LOCK_COUNT) {
+        QString msg = QString("Too many active locks: %1 (max: %2)")
+                      .arg(totalLocks)
+                      .arg(Constants::MAX_LOCK_COUNT);
+        LOG_WARNING(Logger::CATEGORY_LOCK, msg);
+        emit deadlockWarning(msg);
     }
 }
 
@@ -469,7 +475,7 @@ int LockManager::getResourcePriority(const QString &resourceName) const
         return 1;  // Кэш - высокий приоритет
     }
     if (resourceName.contains("image", Qt::CaseInsensitive)) {
-        return 2;  // Изображения - средний приоритет
+        return Constants::IMAGE_LOCK_PRIORITY;
     }
     if (resourceName.contains("api", Qt::CaseInsensitive)) {
         return 3;  // API - низкий приоритет
@@ -478,7 +484,7 @@ int LockManager::getResourcePriority(const QString &resourceName) const
         return 0;  // Ресурсы - самый высокий приоритет
     }
     
-    return 10;  // По умолчанию - низкий приоритет
+    return Constants::DEFAULT_LOCK_PRIORITY;
 }
 
 QStringList LockManager::getLockOrder() const

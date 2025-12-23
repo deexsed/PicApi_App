@@ -12,6 +12,8 @@
 #include <QPointer>
 #include <memory>
 #include "../providers/ApiProvider.h"
+#include "../core/interfaces/IApiManager.h"
+#include "../core/Constants.h"
 
 /**
  * Информация об изображении
@@ -47,7 +49,7 @@ public:
  */
 class ResourceManager;
 
-class ApiManager : public QObject
+class ApiManager : public IApiManager
 {
     Q_OBJECT
     Q_PROPERTY(bool isLoading READ isLoading NOTIFY isLoadingChanged)
@@ -56,116 +58,160 @@ class ApiManager : public QObject
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     
 public:
+    /**
+     * @brief Конструктор менеджера API
+     * @param parent Родительский объект
+     */
     explicit ApiManager(QObject *parent = nullptr);
     ~ApiManager() override = default;
     
-    // Установить ResourceManager для асинхронных операций
+    /**
+     * @brief Установить ResourceManager для асинхронных операций
+     * @param resourceManager Указатель на ResourceManager
+     */
     void setResourceManager(ResourceManager *resourceManager);
     
-    bool isLoading() const { return m_isLoading; }
-    QString currentApi() const { return m_currentApi; }
-    QString currentTag() const { return m_currentTag; }
-    QString errorMessage() const { return m_errorMessage; }
+    // Реализация интерфейса IApiManager
+    bool isLoading() const override { return m_isLoading; }
+    QString currentApi() const override { return m_currentApi; }
+    QString currentTag() const override { return m_currentTag; }
+    QString errorMessage() const override { return m_errorMessage; }
     
-    void setCurrentApi(const QString &api);
-    void setCurrentTag(const QString &tag);
+    void setCurrentApi(const QString &api) override;
+    void setCurrentTag(const QString &tag) override;
     
     // ========== Основные методы API ==========
     
     /**
-     * Получить изображение из указанного API
+     * @brief Получить изображение из указанного API
+     * @param apiId ID провайдера API
+     * @param category Категория/тег для запроса (опционально)
+     * @param nsfw Включить NSFW контент
+     * @note Результат приходит через сигнал imageReceived()
      */
-    Q_INVOKABLE void fetchImage(const QString &apiId, const QString &category = QString(), bool nsfw = false);
+    Q_INVOKABLE void fetchImage(const QString &apiId, const QString &category = QString(), bool nsfw = false) override;
     
     /**
-     * Получить несколько изображений из указанного API
+     * @brief Получить несколько изображений из указанного API
+     * @param apiId ID провайдера API
+     * @param count Количество изображений для загрузки
+     * @param category Категория/тег для запроса (опционально)
+     * @param nsfw Включить NSFW контент
+     * @note Результаты приходят через сигнал imageReceived()
      */
-    Q_INVOKABLE void fetchImages(const QString &apiId, int count = 10, const QString &category = QString(), bool nsfw = false);
+    Q_INVOKABLE void fetchImages(const QString &apiId, int count = Constants::DEFAULT_FETCH_IMAGES_COUNT, const QString &category = QString(), bool nsfw = false) override;
     
     /**
-     * Получить изображения из всех включенных API
+     * @brief Получить изображения из всех включенных API
+     * @param enabledApis Список ID включенных провайдеров
+     * @param countPerApi Количество изображений на каждый API
+     * @param nsfw Включить NSFW контент
+     * @note Результаты приходят через сигнал imageReceived()
      */
-    Q_INVOKABLE void fetchFromEnabledApis(const QStringList &enabledApis, int countPerApi = 5, bool nsfw = false);
+    Q_INVOKABLE void fetchFromEnabledApis(const QStringList &enabledApis, int countPerApi = Constants::DEFAULT_FETCH_PER_API_COUNT, bool nsfw = false) override;
     
     /**
-     * Отменить все запросы
+     * @brief Отменить все активные запросы
      */
-    Q_INVOKABLE void cancelAllRequests();
+    Q_INVOKABLE void cancelAllRequests() override;
     
     // ========== Информация о провайдерах ==========
     
     /**
-     * Получить список всех доступных провайдеров
+     * @brief Получить список всех доступных провайдеров
+     * @return Список провайдеров с их метаданными
      */
-    Q_INVOKABLE QVariantList getAvailableProviders() const;
+    Q_INVOKABLE QVariantList getAvailableProviders() const override;
     
     /**
-     * Получить категории/теги для указанного API
+     * @brief Получить категории/теги для указанного API
+     * @param apiId ID провайдера API
+     * @return Список доступных категорий/тегов
      */
-    Q_INVOKABLE QStringList getCategories(const QString &apiId) const;
+    Q_INVOKABLE QStringList getCategories(const QString &apiId) const override;
     
     /**
-     * Загрузить теги с API (если поддерживается)
-     * Результат приходит через сигнал tagsReceived
+     * @brief Загрузить теги с API (если поддерживается)
+     * @param apiId ID провайдера API
+     * @note Результат приходит через сигнал tagsReceived()
      */
-    Q_INVOKABLE void fetchTags(const QString &apiId);
+    Q_INVOKABLE void fetchTags(const QString &apiId) override;
     
     /**
-     * Проверить, поддерживает ли API загрузку тегов
+     * @brief Проверить, поддерживает ли API загрузку тегов
+     * @param apiId ID провайдера API
+     * @return true если API поддерживает загрузку тегов
      */
-    Q_INVOKABLE bool supportsTagsFetch(const QString &apiId) const;
+    Q_INVOKABLE bool supportsTagsFetch(const QString &apiId) const override;
     
     /**
-     * Автоматический поиск тегов по базовому URL
-     * Пробует стандартные эндпоинты: /tags, /endpoints, /categories и т.д.
-     * Результат приходит через сигнал tagsDiscovered
+     * @brief Автоматический поиск тегов по базовому URL
+     * @param baseUrl Базовый URL API для поиска
+     * @note Пробует стандартные эндпоинты: /tags, /endpoints, /categories и т.д.
+     * @note Результат приходит через сигнал tagsDiscovered()
      */
-    Q_INVOKABLE void discoverTags(const QString &baseUrl);
+    Q_INVOKABLE void discoverTags(const QString &baseUrl) override;
     
     /**
-     * Отменить поиск тегов
+     * @brief Отменить поиск тегов
      */
-    Q_INVOKABLE void cancelTagsDiscovery();
+    Q_INVOKABLE void cancelTagsDiscovery() override;
     
     /**
-     * Получить информацию о провайдере
+     * @brief Получить информацию о провайдере
+     * @param apiId ID провайдера API
+     * @return Карта с метаданными провайдера
      */
     Q_INVOKABLE QVariantMap getProviderInfo(const QString &apiId) const;
     
     // ========== Управление API ключами ==========
     
     /**
-     * Получить API ключ для указанного провайдера
+     * @brief Получить API ключ для указанного провайдера
+     * @param apiId ID провайдера API
+     * @return API ключ или пустая строка
      */
     Q_INVOKABLE QString getApiKey(const QString &apiId) const;
     
     /**
-     * Установить API ключ для указанного провайдера
+     * @brief Установить API ключ для указанного провайдера
+     * @param apiId ID провайдера API
+     * @param apiKey API ключ для установки
      */
     Q_INVOKABLE void setApiKey(const QString &apiId, const QString &apiKey);
     
     /**
-     * Получить username для BasicAuth
+     * @brief Получить username для BasicAuth
+     * @param apiId ID провайдера API
+     * @return Username или пустая строка
      */
     Q_INVOKABLE QString getUsername(const QString &apiId) const;
     
     /**
-     * Установить username для BasicAuth
+     * @brief Установить username для BasicAuth
+     * @param apiId ID провайдера API
+     * @param username Username для установки
      */
     Q_INVOKABLE void setUsername(const QString &apiId, const QString &username);
     
     /**
-     * Получить password для BasicAuth
+     * @brief Получить password для BasicAuth
+     * @param apiId ID провайдера API
+     * @return Password или пустая строка
      */
     Q_INVOKABLE QString getPassword(const QString &apiId) const;
     
     /**
-     * Установить password для BasicAuth
+     * @brief Установить password для BasicAuth
+     * @param apiId ID провайдера API
+     * @param password Password для установки
      */
     Q_INVOKABLE void setPassword(const QString &apiId, const QString &password);
     
     /**
-     * Проверить, есть ли валидные credentials для API
+     * @brief Проверить, есть ли валидные credentials для API
+     * @param apiId ID провайдера API
+     * @return true если есть валидные credentials
      */
     Q_INVOKABLE bool hasValidCredentials(const QString &apiId) const;
     
@@ -284,7 +330,7 @@ private:
         RequestType type;
     };
     QList<QueuedRequest> m_requestQueue;
-    static constexpr int MAX_CONCURRENT_REQUESTS = 10;  // Максимум параллельных запросов
+    // Константы вынесены в Constants.h
     bool m_processingQueue = false;  // Защита от рекурсивных вызовов processRequestQueue
     
     /**

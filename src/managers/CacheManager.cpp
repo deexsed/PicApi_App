@@ -1,6 +1,8 @@
 #include "CacheManager.h"
 #include "LockManager.h"
 #include "ResourceManager.h"
+#include "../core/Logger.h"
+#include "../core/Profiler.h"
 #include <QStandardPaths>
 #include <QDir>
 #include <QFile>
@@ -17,14 +19,13 @@
 #include <QDateTime>
 #include <algorithm>
 #include <QList>
-#include <QFuture>
 #include <functional>
 #include <QTimer>
 #include <QCryptographicHash>
 
 CacheManager::CacheManager(QObject *parent)
-    : QObject(parent)
-    , m_memoryCache(MAX_MEMORY_CACHE_ITEMS)
+    : ICacheManager(parent)
+    , m_memoryCache(Constants::MAX_MEMORY_CACHE_ITEMS)
 {
     // Инициализировать путь к базе данных
     QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
@@ -72,7 +73,8 @@ bool CacheManager::ensureDatabaseInitialized() const
     DatabaseConnectionGuard guard(m_database, m_connectionName);
     
     if (!guard.open()) {
-        qWarning() << "Failed to open cache database:" << m_database.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_DATABASE, 
+            QString("Failed to open cache database: %1").arg(m_database.lastError().text()));
         guard.setShouldClose(true);  // Закрыть при ошибке
         return false;
     }
@@ -91,7 +93,8 @@ bool CacheManager::ensureDatabaseInitialized() const
     ).arg(TABLE_IMAGES);
     
     if (!query.exec(createImagesTable)) {
-        qWarning() << "Failed to create images table:" << query.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_DATABASE, 
+            QString("Failed to create images table: %1").arg(query.lastError().text()));
         guard.setShouldClose(true);  // Закрыть при ошибке
         return false;
     }
@@ -107,7 +110,8 @@ bool CacheManager::ensureDatabaseInitialized() const
     ).arg(TABLE_THUMBNAILS);
     
     if (!query.exec(createThumbnailsTable)) {
-        qWarning() << "Failed to create thumbnails table:" << query.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_DATABASE, 
+            QString("Failed to create thumbnails table: %1").arg(query.lastError().text()));
         guard.setShouldClose(true);  // Закрыть при ошибке
         return false;
     }
@@ -124,7 +128,8 @@ bool CacheManager::ensureDatabaseInitialized() const
     ).arg(TABLE_TEMPORARY);
     
     if (!query.exec(createTemporaryTable)) {
-        qWarning() << "Failed to create temporary table:" << query.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_DATABASE, 
+            QString("Failed to create temporary table: %1").arg(query.lastError().text()));
         guard.setShouldClose(true);  // Закрыть при ошибке
         return false;
     }
@@ -153,7 +158,7 @@ void CacheManager::closeDatabase()
     if (!m_connectionName.isEmpty()) {
         // Проверить, что соединение действительно существует перед удалением
         if (QSqlDatabase::contains(m_connectionName)) {
-            QSqlDatabase::removeDatabase(m_connectionName);
+        QSqlDatabase::removeDatabase(m_connectionName);
         }
         m_connectionName.clear();
     }
@@ -169,10 +174,17 @@ QByteArray CacheManager::compressData(const QByteArray &data) const
     }
     
     // Использовать встроенную функцию Qt для сжатия (использует zlib)
-    QByteArray compressed = qCompress(data, 9);  // Уровень сжатия 9 (максимальный)
+    QByteArray compressed;
+    {
+        // Профилирование только для больших данных (чтобы не засорять логи)
+        if (data.size() > 100 * 1024) {  // > 100 KB
+            PROFILE_OPERATION(QString("Compress large data: %1 KB").arg(data.size() / 1024), Logger::CATEGORY_CACHE);
+        }
+        compressed = qCompress(data, Constants::ZLIB_COMPRESSION_LEVEL);
+    }
     
     if (compressed.isEmpty()) {
-        qWarning() << "Compression failed";
+        LOG_WARNING(Logger::CATEGORY_CACHE, "Compression failed");
         return data;  // Вернуть несжатые данные при ошибке
     }
     
@@ -186,10 +198,17 @@ QByteArray CacheManager::decompressData(const QByteArray &compressedData) const
     }
     
     // Использовать встроенную функцию Qt для распаковки (использует zlib)
-    QByteArray decompressed = qUncompress(compressedData);
+    QByteArray decompressed;
+    {
+        // Профилирование только для больших данных
+        if (compressedData.size() > 100 * 1024) {  // > 100 KB
+            PROFILE_OPERATION(QString("Decompress large data: %1 KB").arg(compressedData.size() / 1024), Logger::CATEGORY_CACHE);
+        }
+        decompressed = qUncompress(compressedData);
+    }
     
     if (decompressed.isEmpty()) {
-        qWarning() << "Decompression failed";
+        LOG_WARNING(Logger::CATEGORY_CACHE, "Decompression failed");
         return QByteArray();
     }
     
@@ -198,18 +217,25 @@ QByteArray CacheManager::decompressData(const QByteArray &compressedData) const
 
 bool CacheManager::saveToDatabase(const QString &tableName, const QString &imageId, const QByteArray &data)
 {
+    PROFILE_OPERATION(QString("Save to database: %1/%2").arg(tableName, imageId), Logger::CATEGORY_DATABASE);
+    
     if (!ensureDatabaseInitialized()) {
         return false;
     }
     
     // Валидация имени таблицы для защиты от SQL Injection
     if (!isValidTableName(tableName)) {
-        qWarning() << "Invalid table name:" << tableName;
+        LOG_WARNING(Logger::CATEGORY_DATABASE, 
+            QString("Invalid table name: %1").arg(tableName));
         return false;
     }
     
     // Сжать данные вне блокировки (это может быть долго)
-    QByteArray compressedData = compressData(data);
+    QByteArray compressedData;
+    {
+        PROFILE_OPERATION(QString("Compress data: %1").arg(imageId), Logger::CATEGORY_CACHE);
+        compressedData = compressData(data);
+    }
     
     QMutexLocker locker(getMutex());
     
@@ -224,15 +250,21 @@ bool CacheManager::saveToDatabase(const QString &tableName, const QString &image
     query.addBindValue(QDateTime::currentSecsSinceEpoch());
     
     if (!query.exec()) {
-        qWarning() << "Failed to save to database:" << query.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_DATABASE, 
+            QString("Failed to save to database: %1").arg(query.lastError().text()));
         return false;
     }
+    
+    LOG_DEBUG(Logger::CATEGORY_DATABASE, 
+        QString("Successfully saved to database: table=%1, id=%2, size=%3 bytes").arg(tableName, imageId).arg(compressedData.size()));
     
     return true;
 }
 
 bool CacheManager::saveBatchToDatabase(const QList<BatchItem> &items)
 {
+    PROFILE_OPERATION_INFO(QString("Batch save to database: %1 items").arg(items.size()), Logger::CATEGORY_DATABASE);
+    
     if (items.isEmpty()) {
         return true;
     }
@@ -244,7 +276,8 @@ bool CacheManager::saveBatchToDatabase(const QList<BatchItem> &items)
     // Валидация всех имен таблиц перед началом транзакции
     for (const BatchItem &item : items) {
         if (!isValidTableName(item.tableName)) {
-            qWarning() << "Invalid table name in batch:" << item.tableName;
+            LOG_WARNING(Logger::CATEGORY_DATABASE, 
+                QString("Invalid table name in batch: %1").arg(item.tableName));
             return false;
         }
     }
@@ -261,7 +294,8 @@ bool CacheManager::saveBatchToDatabase(const QList<BatchItem> &items)
     
     // Использовать транзакцию для батчинга операций (значительно улучшает производительность)
     if (!m_database.transaction()) {
-        qWarning() << "Failed to start transaction for batch save:" << m_database.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_DATABASE, 
+            QString("Failed to start transaction for batch save: %1").arg(m_database.lastError().text()));
         return false;
     }
     
@@ -280,7 +314,8 @@ bool CacheManager::saveBatchToDatabase(const QList<BatchItem> &items)
         query.addBindValue(currentTime);
         
         if (!query.exec()) {
-            qWarning() << "Failed to save item in batch:" << query.lastError().text();
+            LOG_ERROR(Logger::CATEGORY_DATABASE, 
+                QString("Failed to save item in batch: %1").arg(query.lastError().text()));
             m_database.rollback();
             return false;
         }
@@ -288,7 +323,8 @@ bool CacheManager::saveBatchToDatabase(const QList<BatchItem> &items)
     
     // Зафиксировать транзакцию
     if (!m_database.commit()) {
-        qWarning() << "Failed to commit batch transaction:" << m_database.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_DATABASE, 
+            QString("Failed to commit batch transaction: %1").arg(m_database.lastError().text()));
         m_database.rollback();
         return false;
     }
@@ -298,13 +334,16 @@ bool CacheManager::saveBatchToDatabase(const QList<BatchItem> &items)
 
 QByteArray CacheManager::loadFromDatabase(const QString &tableName, const QString &imageId) const
 {
+    PROFILE_OPERATION(QString("Load from database: %1/%2").arg(tableName, imageId), Logger::CATEGORY_DATABASE);
+    
     if (!ensureDatabaseInitialized()) {
         return QByteArray();
     }
     
     // Валидация имени таблицы для защиты от SQL Injection
     if (!isValidTableName(tableName)) {
-        qWarning() << "Invalid table name:" << tableName;
+        LOG_WARNING(Logger::CATEGORY_DATABASE, 
+            QString("Invalid table name: %1").arg(tableName));
         return QByteArray();
     }
     
@@ -319,12 +358,19 @@ QByteArray CacheManager::loadFromDatabase(const QString &tableName, const QStrin
     }
     
     QByteArray compressedData = query.value(0).toByteArray();
+    locker.unlock();
+    
+    // Распаковать данные вне блокировки (это может быть долго)
     if (compressedData.isEmpty()) {
         return QByteArray();
     }
     
-    // Распаковать данные
-    return decompressData(compressedData);
+    QByteArray result;
+    {
+        PROFILE_OPERATION(QString("Decompress data: %1").arg(imageId), Logger::CATEGORY_CACHE);
+        result = decompressData(compressedData);
+    }
+    return result;
 }
 
 bool CacheManager::existsInDatabase(const QString &tableName, const QString &imageId) const
@@ -335,7 +381,8 @@ bool CacheManager::existsInDatabase(const QString &tableName, const QString &ima
     
     // Валидация имени таблицы для защиты от SQL Injection
     if (!isValidTableName(tableName)) {
-        qWarning() << "Invalid table name:" << tableName;
+        LOG_WARNING(Logger::CATEGORY_DATABASE, 
+            QString("Invalid table name: %1").arg(tableName));
         return false;
     }
     
@@ -360,7 +407,8 @@ void CacheManager::clearTable(const QString &tableName)
     
     // Валидация имени таблицы для защиты от SQL Injection
     if (!isValidTableName(tableName)) {
-        qWarning() << "Invalid table name:" << tableName;
+        LOG_WARNING(Logger::CATEGORY_DATABASE, 
+            QString("Invalid table name: %1").arg(tableName));
         return;
     }
     
@@ -368,7 +416,8 @@ void CacheManager::clearTable(const QString &tableName)
     
     QSqlQuery query(m_database);
     if (!query.exec(QString("DELETE FROM %1").arg(tableName))) {
-        qWarning() << "Failed to clear table:" << query.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_DATABASE, 
+            QString("Failed to clear table: %1").arg(query.lastError().text()));
 }
 
     // Оптимизировать базу данных после очистки
@@ -383,7 +432,8 @@ qint64 CacheManager::getTableSize(const QString &tableName) const
     
     // Валидация имени таблицы для защиты от SQL Injection
     if (!isValidTableName(tableName)) {
-        qWarning() << "Invalid table name:" << tableName;
+        LOG_WARNING(Logger::CATEGORY_DATABASE, 
+            QString("Invalid table name: %1").arg(tableName));
         return 0;
     }
     
@@ -407,7 +457,8 @@ int CacheManager::getTableCount(const QString &tableName) const
     
     // Валидация имени таблицы для защиты от SQL Injection
     if (!isValidTableName(tableName)) {
-        qWarning() << "Invalid table name:" << tableName;
+        LOG_WARNING(Logger::CATEGORY_DATABASE, 
+            QString("Invalid table name: %1").arg(tableName));
         return 0;
     }
     
@@ -455,8 +506,8 @@ bool CacheManager::saveToCache(const QString &imageId, const QByteArray &data)
     }
     
     // Если изображение большое, масштабировать до MAX_CACHE_IMAGE_SIZE
-    if (image.width() > MAX_CACHE_IMAGE_SIZE || image.height() > MAX_CACHE_IMAGE_SIZE) {
-        image = image.scaled(MAX_CACHE_IMAGE_SIZE, MAX_CACHE_IMAGE_SIZE, 
+    if (image.width() > Constants::MAX_CACHE_IMAGE_SIZE || image.height() > Constants::MAX_CACHE_IMAGE_SIZE) {
+        image = image.scaled(Constants::MAX_CACHE_IMAGE_SIZE, Constants::MAX_CACHE_IMAGE_SIZE, 
                             Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     
@@ -481,17 +532,17 @@ bool CacheManager::saveToCache(const QString &imageId, const QByteArray &data)
     if (optimalFormat == "webp") {
         bool hasAlpha = hasAlphaChannel(image);
         if (hasAlpha) {
-            writer.setQuality(WEBP_QUALITY_LOSSLESS);
+            writer.setQuality(Constants::WEBP_QUALITY_LOSSLESS);
         } else {
-            writer.setQuality(WEBP_QUALITY_LOSSY);
+            writer.setQuality(Constants::WEBP_QUALITY_LOSSY);
         }
         writer.setOptimizedWrite(true);
     } else if (optimalFormat == "png") {
-        writer.setQuality(PNG_COMPRESSION_LEVEL * 10);
+        writer.setQuality(Constants::PNG_COMPRESSION_LEVEL * 10);
         writer.setOptimizedWrite(true);
-        writer.setCompression(9);
+        writer.setCompression(Constants::PNG_COMPRESSION_LEVEL);
     } else if (optimalFormat == "jpg" || optimalFormat == "jpeg") {
-        writer.setQuality(JPEG_QUALITY_FULL);
+        writer.setQuality(Constants::JPEG_QUALITY_FULL);
         writer.setOptimizedWrite(true);
         writer.setProgressiveScanWrite(true);
     }
@@ -536,8 +587,8 @@ bool CacheManager::saveThumbnailToCache(const QString &imageId, const QByteArray
     }
     
     // Масштабировать до максимума MAX_THUMBNAIL_SIZE, сохраняя пропорции
-    if (image.width() > MAX_THUMBNAIL_SIZE || image.height() > MAX_THUMBNAIL_SIZE) {
-        image = image.scaled(MAX_THUMBNAIL_SIZE, MAX_THUMBNAIL_SIZE, 
+    if (image.width() > Constants::MAX_THUMBNAIL_SIZE_CACHE || image.height() > Constants::MAX_THUMBNAIL_SIZE_CACHE) {
+        image = image.scaled(Constants::MAX_THUMBNAIL_SIZE_CACHE, Constants::MAX_THUMBNAIL_SIZE_CACHE, 
                             Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     
@@ -575,17 +626,17 @@ bool CacheManager::saveThumbnailToCache(const QString &imageId, const QByteArray
     if (format == "webp") {
         bool hasAlpha = hasAlphaChannel(image);
         if (hasAlpha) {
-            writer.setQuality(WEBP_QUALITY_LOSSLESS);
+            writer.setQuality(Constants::WEBP_QUALITY_LOSSLESS);
         } else {
-            writer.setQuality(WEBP_QUALITY_LOSSY);
+            writer.setQuality(Constants::WEBP_QUALITY_LOSSY);
         }
         writer.setOptimizedWrite(true);
     } else if (format == "png") {
-        writer.setQuality(PNG_COMPRESSION_LEVEL * 10);
+        writer.setQuality(Constants::PNG_COMPRESSION_LEVEL * 10);
         writer.setOptimizedWrite(true);
-        writer.setCompression(9);
+        writer.setCompression(Constants::PNG_COMPRESSION_LEVEL);
     } else if (format == "jpg" || format == "jpeg") {
-        writer.setQuality(JPEG_QUALITY_THUMBNAIL);
+        writer.setQuality(Constants::JPEG_QUALITY_THUMBNAIL);
         writer.setOptimizedWrite(true);
         writer.setProgressiveScanWrite(true);
     }
@@ -652,7 +703,7 @@ void CacheManager::addToMemoryCache(const QString &imageId, const QByteArray &da
     qint64 dataSize = calculateDataSize(data);
     
     // Принудительно очистить старые данные, если превышен лимит
-    qint64 cleanupThreshold = static_cast<qint64>(MAX_MEMORY_CACHE_SIZE * 0.9);
+    qint64 cleanupThreshold = static_cast<qint64>(Constants::MAX_MEMORY_CACHE_SIZE * Constants::CACHE_CLEANUP_THRESHOLD);
     if (m_totalMemoryCacheSize + dataSize > cleanupThreshold) {
         enforceMemoryLimits();
     }
@@ -778,7 +829,8 @@ bool CacheManager::saveToTemporaryCache(const QString &imageId, const QByteArray
     query.addBindValue(QDateTime::currentSecsSinceEpoch());
     
     if (!query.exec()) {
-        qWarning() << "Failed to save to temporary cache:" << query.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_CACHE, 
+            QString("Failed to save to temporary cache: %1").arg(query.lastError().text()));
             return false;
         }
     
@@ -1104,6 +1156,8 @@ QMutex* CacheManager::getMutex() const
 
 void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
 {
+    PROFILE_OPERATION_INFO(QString("Cleanup old files: keepImages=%1, keepThumbnails=%2").arg(keepImages).arg(keepThumbnails), Logger::CATEGORY_DATABASE);
+    
     if (!ensureDatabaseInitialized()) {
         return;
     }
@@ -1112,7 +1166,8 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
     
     // Использовать транзакцию для группировки операций (улучшает производительность)
     if (!m_database.transaction()) {
-        qWarning() << "Failed to start transaction for cleanup:" << m_database.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_DATABASE, 
+            QString("Failed to start transaction for cleanup: %1").arg(m_database.lastError().text()));
         return;
     }
     
@@ -1128,7 +1183,8 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
     query.addBindValue(keepImages);
     
     if (!query.exec()) {
-        qWarning() << "Failed to cleanup old images:" << query.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_DATABASE, 
+            QString("Failed to cleanup old images: %1").arg(query.lastError().text()));
         success = false;
     }
     
@@ -1141,18 +1197,20 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
     query.addBindValue(keepThumbnails);
     
     if (!query.exec()) {
-        qWarning() << "Failed to cleanup old thumbnails:" << query.lastError().text();
+        LOG_ERROR(Logger::CATEGORY_DATABASE, 
+            QString("Failed to cleanup old thumbnails: %1").arg(query.lastError().text()));
         success = false;
-    }
+            }
     
     // Зафиксировать транзакцию или откатить при ошибке
     if (success) {
         if (!m_database.commit()) {
-            qWarning() << "Failed to commit transaction:" << m_database.lastError().text();
+            LOG_ERROR(Logger::CATEGORY_DATABASE, 
+                QString("Failed to commit transaction: %1").arg(m_database.lastError().text()));
             m_database.rollback();
         } else {
             // Оптимизировать базу данных только после успешной транзакции
-            query.exec("VACUUM");
+    query.exec("VACUUM");
         }
     } else {
         m_database.rollback();
@@ -1178,7 +1236,7 @@ void CacheManager::cleanupOldFilesAsync(int keepImages, int keepThumbnails)
 void CacheManager::enforceMemoryLimits()
 {
     // Удалить самые старые элементы до достижения целевого размера
-    qint64 targetSize = static_cast<qint64>(MAX_MEMORY_CACHE_SIZE * 0.8);
+    qint64 targetSize = static_cast<qint64>(Constants::MAX_MEMORY_CACHE_SIZE * Constants::CACHE_CLEANUP_TARGET);
     
     while (m_totalMemoryCacheSize > targetSize && !m_memoryCacheSizes.isEmpty()) {
         // QMap хранит элементы в порядке добавления, берем первый (самый старый)

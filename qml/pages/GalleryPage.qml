@@ -144,7 +144,17 @@ Item {
                                                (sizeHover.hovered ? themeRef.surfaceHover : themeRef.transparent)
                                         
                                         HoverHandler { id: sizeHover }
-                                        TapHandler { onTapped: settingsManager.imageSize = modelData.id }
+                                        TapHandler { 
+                                            onTapped: {
+                                                if (userActionTracker) {
+                                                    userActionTracker.recordUserAction("Image size changed in gallery", {
+                                                        "imageSize": modelData.id,
+                                                        "type": "SettingsChange"
+                                                    })
+                                                }
+                                                settingsManager.imageSize = modelData.id
+                                            }
+                                        }
                                         
                                         Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                                         
@@ -185,7 +195,18 @@ Item {
                             border.color: root.searchNsfw ? themeRef.error : themeRef.border
                             
                             HoverHandler { id: nsfwSearchHover }
-                            TapHandler { onTapped: root.searchNsfw = !root.searchNsfw }
+                            TapHandler { 
+                                onTapped: {
+                                    var newValue = !root.searchNsfw
+                                    if (userActionTracker) {
+                                        userActionTracker.recordUserAction("NSFW search toggled", {
+                                            "enabled": newValue,
+                                            "type": "FilterChange"
+                                        })
+                                    }
+                                    root.searchNsfw = newValue
+                                }
+                            }
                             
                             Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                             Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
@@ -227,7 +248,18 @@ Item {
                             visible: true  // Всегда видим, не только когда есть NSFW изображения
                             
                             HoverHandler { id: nsfwShowHover }
-                            TapHandler { onTapped: root.showNsfwImages = !root.showNsfwImages }
+                            TapHandler { 
+                                onTapped: {
+                                    var newValue = !root.showNsfwImages
+                                    if (userActionTracker) {
+                                        userActionTracker.recordUserAction("NSFW images show/hide toggled", {
+                                            "show": newValue,
+                                            "type": "FilterChange"
+                                        })
+                                    }
+                                    root.showNsfwImages = newValue
+                                }
+                            }
                             
                             Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                             Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
@@ -277,7 +309,18 @@ Item {
                             visible: imageModel.count > 0
                             
                             HoverHandler { id: clearHover }
-                            TapHandler { onTapped: imageManager.clearAllImages() }
+                            TapHandler { 
+                                onTapped: {
+                                    // Логировать очистку изображений
+                                    if (userActionTracker) {
+                                        userActionTracker.recordUserAction("All images cleared", {
+                                            "previousCount": imageModel.count,
+                                            "type": "ImageClear"
+                                        })
+                                    }
+                                    imageManager.clearAllImages()
+                                }
+                            }
                             
                             Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                             Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
@@ -304,7 +347,18 @@ Item {
                             border.color: root.filtersVisible ? themeRef.accent : themeRef.border
                             
                             HoverHandler { id: filterHover }
-                            TapHandler { onTapped: root.filtersVisible = !root.filtersVisible }
+                            TapHandler { 
+                                onTapped: {
+                                    var newValue = !root.filtersVisible
+                                    if (userActionTracker) {
+                                        userActionTracker.recordUserAction("Filters visibility toggled", {
+                                            "visible": newValue,
+                                            "type": "FilterChange"
+                                        })
+                                    }
+                                    root.filtersVisible = newValue
+                                }
+                            }
                             
                             Behavior on color { ColorAnimation { duration: themeRef.animFast } }
                             Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
@@ -403,10 +457,22 @@ Item {
                 apiManagerRef: root.apiManagerRef
                 
                 onTagSelected: function(tag) {
+                    if (userActionTracker) {
+                        userActionTracker.recordUserAction("Tag filter selected", {
+                            "tag": tag,
+                            "type": "FilterChange"
+                        })
+                    }
                     imageModel.filterTag = tag
                 }
                 
                 onApiSelected: function(api) {
+                    if (userActionTracker) {
+                        userActionTracker.recordUserAction("API filter selected", {
+                            "api": api,
+                            "type": "FilterChange"
+                        })
+                    }
                     imageModel.filterApi = api
                 }
             }

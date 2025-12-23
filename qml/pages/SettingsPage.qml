@@ -162,6 +162,11 @@ Item {
                             onEntered: parent.isHovered = true
                             onExited: parent.isHovered = false
                             onClicked: {
+                                if (userActionTracker) {
+                                    userActionTracker.recordUserAction("Add new API clicked", {
+                                        "type": "SettingsChange"
+                                    })
+                                }
                                 root.editingApiId = ""
                                 root.showApiEditor = true
                                 apiEditorLoader.active = true
@@ -344,7 +349,17 @@ Item {
                                         MouseArea {
                                             anchors.fill: parent
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: apiModel.setEnabled(index, !model.enabled)
+                                            onClicked: {
+                                                var newValue = !model.enabled
+                                                if (userActionTracker) {
+                                                    userActionTracker.recordUserAction("API enabled/disabled", {
+                                                        "apiId": model.apiId,
+                                                        "enabled": newValue,
+                                                        "type": "SettingsChange"
+                                                    })
+                                                }
+                                                apiModel.setEnabled(index, newValue)
+                                            }
                                         }
                                     }
                                     
@@ -548,7 +563,15 @@ Item {
                                                 anchors.fill: parent
                                                 hoverEnabled: true
                                                 cursorShape: Qt.PointingHandCursor
-                                                onClicked: apiModel.removeApi(index)
+                                                onClicked: {
+                                                    if (userActionTracker) {
+                                                        userActionTracker.recordUserAction("API removed", {
+                                                            "apiId": model.apiId,
+                                                            "type": "SettingsChange"
+                                                        })
+                                                    }
+                                                    apiModel.removeApi(index)
+                                                }
                                             }
                                             
                                             Icon {
@@ -687,7 +710,15 @@ Item {
                                                 anchors.fill: parent
                                                 cursorShape: Qt.PointingHandCursor
                                                 onClicked: {
-                                                    settingsManager.setApiNsfwEnabled(model.apiId, !nsfwSection.isNsfwEnabled)
+                                                    var newValue = !nsfwSection.isNsfwEnabled
+                                                    if (userActionTracker) {
+                                                        userActionTracker.recordUserAction("API NSFW setting changed", {
+                                                            "apiId": model.apiId,
+                                                            "nsfwEnabled": newValue,
+                                                            "type": "SettingsChange"
+                                                        })
+                                                    }
+                                                    settingsManager.setApiNsfwEnabled(model.apiId, newValue)
                                                     nsfwSection.isNsfwEnabled = settingsManager.isApiNsfwEnabled(model.apiId)
                                                 }
                                             }
@@ -954,6 +985,12 @@ Item {
                                                                 cursorShape: Qt.PointingHandCursor
                                                                 enabled: !parent.isLoading
                                                                 onClicked: {
+                                                                    if (userActionTracker) {
+                                                                        userActionTracker.recordUserAction("Manual tags scan started", {
+                                                                            "apiId": categoriesSection.currentApiId,
+                                                                            "type": "ApiRequest"
+                                                                        })
+                                                                    }
                                                                     parent.isLoading = true
                                                                     apiManager.fetchTags(categoriesSection.currentApiId)
                                                                 }
@@ -1102,7 +1139,16 @@ Item {
                                                                         hoverEnabled: true
                                                                         cursorShape: Qt.PointingHandCursor
                                                                         onClicked: {
-                                                                            settingsManager.setCategoryEnabled(categoriesSection.currentApiId, modelData, !catChipRect.isEnabled)
+                                                                            var newValue = !catChipRect.isEnabled
+                                                                            if (userActionTracker) {
+                                                                                userActionTracker.recordUserAction("Category enabled/disabled", {
+                                                                                    "apiId": categoriesSection.currentApiId,
+                                                                                    "category": modelData,
+                                                                                    "enabled": newValue,
+                                                                                    "type": "SettingsChange"
+                                                                                })
+                                                                            }
+                                                                            settingsManager.setCategoryEnabled(categoriesSection.currentApiId, modelData, newValue)
                                                                         }
                                                                     }
                                                                     
@@ -1248,6 +1294,12 @@ Item {
                                                         cursorShape: Qt.PointingHandCursor
                                                         onClicked: {
                                                             if (apiManager) {
+                                                                if (userActionTracker) {
+                                                                    userActionTracker.recordUserAction("API key saved", {
+                                                                        "apiId": model.apiId,
+                                                                        "type": "SettingsChange"
+                                                                    })
+                                                                }
                                                                 apiManager.setApiKey(model.apiId, apiKeyInput.text)
                                                             }
                                                         }
@@ -1379,7 +1431,15 @@ Item {
                                             anchors.fill: parent
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: settingsManager.imageSize = modelData.id
+                                            onClicked: {
+                                                if (userActionTracker) {
+                                                    userActionTracker.recordUserAction("Image size changed", {
+                                                        "imageSize": modelData.id,
+                                                        "type": "SettingsChange"
+                                                    })
+                                                }
+                                                settingsManager.imageSize = modelData.id
+                                            }
                                         }
                                         
                                         Text {
@@ -1484,7 +1544,15 @@ Item {
                                         MouseArea {
                                             anchors.fill: parent
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: settingsManager.slideshowInterval = modelData
+                                            onClicked: {
+                                                if (userActionTracker) {
+                                                    userActionTracker.recordUserAction("Slideshow interval changed", {
+                                                        "interval": modelData,
+                                                        "type": "SettingsChange"
+                                                    })
+                                                }
+                                                settingsManager.slideshowInterval = modelData
+                                            }
                                         }
                                         
                                         Text {
@@ -1557,7 +1625,15 @@ Item {
                                     ToggleSwitch {
                                         themeRef: root.themeRef
                                         checked: settingsManager.autoScanTags
-                                        onToggled: settingsManager.autoScanTags = checked
+                                        onToggled: {
+                                            if (userActionTracker) {
+                                                userActionTracker.recordUserAction("Auto scan tags toggled", {
+                                                    "enabled": checked,
+                                                    "type": "SettingsChange"
+                                                })
+                                            }
+                                            settingsManager.autoScanTags = checked
+                                        }
                                     }
                                 }
                                 
@@ -1603,7 +1679,15 @@ Item {
                                                     anchors.fill: parent
                                                     hoverEnabled: true
                                                     cursorShape: Qt.PointingHandCursor
-                                                    onClicked: settingsManager.autoScanTagsInterval = modelData.value
+                                                    onClicked: {
+                                                        if (userActionTracker) {
+                                                            userActionTracker.recordUserAction("Auto scan tags interval changed", {
+                                                                "interval": modelData.value,
+                                                                "type": "SettingsChange"
+                                                            })
+                                                        }
+                                                        settingsManager.autoScanTagsInterval = modelData.value
+                                                    }
                                                 }
                                                 
                                                 Text {
@@ -1642,6 +1726,11 @@ Item {
                                 cursorShape: Qt.PointingHandCursor
                                 enabled: !parent.isScanning
                                 onClicked: {
+                                    if (userActionTracker) {
+                                        userActionTracker.recordUserAction("Manual tags scan for all providers started", {
+                                            "type": "ApiRequest"
+                                        })
+                                    }
                                     parent.isScanning = true
                                     var providers = settingsManager.getAllProviders()
                                     for (var i = 0; i < providers.length; i++) {
@@ -1755,7 +1844,15 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: settingsManager.language = modelData
+                                    onClicked: {
+                                        if (userActionTracker) {
+                                            userActionTracker.recordUserAction("Language changed", {
+                                                "language": modelData,
+                                                "type": "SettingsChange"
+                                            })
+                                        }
+                                        settingsManager.language = modelData
+                                    }
                                 }
                                 
                                 Text {
@@ -1808,7 +1905,15 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: themeRef.setTheme(modelData.id)
+                                    onClicked: {
+                                        if (userActionTracker) {
+                                            userActionTracker.recordUserAction("Theme changed", {
+                                                "theme": modelData.id,
+                                                "type": "SettingsChange"
+                                            })
+                                        }
+                                        themeRef.setTheme(modelData.id)
+                                    }
                                 }
                                 
                                 Column {
@@ -1944,6 +2049,11 @@ Item {
                                             cursorShape: Qt.PointingHandCursor
                                             enabled: !parent.isClearing
                                             onClicked: {
+                                                if (userActionTracker) {
+                                                    userActionTracker.recordUserAction("Database cache cleared", {
+                                                        "type": "SettingsChange"
+                                                    })
+                                                }
                                                 parent.isClearing = true
                                                 imageManager.clearCache()
                                                 // Сбросить флаг через небольшую задержку
@@ -2063,6 +2173,11 @@ Item {
                                             cursorShape: Qt.PointingHandCursor
                                             enabled: !parent.isClearing
                                             onClicked: {
+                                                if (userActionTracker) {
+                                                    userActionTracker.recordUserAction("Temporary cache cleared", {
+                                                        "type": "SettingsChange"
+                                                    })
+                                                }
                                                 parent.isClearing = true
                                                 imageManager.clearTemporaryCache()
                                                 clearTempCacheTimer.start()
@@ -2195,6 +2310,20 @@ Item {
                     }
                     
                     onSaveRequested: function(id, name, url) {
+                        if (userActionTracker) {
+                            if (id.length > 0) {
+                                userActionTracker.recordUserAction("API updated", {
+                                    "apiId": id,
+                                    "apiName": name,
+                                    "type": "SettingsChange"
+                                })
+                            } else {
+                                userActionTracker.recordUserAction("API added", {
+                                    "apiName": name,
+                                    "type": "SettingsChange"
+                                })
+                            }
+                        }
                         if (id.length > 0) {
                             for (var i = 0; i < apiModel.count; i++) {
                                 var api = apiModel.getApi(i)
@@ -2211,6 +2340,11 @@ Item {
                     }
                     
                     onCancelRequested: {
+                        if (userActionTracker) {
+                            userActionTracker.recordUserAction("API editor cancelled", {
+                                "type": "SettingsChange"
+                            })
+                        }
                         root.showApiEditor = false
                         apiEditorLoader.active = false
                     }

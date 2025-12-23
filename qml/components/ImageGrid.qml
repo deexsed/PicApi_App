@@ -217,7 +217,20 @@ Item {
                 imageIndex: index
                 
                 onClicked: root.imageClicked(model.imageId, index)
-                onFavoriteClicked: imageManager.toggleFavorite(model.imageId)
+                onFavoriteClicked: {
+                    // Логировать клик по избранному в сетке
+                    if (userActionTracker) {
+                        var isFavorite = favoriteManager.isFavorite(model.imageId)
+                        userActionTracker.recordUserAction("Favorite toggled in grid", {
+                            "imageId": model.imageId,
+                            "imageIndex": index,
+                            "wasFavorite": isFavorite,
+                            "isFavorite": !isFavorite,
+                            "type": "FavoriteToggle"
+                        })
+                    }
+                    favoriteManager.toggleFavorite(model.imageId)
+                }
             }
         }
         

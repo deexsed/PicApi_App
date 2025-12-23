@@ -1,5 +1,7 @@
 #include "ApiManager.h"
 #include "ResourceManager.h"
+#include "../core/Logger.h"
+#include "../core/Profiler.h"
 #include <QCryptographicHash>
 #include <QRegularExpression>
 #include <QSettings>
@@ -9,7 +11,7 @@
 #include <QSysInfo>
 
 ApiManager::ApiManager(QObject *parent)
-    : QObject(parent)
+    : IApiManager(parent)
     , m_networkManager(std::make_unique<QNetworkAccessManager>(this))
 {
     connect(m_networkManager.get(), &QNetworkAccessManager::finished,
@@ -66,6 +68,7 @@ void ApiManager::fetchImages(const QString &apiId, int count, const QString &cat
 void ApiManager::fetchFromEnabledApis(const QStringList &enabledApis, int countPerApi, bool nsfw)
 {
     if (enabledApis.isEmpty()) {
+        LOG_WARNING(Logger::CATEGORY_API, "No API sources enabled");
         setErrorMessage("No API sources enabled");
         return;
     }
@@ -149,7 +152,9 @@ void ApiManager::fetchTags(const QString &apiId)
 {
     const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
     if (!provider) {
-        setErrorMessage(QString("Unknown API provider: %1").arg(apiId));
+        QString errorMsg = QString("Unknown API provider: %1").arg(apiId);
+        LOG_ERROR(Logger::CATEGORY_API, errorMsg);
+        setErrorMessage(errorMsg);
         return;
     }
     
@@ -160,7 +165,7 @@ void ApiManager::fetchTags(const QString &apiId)
     }
     
     // Запросы тегов также используют очередь для контроля параллельных запросов
-    if (m_activeRequests >= MAX_CONCURRENT_REQUESTS) {
+    if (m_activeRequests >= Constants::MAX_CONCURRENT_REQUESTS) {
         QueuedRequest queued;
         queued.apiId = apiId;
         queued.category = QString();
@@ -306,7 +311,7 @@ QVariantMap ApiManager::getProviderInfo(const QString &apiId) const
 void ApiManager::fetchFromProvider(const QString &apiId, const QString &category, bool nsfw)
 {
     // Если достигнут лимит параллельных запросов, добавить в очередь
-    if (m_activeRequests >= MAX_CONCURRENT_REQUESTS) {
+    if (m_activeRequests >= Constants::MAX_CONCURRENT_REQUESTS) {
         QueuedRequest queued;
         queued.apiId = apiId;
         queued.category = category;
@@ -325,7 +330,9 @@ void ApiManager::executeRequest(const QString &apiId, const QString &category, b
 {
     const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
     if (!provider) {
-        setErrorMessage(QString("Unknown API provider: %1").arg(apiId));
+        QString errorMsg = QString("Unknown API provider: %1").arg(apiId);
+        LOG_ERROR(Logger::CATEGORY_API, errorMsg);
+        setErrorMessage(errorMsg);
         // Уменьшаем счетчик активных запросов, так как запрос не был выполнен
         if (m_activeRequests > 0) {
             --m_activeRequests;
@@ -354,7 +361,9 @@ void ApiManager::executeRequest(const QString &apiId, const QString &category, b
             username = getUsername(apiId);
             password = getPassword(apiId);
             if (username.isEmpty()) {
-                setErrorMessage(QString("API %1 requires authentication. Please set credentials in settings.").arg(provider->name));
+                QString errorMsg = QString("API %1 requires authentication. Please set credentials in settings.").arg(provider->name);
+                LOG_WARNING(Logger::CATEGORY_API, errorMsg);
+                setErrorMessage(errorMsg);
                 // Уменьшаем счетчик активных запросов, так как запрос не был выполнен
                 if (m_activeRequests > 0) {
                     --m_activeRequests;
@@ -363,7 +372,9 @@ void ApiManager::executeRequest(const QString &apiId, const QString &category, b
                 return;
             }
         } else if (apiKey.isEmpty()) {
-            setErrorMessage(QString("API %1 requires an API key. Please set it in settings.").arg(provider->name));
+            QString errorMsg = QString("API %1 requires an API key. Please set it in settings.").arg(provider->name);
+            LOG_WARNING(Logger::CATEGORY_API, errorMsg);
+            setErrorMessage(errorMsg);
             // Уменьшаем счетчик активных запросов, так как запрос не был выполнен
             if (m_activeRequests > 0) {
                 --m_activeRequests;
@@ -411,6 +422,9 @@ void ApiManager::executeRequest(const QString &apiId, const QString &category, b
     
     QUrl url = provider->buildImageUrl(actualCategory, actualNsfw);
     
+    LOG_DEBUG(Logger::CATEGORY_API, 
+        QString("Starting API request: %1 (category: %2, NSFW: %3)").arg(apiId, actualCategory.isEmpty() ? "random" : actualCategory).arg(actualNsfw ? "yes" : "no"));
+    
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setRawHeader("Accept", "application/json");
@@ -443,9 +457,9 @@ void ApiManager::processRequestQueue()
     // Обработать очередь запросов, пока есть место и запросы в очереди
     // Ограничиваем количество обрабатываемых запросов за один вызов, чтобы не блокировать поток
     int processed = 0;
-    const int MAX_PROCESS_PER_CALL = 5;  // Максимум запросов за один вызов
+    // Используем константу из Constants.h
     
-    while (m_activeRequests < MAX_CONCURRENT_REQUESTS && !m_requestQueue.isEmpty() && processed < MAX_PROCESS_PER_CALL) {
+    while (m_activeRequests < Constants::MAX_CONCURRENT_REQUESTS && !m_requestQueue.isEmpty() && processed < Constants::MAX_PROCESS_PER_CALL) {
         QueuedRequest queued = m_requestQueue.takeFirst();
         if (queued.type == RequestType::Tags) {
             executeTagsRequest(queued.apiId);
@@ -464,8 +478,8 @@ void ApiManager::processRequestQueue()
     
     // Если в очереди еще есть запросы, запланировать следующую обработку через QTimer::singleShot
     // Это предотвратит блокировку потока и рекурсивные вызовы
-    if (!m_requestQueue.isEmpty() && m_activeRequests < MAX_CONCURRENT_REQUESTS) {
-        QTimer::singleShot(10, this, [this]() {
+    if (!m_requestQueue.isEmpty() && m_activeRequests < Constants::MAX_CONCURRENT_REQUESTS) {
+        QTimer::singleShot(Constants::API_DEFERRED_EXECUTION_MS, this, [this]() {
             processRequestQueue();
         });
     }
@@ -475,7 +489,9 @@ void ApiManager::executeTagsRequest(const QString &apiId)
 {
     const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
     if (!provider) {
-        setErrorMessage(QString("Unknown API provider: %1").arg(apiId));
+        QString errorMsg = QString("Unknown API provider: %1").arg(apiId);
+        LOG_ERROR(Logger::CATEGORY_API, errorMsg);
+        setErrorMessage(errorMsg);
         // Уменьшаем счетчик активных запросов, так как запрос не был выполнен
         if (m_activeRequests > 0) {
             --m_activeRequests;
@@ -620,14 +636,18 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
     }
     
     if (error != QNetworkReply::NoError) {
-        setErrorMessage(QString("Network error (%1): %2").arg(reqInfo.apiId, errorString));
+        QString errorMsg = QString("Network error (%1): %2").arg(reqInfo.apiId, errorString);
+        LOG_ERROR(Logger::CATEGORY_NETWORK, errorMsg);
+        setErrorMessage(errorMsg);
         emit requestFinished();
         return;
     }
     
     // Проверяем, что данные не пустые
     if (data.isEmpty()) {
-        setErrorMessage(QString("Empty response from %1").arg(reqInfo.apiId));
+        QString errorMsg = QString("Empty response from %1").arg(reqInfo.apiId);
+        setErrorMessage(errorMsg);
+        LOG_WARNING(Logger::CATEGORY_API, errorMsg);
         emit requestFinished();
         return;
     }
@@ -635,6 +655,8 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
     // Парсинг JSON в фоновом потоке
     if (m_resourceManager) {
         m_resourceManager->runInBackground([this, data, reqInfo]() {
+            PROFILE_OPERATION(QString("JSON parsing: %1").arg(reqInfo.apiId), Logger::CATEGORY_API);
+            
             QJsonParseError parseError;
             QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
             
@@ -644,9 +666,11 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
                 QString errorStr = parseError.errorString();
                 int offset = parseError.offset;
                 QTimer::singleShot(0, this, [this, apiId, errorStr, offset]() {
-                    setErrorMessage(QString("JSON parse error (%1): %2 at position %3")
-                                    .arg(apiId, errorStr)
-                                    .arg(offset));
+                    QString errorMsg = QString("JSON parse error (%1): %2 at position %3")
+                                       .arg(apiId, errorStr)
+                                       .arg(offset);
+                    setErrorMessage(errorMsg);
+                    LOG_ERROR(Logger::CATEGORY_API, errorMsg);
                     emit requestFinished();
                 });
                 return;
@@ -656,7 +680,9 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
             if (doc.isNull() || (doc.isObject() && doc.object().isEmpty() && !doc.isArray())) {
                 QString apiId = reqInfo.apiId;
                 QTimer::singleShot(0, this, [this, apiId]() {
-                    setErrorMessage(QString("Empty JSON document from %1").arg(apiId));
+                    QString errorMsg = QString("Empty JSON document from %1").arg(apiId);
+                    setErrorMessage(errorMsg);
+                    LOG_WARNING(Logger::CATEGORY_API, errorMsg);
                     emit requestFinished();
                 });
                 return;
@@ -666,7 +692,9 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
             if (!provider) {
                 QString apiId = reqInfo.apiId;
                 QTimer::singleShot(0, this, [this, apiId]() {
-                    setErrorMessage(QString("Unknown provider: %1").arg(apiId));
+                    QString errorMsg = QString("Unknown provider: %1").arg(apiId);
+                    setErrorMessage(errorMsg);
+                    LOG_ERROR(Logger::CATEGORY_API, errorMsg);
                     emit requestFinished();
                 });
                 return;
@@ -674,11 +702,17 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
             
             // Обработка запроса тегов
             if (reqInfo.type == RequestType::Tags) {
-                QStringList tags = parseTagsResponse(doc, *provider);
+                QStringList tags;
+                {
+                    PROFILE_OPERATION(QString("Parse tags response: %1").arg(reqInfo.apiId), Logger::CATEGORY_API);
+                    tags = parseTagsResponse(doc, *provider);
+                }
                 
                 QString apiId = reqInfo.apiId;
                 // Вернуться в главный поток для эмиссии сигналов
                 QTimer::singleShot(0, this, [this, apiId, tags]() {
+                    LOG_DEBUG(Logger::CATEGORY_API, 
+                        QString("Tags received from API %1: %2 tags").arg(apiId).arg(tags.size()));
                     emit tagsReceived(apiId, tags);
                     emit requestFinished();
                 });
@@ -686,11 +720,17 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
             }
             
             // Обработка запроса изображений
-            ImageInfo image = parseResponse(doc, *provider, reqInfo.category, reqInfo.nsfw);
+            ImageInfo image;
+            {
+                PROFILE_OPERATION(QString("Parse image response: %1").arg(reqInfo.apiId), Logger::CATEGORY_API);
+                image = parseResponse(doc, *provider, reqInfo.category, reqInfo.nsfw);
+            }
             
             // Вернуться в главный поток для эмиссии сигналов
             QTimer::singleShot(0, this, [this, image]() {
                 if (!image.url.isEmpty() && isValidImageUrl(image.url)) {
+                    LOG_DEBUG(Logger::CATEGORY_API, 
+                        QString("Image received from API: %1 (id: %2)").arg(image.sourceApi, image.id));
                     emit imageReceived(image);
                 }
                 emit requestFinished();
@@ -702,36 +742,54 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
         QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
         
         if (parseError.error != QJsonParseError::NoError) {
-            setErrorMessage(QString("JSON parse error (%1): %2 at position %3")
-                            .arg(reqInfo.apiId, parseError.errorString())
-                            .arg(parseError.offset));
+            QString errorMsg = QString("JSON parse error (%1): %2 at position %3")
+                                .arg(reqInfo.apiId, parseError.errorString())
+                                .arg(parseError.offset);
+            setErrorMessage(errorMsg);
+            LOG_ERROR(Logger::CATEGORY_API, errorMsg);
             emit requestFinished();
             return;
         }
         
         if (doc.isNull() || (doc.isObject() && doc.object().isEmpty() && !doc.isArray())) {
-            setErrorMessage(QString("Empty JSON document from %1").arg(reqInfo.apiId));
+            QString errorMsg = QString("Empty JSON document from %1").arg(reqInfo.apiId);
+            setErrorMessage(errorMsg);
+            LOG_WARNING(Logger::CATEGORY_API, errorMsg);
             emit requestFinished();
             return;
         }
         
         const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(reqInfo.apiId);
         if (!provider) {
-            setErrorMessage(QString("Unknown provider: %1").arg(reqInfo.apiId));
+            QString errorMsg = QString("Unknown provider: %1").arg(reqInfo.apiId);
+            setErrorMessage(errorMsg);
+            LOG_ERROR(Logger::CATEGORY_API, errorMsg);
             emit requestFinished();
             return;
         }
         
         if (reqInfo.type == RequestType::Tags) {
-            QStringList tags = parseTagsResponse(doc, *provider);
+            QStringList tags;
+            {
+                PROFILE_OPERATION(QString("Parse tags response: %1").arg(reqInfo.apiId), Logger::CATEGORY_API);
+                tags = parseTagsResponse(doc, *provider);
+            }
+            LOG_DEBUG(Logger::CATEGORY_API, 
+                QString("Tags received from API %1: %2 tags").arg(reqInfo.apiId).arg(tags.size()));
             emit tagsReceived(reqInfo.apiId, tags);
             emit requestFinished();
             return;
         }
         
-        ImageInfo image = parseResponse(doc, *provider, reqInfo.category, reqInfo.nsfw);
+        ImageInfo image;
+        {
+            PROFILE_OPERATION(QString("Parse image response: %1").arg(reqInfo.apiId), Logger::CATEGORY_API);
+            image = parseResponse(doc, *provider, reqInfo.category, reqInfo.nsfw);
+        }
         
         if (!image.url.isEmpty() && isValidImageUrl(image.url)) {
+            LOG_DEBUG(Logger::CATEGORY_API, 
+                QString("Image received from API: %1 (id: %2)").arg(reqInfo.apiId, image.id));
             emit imageReceived(image);
         }
         

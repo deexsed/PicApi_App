@@ -11,6 +11,8 @@
 #include <QAtomicInt>
 #include <memory>
 #include <map>
+#include "../core/interfaces/ILockManager.h"
+#include "../core/Constants.h"
 
 /**
  * @brief Менеджер управления блокировками
@@ -22,7 +24,7 @@
  * - Управление приоритетами блокировок
  * - Автоматическое освобождение блокировок при исключениях (RAII)
  */
-class LockManager : public QObject
+class LockManager : public ILockManager
 {
     Q_OBJECT
     Q_PROPERTY(int activeLocks READ activeLocks NOTIFY activeLocksChanged)
@@ -33,8 +35,8 @@ public:
     ~LockManager() override;
     
     // Получить блокировку по имени ресурса
-    QMutex* getMutex(const QString &resourceName);
-    QReadWriteLock* getReadWriteLock(const QString &resourceName);
+    QMutex* getMutex(const QString &resourceName) override;
+    QReadWriteLock* getReadWriteLock(const QString &resourceName) override;
     
     // RAII обертки для автоматического управления блокировками
     class ScopedLock {
@@ -74,7 +76,7 @@ public:
     void unlock(const QString &resourceName);
     
     // Чтение/запись блокировки
-    bool tryReadLock(const QString &resourceName, int timeoutMs = 1000);
+    bool tryReadLock(const QString &resourceName, int timeoutMs = Constants::DEFAULT_TRY_LOCK_TIMEOUT_MS);
     void readLock(const QString &resourceName);  // Блокировка без таймаута (может привести к deadlock, не рекомендуется)
     /**
      * @brief Блокировка для чтения с таймаутом (рекомендуется)
@@ -97,7 +99,7 @@ public:
     void writeUnlock(const QString &resourceName);
     
     // Статистика
-    int activeLocks() const;
+    int activeLocks() const override;
     bool deadlockDetected() const;
     Q_INVOKABLE QVariantMap getLockStats() const;
     
@@ -130,9 +132,7 @@ private:
     mutable QMutex m_managerMutex;
     
     // Пороги для обнаружения deadlock'ов
-    static constexpr int DEADLOCK_TIMEOUT_MS = 5000;  // 5 секунд
-    static constexpr int MAX_LOCK_COUNT = 100;  // Максимум одновременных блокировок
-    static constexpr int DEFAULT_LOCK_TIMEOUT_MS = 5000;  // Таймаут по умолчанию для блокировок (5 секунд)
+    // Константы вынесены в Constants.h
 };
 
 #endif // LOCKMANAGER_H

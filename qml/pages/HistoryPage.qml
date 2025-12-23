@@ -53,7 +53,7 @@ Rectangle {
                 Text {
                     id: historyCountText
                     anchors.centerIn: parent
-                    text: (imageManager ? imageManager.historyCount : historyListModel.count) + " " + qsTr("images")
+                    text: (historyManager ? historyManager.count : historyListModel.count) + " " + qsTr("images")
                     color: themeRef.textOnSecondary
                     font.pixelSize: themeRef.fontSizeSm
                     font.family: themeRef.fontMono
@@ -79,7 +79,13 @@ Rectangle {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        imageManager.clearHistory()
+                        if (userActionTracker) {
+                            userActionTracker.recordUserAction("History cleared", {
+                                "previousCount": historyManager.count,
+                                "type": "HistoryClear"
+                            })
+                        }
+                        historyManager.clearHistory()
                     }
                 }
                 
@@ -202,6 +208,17 @@ Rectangle {
                                 onClicked: {
                                     var idx = imageModel.indexOf(model.imageId)
                                     if (idx >= 0) {
+                                        // Логировать клик по изображению в истории
+                                        if (userActionTracker) {
+                                            var img = imageModel.getImage(idx)
+                                            userActionTracker.recordUserAction("Image clicked in history", {
+                                                "imageId": model.imageId,
+                                                "imageIndex": idx,
+                                                "imageUrl": img ? img.url : "",
+                                                "sourceApi": img ? img.sourceApi : "",
+                                                "type": "ImageClick"
+                                            })
+                                        }
                                         root.imageClicked(model.imageId, idx)
                                     }
                                 }
@@ -231,11 +248,11 @@ Rectangle {
                                             anchors.fill: parent
                                             anchors.bottomMargin: themeRef.radiusMd
                                             source: {
-                                                if (model.isGif && settingsManager.autoplayGif) {
+                                                if ((model.isGif === true) && settingsManager.autoplayGif) {
                                                     return ""
                                                 }
                                                 // Используем кэш если доступен, иначе оригинальный URL
-                                                if (model.isCached && model.imageId && imageManager && imageManager.isImageCached(model.imageId)) {
+                                                if ((model.isCached === true) && model.imageId && imageManager && imageManager.isImageCached(model.imageId)) {
                                                     return "image://cached/" + model.imageId
                                                 }
                                                 return model.imageUrl
@@ -243,7 +260,7 @@ Rectangle {
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             cache: true
-                                            visible: !model.isGif || !settingsManager.autoplayGif
+                                            visible: !(model.isGif === true) || !settingsManager.autoplayGif
                                             
                                             smooth: true
                                             mipmap: true
@@ -272,7 +289,7 @@ Rectangle {
                                                     color: themeRef.textMuted
                                                     
                                                     RotationAnimation on rotation {
-                                                        running: parent.parent.visible
+                                                        running: parent && parent.visible
                                                         loops: Animation.Infinite
                                                         from: 0
                                                         to: 360
@@ -288,7 +305,7 @@ Rectangle {
                                             anchors.fill: parent
                                             anchors.bottomMargin: themeRef.radiusMd
                                             source: {
-                                                if (!model.isGif || !settingsManager.autoplayGif) {
+                                                if (!(model.isGif === true) || !settingsManager.autoplayGif) {
                                                     return ""
                                                 }
                                                 // Сначала пробуем локальный путь из временного кэша
@@ -303,8 +320,8 @@ Rectangle {
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             cache: true
-                                            playing: model.isGif && settingsManager.autoplayGif && historyDelegate.visible
-                                            visible: model.isGif && settingsManager.autoplayGif
+                                            playing: (model.isGif === true) && settingsManager.autoplayGif && historyDelegate.visible
+                                            visible: (model.isGif === true) && settingsManager.autoplayGif
                                             
                                             smooth: true
                                             
@@ -324,7 +341,7 @@ Rectangle {
                                                     color: themeRef.textMuted
                                                     
                                                     RotationAnimation on rotation {
-                                                        running: parent.parent.visible
+                                                        running: parent && parent.visible
                                                         loops: Animation.Infinite
                                                         from: 0
                                                         to: 360
@@ -343,7 +360,7 @@ Rectangle {
                                             height: themeRef.iconLg
                                             radius: themeRef.toggleRadius
                                             color: themeRef.overlayBlackStrong
-                                            visible: model.isFavorite
+                                            visible: model.isFavorite === true
                                             
                                             Icon {
                                                 anchors.centerIn: parent
@@ -392,7 +409,7 @@ Rectangle {
                                             height: themeRef.iconLg
                                             radius: themeRef.toggleRadius
                                             color: themeRef.overlayBlackStrong
-                                            visible: model.isCached
+                                            visible: model.isCached === true
                                             z: 5
                                             
                                             Icon {
@@ -424,7 +441,7 @@ Rectangle {
                                             height: themeRef.iconLg
                                             radius: themeRef.toggleRadius
                                             color: themeRef.overlayBlackStrong
-                                            visible: model.isFavorite
+                                            visible: model.isFavorite === true
                                             z: 5
                                             
                                             Icon {
@@ -487,7 +504,7 @@ Rectangle {
     // Function to update history list model
     function updateHistoryModel() {
         historyListModel.clear()
-        var ids = imageManager.getHistoryIds()
+        var ids = historyManager.getHistoryIds()
         for (var i = 0; i < ids.length; i++) {
             var info = imageManager.getImageInfo(ids[i])
             if (info && info.url) {
@@ -498,7 +515,7 @@ Rectangle {
                     "tag": info.tag || "",
                     "isGif": info.isGif || false,
                     "isCached": imageManager.isImageCached(ids[i]),
-                    "isFavorite": imageManager.isFavorite(ids[i])
+                    "isFavorite": favoriteManager.isFavorite(ids[i])
                 })
             }
         }
@@ -506,11 +523,18 @@ Rectangle {
     
     // Connection to refresh when history changes
     Connections {
-        target: imageManager
+        target: historyManager
         function onHistoryChanged() {
             updateHistoryModel()
         }
         
+        function onCountChanged() {
+            updateHistoryModel()
+        }
+    }
+    
+    Connections {
+        target: favoriteManager
         function onFavoriteToggled(imageId, isFavorite) {
             // Обновить только конкретный элемент в модели, если он есть
             for (var i = 0; i < historyListModel.count; i++) {
@@ -520,7 +544,10 @@ Rectangle {
                 }
             }
         }
-        
+    }
+    
+    Connections {
+        target: imageManager
         function onImageCached(imageId) {
             // Обновить только конкретный элемент в модели, если он есть
             for (var i = 0; i < historyListModel.count; i++) {
@@ -534,6 +561,17 @@ Rectangle {
     
     Component.onCompleted: {
         updateHistoryModel()
+    }
+    
+    // Обновлять модель при показе страницы
+    property bool wasVisible: false
+    onVisibleChanged: {
+        if (visible && !wasVisible) {
+            wasVisible = true
+            updateHistoryModel()
+        } else if (!visible) {
+            wasVisible = false
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 #include "ImageModel.h"
 #include "ImageManager.h"
+#include "FavoriteManager.h"
 
 ImageModel::ImageModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -17,7 +18,19 @@ void ImageModel::setImageManager(ImageManager *manager)
     if (m_imageManager) {
         connect(m_imageManager, &ImageManager::imageCached,
                 this, &ImageModel::onImageCached);
-        connect(m_imageManager, &ImageManager::favoriteToggled,
+    }
+}
+
+void ImageModel::setFavoriteManager(FavoriteManager *manager)
+{
+    if (m_favoriteManager) {
+        disconnect(m_favoriteManager, nullptr, this, nullptr);
+    }
+    
+    m_favoriteManager = manager;
+    
+    if (m_favoriteManager) {
+        connect(m_favoriteManager, &FavoriteManager::favoriteToggled,
                 this, &ImageModel::onFavoriteToggled);
     }
 }
@@ -53,7 +66,7 @@ QVariant ImageModel::data(const QModelIndex &index, int role) const
     case IsCachedRole: 
         return m_imageManager ? m_imageManager->isImageCached(image.id) : false;
     case IsFavoriteRole:
-        return m_imageManager ? m_imageManager->isFavorite(image.id) : false;
+        return m_favoriteManager ? m_favoriteManager->isFavorite(image.id) : false;
     case WidthRole: return image.width;
     case HeightRole: return image.height;
     case ThumbnailUrlRole:
@@ -139,7 +152,9 @@ QVariantMap ImageModel::getImage(int index) const
     if (m_imageManager) {
         result["localPath"] = m_imageManager->getLocalPath(image.id);
         result["isCached"] = m_imageManager->isImageCached(image.id);
-        result["isFavorite"] = m_imageManager->isFavorite(image.id);
+    }
+    if (m_favoriteManager) {
+        result["isFavorite"] = m_favoriteManager->isFavorite(image.id);
     }
     
     return result;

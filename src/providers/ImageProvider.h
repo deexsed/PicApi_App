@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QCache>
 #include <QMutex>
+#include "../core/Constants.h"
 
 class ImageManager;
 class LockManager;
@@ -28,7 +29,7 @@ private:
     // Вспомогательный метод для получения мьютекса через LockManager
     QMutex* getCacheMutex() const;
     
-    static constexpr int MAX_CACHED_IMAGES = 15;  // Максимум кэшированных изображений (уменьшено для экономии ОЗУ)
+    // Константы вынесены в Constants.h
 };
 
 #endif // IMAGEPROVIDER_H

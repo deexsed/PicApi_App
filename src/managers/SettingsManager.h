@@ -5,8 +5,10 @@
 #include <QSettings>
 #include <QVariantList>
 #include <memory>
+#include "../core/interfaces/ISettingsManager.h"
+#include "../core/Constants.h"
 
-class SettingsManager : public QObject
+class SettingsManager : public ISettingsManager
 {
     Q_OBJECT
     Q_PROPERTY(bool nsfwEnabled READ nsfwEnabled WRITE setNsfwEnabled NOTIFY nsfwEnabledChanged)
@@ -27,61 +29,62 @@ public:
     ~SettingsManager() override = default;
     
     // ========== Общие настройки ==========
-    bool nsfwEnabled() const;
-    void setNsfwEnabled(bool enabled);
+    bool nsfwEnabled() const override;
+    void setNsfwEnabled(bool enabled) override;
     
-    bool autoRefresh() const;
-    void setAutoRefresh(bool enabled);
+    bool autoRefresh() const override;
+    void setAutoRefresh(bool enabled) override;
     
-    int refreshInterval() const;
-    void setRefreshInterval(int seconds);
+    int refreshInterval() const override;
+    void setRefreshInterval(int seconds) override;
     
     // ========== UI настройки ==========
-    QString imageSize() const;
-    void setImageSize(const QString &size);
+    QString imageSize() const override;
+    void setImageSize(const QString &size) override;
     
-    QString theme() const;
-    void setTheme(const QString &theme);
+    QString theme() const override;
+    void setTheme(const QString &theme) override;
     
-    QString language() const;
-    void setLanguage(const QString &language);
-    Q_INVOKABLE QStringList getAvailableLanguages() const;
+    QString language() const override;
+    void setLanguage(const QString &language) override;
+    Q_INVOKABLE QStringList getAvailableLanguages() const override;
     
-    bool autoplayGif() const;
-    void setAutoplayGif(bool enabled);
+    bool autoplayGif() const override;
+    void setAutoplayGif(bool enabled) override;
     
-    bool slideshowEnabled() const;
-    void setSlideshowEnabled(bool enabled);
+    bool slideshowEnabled() const override;
+    void setSlideshowEnabled(bool enabled) override;
     
-    int slideshowInterval() const;
-    void setSlideshowInterval(int seconds);
+    int slideshowInterval() const override;
+    void setSlideshowInterval(int seconds) override;
     
     // ========== Автосканирование тегов ==========
-    bool autoScanTags() const;
-    void setAutoScanTags(bool enabled);
+    bool autoScanTags() const override;
+    void setAutoScanTags(bool enabled) override;
     
-    int autoScanTagsInterval() const;  // Интервал в часах
-    void setAutoScanTagsInterval(int hours);
+    int autoScanTagsInterval() const override;  // Интервал в часах
+    void setAutoScanTagsInterval(int hours) override;
     
-    Q_INVOKABLE qint64 lastTagsScanTime(const QString &apiId) const;
-    Q_INVOKABLE void setLastTagsScanTime(const QString &apiId, qint64 timestamp);
+    Q_INVOKABLE qint64 lastTagsScanTime(const QString &apiId) const override;
+    Q_INVOKABLE void setLastTagsScanTime(const QString &apiId, qint64 timestamp) override;
     
     // ========== Настройки провайдеров (новый API) ==========
     
     /**
      * Проверить, включен ли провайдер
      */
-    Q_INVOKABLE bool isProviderEnabled(const QString &providerId) const;
+    Q_INVOKABLE bool isProviderEnabled(const QString &providerId) const override;
     
     /**
      * Включить/выключить провайдер
      */
-    Q_INVOKABLE void setProviderEnabled(const QString &providerId, bool enabled);
+    Q_INVOKABLE void setProviderEnabled(const QString &providerId, bool enabled) override;
     
     /**
      * Получить список ID включенных провайдеров
      */
     Q_INVOKABLE QStringList getEnabledProviderIds() const;
+    QStringList getEnabledProviders() const override;  // Реализация интерфейса
     
     /**
      * Получить информацию о всех провайдерах
@@ -89,8 +92,15 @@ public:
     Q_INVOKABLE QVariantList getAllProviders() const;
     
     // ========== Кастомные API (для совместимости) ==========
-    QVariantList customApis() const;
+    QVariantList customApis() const override;
     
+    // Методы интерфейса
+    void addCustomApi(const QVariantMap &api) override;
+    void updateCustomApi(const QString &id, const QVariantMap &api) override;
+    void removeCustomApi(const QString &id) override;
+    QVariantMap getCustomApi(const QString &id) const override;
+    
+    // Дополнительные методы (для совместимости)
     Q_INVOKABLE void addApi(const QString &name, const QString &url);
     Q_INVOKABLE void updateApi(const QString &id, const QString &name, const QString &url);
     Q_INVOKABLE void removeApi(const QString &id);

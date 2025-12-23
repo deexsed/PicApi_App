@@ -13,6 +13,8 @@
 #include <QSqlQuery>
 #include <QPointer>
 #include <functional>
+#include "../core/interfaces/ICacheManager.h"
+#include "../core/Constants.h"
 
 class LockManager;
 
@@ -25,7 +27,7 @@ class LockManager;
  * - Управление размером кэша
  * - Автоматическую очистку старых данных
  */
-class CacheManager : public QObject
+class CacheManager : public ICacheManager
 {
     Q_OBJECT
     Q_PROPERTY(int memoryCacheCount READ memoryCacheCount NOTIFY memoryCacheCountChanged)
@@ -39,60 +41,60 @@ public:
     ~CacheManager() override;
     
     // Основные операции кэширования (синхронные - для внутреннего использования)
-    bool saveToCache(const QString &imageId, const QByteArray &data);
-    bool saveThumbnailToCache(const QString &imageId, const QByteArray &data);
-    QByteArray loadFromCache(const QString &imageId) const;
-    QByteArray loadThumbnailFromCache(const QString &imageId) const;
-    QByteArray loadFromMemoryCache(const QString &imageId) const;
+    bool saveToCache(const QString &imageId, const QByteArray &data) override;
+    bool saveThumbnailToCache(const QString &imageId, const QByteArray &data) override;
+    QByteArray loadFromCache(const QString &imageId) const override;
+    QByteArray loadThumbnailFromCache(const QString &imageId) const override;
+    QByteArray loadFromMemoryCache(const QString &imageId) const;  // Дополнительный метод, не в интерфейсе
     
     // Асинхронные операции кэширования (рекомендуется использовать)
-    void saveToCacheAsync(const QString &imageId, const QByteArray &data);
-    void saveThumbnailToCacheAsync(const QString &imageId, const QByteArray &data);
-    void loadFromCacheAsync(const QString &imageId, std::function<void(const QByteArray&)> callback) const;
-    void loadThumbnailFromCacheAsync(const QString &imageId, std::function<void(const QByteArray&)> callback) const;
+    void saveToCacheAsync(const QString &imageId, const QByteArray &data) override;
+    void saveThumbnailToCacheAsync(const QString &imageId, const QByteArray &data) override;
+    void loadFromCacheAsync(const QString &imageId, std::function<void(const QByteArray&)> callback) const override;
+    void loadThumbnailFromCacheAsync(const QString &imageId, std::function<void(const QByteArray&)> callback) const override;
     
     // Временный кэш для галереи (очищается при выходе)
-    bool saveToTemporaryCache(const QString &imageId, const QByteArray &data, bool isGif = false);
-    void saveToTemporaryCacheAsync(const QString &imageId, const QByteArray &data, bool isGif = false);
-    QByteArray loadFromTemporaryCache(const QString &imageId, bool isGif = false) const;
-    void loadFromTemporaryCacheAsync(const QString &imageId, bool isGif, std::function<void(const QByteArray&)> callback) const;
-    bool isTemporaryCached(const QString &imageId, bool isGif = false) const;
-    void clearTemporaryCache();
-    void clearTemporaryCacheAsync();
-    QString getTemporaryCachePath(const QString &imageId, bool isGif = false) const;
+    bool saveToTemporaryCache(const QString &imageId, const QByteArray &data, bool isGif = false) override;
+    void saveToTemporaryCacheAsync(const QString &imageId, const QByteArray &data, bool isGif = false) override;
+    QByteArray loadFromTemporaryCache(const QString &imageId, bool isGif = false) const override;
+    void loadFromTemporaryCacheAsync(const QString &imageId, bool isGif, std::function<void(const QByteArray&)> callback) const;  // Дополнительный метод
+    bool isTemporaryCached(const QString &imageId, bool isGif = false) const override;
+    void clearTemporaryCache() override;
+    void clearTemporaryCacheAsync();  // Дополнительный метод
+    QString getTemporaryCachePath(const QString &imageId, bool isGif = false) const override;
     
     // Проверка наличия в кэше
-    bool isCached(const QString &imageId) const;
-    bool isThumbnailCached(const QString &imageId) const;
-    bool isInMemoryCache(const QString &imageId) const;
+    bool isCached(const QString &imageId) const override;
+    bool isThumbnailCached(const QString &imageId) const override;
+    bool isInMemoryCache(const QString &imageId) const;  // Дополнительный метод
     
     // Управление кэшем в памяти
-    void addToMemoryCache(const QString &imageId, const QByteArray &data);
-    void removeFromMemoryCache(const QString &imageId);
-    void clearMemoryCache();
-    void clearMemoryCacheAsync();
+    void addToMemoryCache(const QString &imageId, const QByteArray &data);  // Дополнительный метод
+    void removeFromMemoryCache(const QString &imageId);  // Дополнительный метод
+    void clearMemoryCache() override;
+    void clearMemoryCacheAsync();  // Дополнительный метод
     
     // Управление кэшем на диске
-    void clearDiskCache();
-    void clearDiskCacheAsync();
-    void clearAllCache();
-    void clearAllCacheAsync();
+    void clearDiskCache() override;
+    void clearDiskCacheAsync();  // Дополнительный метод
+    void clearAllCache() override;
+    void clearAllCacheAsync();  // Дополнительный метод
     
     // Получение путей (для совместимости, возвращают путь к БД или специальный URL)
-    QString getCachePath(const QString &imageId) const;
-    QString getThumbnailCachePath(const QString &imageId) const;
+    QString getCachePath(const QString &imageId) const override;
+    QString getThumbnailCachePath(const QString &imageId) const override;
     
     // Установить менеджеры
     void setLockManager(LockManager *lockManager);
     void setResourceManager(class ResourceManager *resourceManager);
     
     // Статистика
-    int memoryCacheCount() const;
-    qint64 memoryCacheSize() const;
-    int diskCacheCount() const;  // Количество изображений в постоянном кэше
-    double diskCacheSizeMB() const;
-    double temporaryCacheSizeMB() const;
-    int temporaryCacheCount() const;
+    int memoryCacheCount() const override;
+    qint64 memoryCacheSize() const override;
+    int diskCacheCount() const;  // Количество изображений в постоянном кэше (дополнительный метод)
+    double diskCacheSizeMB() const override;
+    double temporaryCacheSizeMB() const override;
+    int temporaryCacheCount() const override;
     
     // Получение размера конкретного изображения
     Q_INVOKABLE qint64 getImageSize(const QString &imageId) const;  // Размер в байтах (сжатый)
@@ -107,8 +109,8 @@ public:
     Q_INVOKABLE void openTemporaryCacheFolder() const;
     
     // Очистка старых файлов (переименовано для совместимости, очищает старые записи в БД)
-    void cleanupOldFiles(int keepImages = 200, int keepThumbnails = 300);
-    void cleanupOldFilesAsync(int keepImages = 200, int keepThumbnails = 300);
+    void cleanupOldFiles(int keepImages = Constants::DEFAULT_CLEANUP_KEEP_IMAGES, int keepThumbnails = Constants::DEFAULT_CLEANUP_KEEP_THUMBNAILS);
+    void cleanupOldFilesAsync(int keepImages = Constants::DEFAULT_CLEANUP_KEEP_IMAGES, int keepThumbnails = Constants::DEFAULT_CLEANUP_KEEP_THUMBNAILS);
     
 private:
     // RAII обертка для управления соединением с БД
@@ -200,16 +202,7 @@ private:
     QMap<QString, qint64> m_memoryCacheSizes;
     qint64 m_totalMemoryCacheSize = 0;
     
-    // Настройки
-    static constexpr int MAX_MEMORY_CACHE_ITEMS = 20;
-    static constexpr qint64 MAX_MEMORY_CACHE_SIZE = 20 * 1024 * 1024;  // 20 МБ лимит
-    static constexpr int MAX_THUMBNAIL_SIZE = 600;
-    static constexpr int MAX_CACHE_IMAGE_SIZE = 1920;
-    static constexpr int JPEG_QUALITY_THUMBNAIL = 70;
-    static constexpr int JPEG_QUALITY_FULL = 80;
-    static constexpr int WEBP_QUALITY_LOSSLESS = 100;
-    static constexpr int WEBP_QUALITY_LOSSY = 85;
-    static constexpr int PNG_COMPRESSION_LEVEL = 9;
+    // Константы вынесены в Constants.h
     
     QPointer<LockManager> m_lockManager;  // QPointer для автоматической проверки валидности
     QPointer<ResourceManager> m_resourceManager;  // QPointer для автоматической проверки валидности

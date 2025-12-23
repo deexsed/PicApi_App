@@ -3,11 +3,10 @@
 #include "ImageProvider.h"
 #include "CacheManager.h"
 #include "LockManager.h"
-#include <QProcess>
+#include "../core/Logger.h"
 #include <QStandardPaths>
 #include <QDir>
 #include <QFileInfo>
-#include <QDebug>
 #include <QMutexLocker>
 #include <QDateTime>
 #include <algorithm>
@@ -26,32 +25,32 @@
 #endif
 
 ResourceManager::ResourceManager(QObject *parent)
-    : QObject(parent)
+    : IResourceManager(parent)
     , m_monitorTimer(new QTimer(this))
     , m_cleanupTimer(new QTimer(this))
     , m_periodicUnloadTimer(new QTimer(this))
     , m_threadPool(new QThreadPool(this))
 {
     // Настроить пул потоков
-    // Количество потоков = количество ядер CPU, но не менее 2 и не более 8
-    int idealThreadCount = qBound(2, QThread::idealThreadCount(), 8);
+    // Количество потоков = количество ядер CPU, но не менее MIN_THREAD_COUNT и не более MAX_THREAD_COUNT
+    int idealThreadCount = qBound(Constants::MIN_THREAD_COUNT, QThread::idealThreadCount(), Constants::MAX_THREAD_COUNT);
     m_threadPool->setMaxThreadCount(idealThreadCount);
     
-    // Мониторинг каждые 2 секунды
-    m_monitorTimer->setInterval(2000);
+    // Мониторинг ресурсов
+    m_monitorTimer->setInterval(Constants::MONITOR_INTERVAL_MS);
     m_monitorTimer->setSingleShot(false);
     connect(m_monitorTimer, &QTimer::timeout, this, &ResourceManager::onMonitorTimer);
     m_monitorTimer->start();
     
-    // Автоматическая очистка каждые 30 секунд при необходимости
-    m_cleanupTimer->setInterval(30000);
+    // Автоматическая очистка памяти
+    m_cleanupTimer->setInterval(Constants::CLEANUP_INTERVAL_MS);
     m_cleanupTimer->setSingleShot(false);
     connect(m_cleanupTimer, &QTimer::timeout, this, &ResourceManager::performMemoryCleanup);
     m_cleanupTimer->start();
     
-    // Периодическая принудительная выгрузка ОЗУ каждые 60 секунд
+    // Периодическая принудительная выгрузка ОЗУ
     // Это предотвращает постоянное накопление памяти
-    m_periodicUnloadTimer->setInterval(60 * 1000);  // Каждую минуту
+    m_periodicUnloadTimer->setInterval(Constants::PERIODIC_UNLOAD_INTERVAL_MS);
     m_periodicUnloadTimer->setSingleShot(false);
     connect(m_periodicUnloadTimer, &QTimer::timeout, this, &ResourceManager::performPeriodicMemoryUnload);
     m_periodicUnloadTimer->start();
@@ -112,7 +111,7 @@ void ResourceManager::setMemoryLimitMB(double limitMB)
 {
     QMutexLocker locker(getMutex());
     if (qAbs(m_memoryLimitMB - limitMB) > 0.1) {
-        m_memoryLimitMB = qMax(64.0, limitMB);  // Минимум 64 МБ
+        m_memoryLimitMB = qMax(Constants::MIN_MEMORY_LIMIT_MB, limitMB);
         locker.unlock();
         emit memoryLimitChanged();
         checkResourceLimits();
@@ -181,13 +180,13 @@ void ResourceManager::setAggressiveMode(bool enabled)
         
         if (enabled) {
             // Более частый мониторинг в агрессивном режиме
-            m_monitorTimer->setInterval(1000);
-            m_cleanupTimer->setInterval(15000);
-            m_periodicUnloadTimer->setInterval(30 * 1000);  // Каждые 30 секунд в агрессивном режиме
+            m_monitorTimer->setInterval(Constants::MONITOR_INTERVAL_AGGRESSIVE_MS);
+            m_cleanupTimer->setInterval(Constants::CLEANUP_INTERVAL_AGGRESSIVE_MS);
+            m_periodicUnloadTimer->setInterval(Constants::PERIODIC_UNLOAD_INTERVAL_AGGRESSIVE_MS);
         } else {
-            m_monitorTimer->setInterval(2000);
-            m_cleanupTimer->setInterval(30000);
-            m_periodicUnloadTimer->setInterval(60 * 1000);  // Каждую минуту в обычном режиме
+            m_monitorTimer->setInterval(Constants::MONITOR_INTERVAL_MS);
+            m_cleanupTimer->setInterval(Constants::CLEANUP_INTERVAL_MS);
+            m_periodicUnloadTimer->setInterval(Constants::PERIODIC_UNLOAD_INTERVAL_MS);
         }
     }
 }
@@ -198,7 +197,7 @@ QVariantMap ResourceManager::getResourceStats() const
     QVariantMap stats;
     stats["memoryUsageMB"] = m_memoryUsageMB;
     stats["memoryLimitMB"] = m_memoryLimitMB;
-    stats["memoryUsagePercent"] = m_memoryLimitMB > 0 ? (m_memoryUsageMB / m_memoryLimitMB * 100.0) : 0.0;
+    stats["memoryUsagePercent"] = m_memoryLimitMB > 0 ? (m_memoryUsageMB / m_memoryLimitMB * Constants::PERCENT_MULTIPLIER) : 0.0;
     stats["cpuUsagePercent"] = m_cpuUsagePercent;
     stats["cacheSize"] = m_cacheSize;
     stats["isLowMemory"] = m_isLowMemory;
@@ -232,7 +231,7 @@ void ResourceManager::onMonitorTimer()
     checkResourceLimits();
     
     // Автоматическая очистка при необходимости
-    if (m_isLowMemory || (m_aggressiveMode && m_memoryUsageMB > m_memoryLimitMB * 0.7)) {
+    if (m_isLowMemory || (m_aggressiveMode && m_memoryUsageMB > m_memoryLimitMB * Constants::AGGRESSIVE_MEMORY_THRESHOLD)) {
         performMemoryCleanup();
     }
     
@@ -284,7 +283,7 @@ void ResourceManager::updateMemoryUsage()
     // Fallback: используем оценку на основе кэша
     if (m_imageManager) {
         usageMB = m_imageManager->getCacheSizeMB();
-        usageMB *= 2.0;  // Примерная оценка
+        usageMB *= Constants::MEMORY_USAGE_ESTIMATE_FACTOR;
     }
 #endif
     
@@ -316,7 +315,7 @@ void ResourceManager::updateCpuUsage()
         user.LowPart = userTime.dwLowDateTime;
         user.HighPart = userTime.dwHighDateTime;
         // FILETIME в 100-наносекундных интервалах, конвертируем в миллисекунды
-        currentCpuTime = (kernel.QuadPart + user.QuadPart) / 10000;
+        currentCpuTime = (kernel.QuadPart + user.QuadPart) / Constants::FILETIME_TO_MS_DIVISOR;
     } else {
         // Если не удалось получить время, пропускаем обновление
         return;
@@ -349,7 +348,7 @@ void ResourceManager::updateCpuUsage()
         // Если прошло слишком много времени (более 5 секунд), очищаем историю
         // Это означает, что приложение было в фоне или неактивно
         QMutexLocker locker(getMutex());
-        if (wallDelta > 5000) {
+        if (wallDelta > Constants::CPU_MAX_INTERVAL_MS) {
             m_cpuHistory.clear();
             locker.unlock();
             // Обновляем значения и выходим, не добавляя в историю
@@ -359,24 +358,24 @@ void ResourceManager::updateCpuUsage()
         }
         locker.unlock();
         
-        // Проверяем, что прошло достаточно времени (минимум 100 мс для точности)
-        if (wallDelta >= 100 && cpuDelta >= 0) {
+        // Проверяем, что прошло достаточно времени для точности
+        if (wallDelta >= Constants::CPU_MIN_INTERVAL_MS && cpuDelta >= 0) {
             // Вычисляем процент использования CPU процессом
             // cpuDelta - время CPU, использованное процессом (все потоки) за wallDelta миллисекунд
             // GetProcessTimes возвращает суммарное время CPU для всех потоков процесса
             // Если процесс использует 100% одного ядра, cpuDelta = wallDelta для этого ядра
             // Для многоядерной системы: если процесс использует 100% всех ядер,
             // то cpuDelta = wallDelta * cpuCoreCount
-            // Поэтому процент = (cpuDelta / wallDelta) / cpuCoreCount * 100
-            // Или проще: процент = (cpuDelta / (wallDelta * cpuCoreCount)) * 100
-            cpuPercent = (static_cast<double>(cpuDelta) / (static_cast<double>(wallDelta) * cpuCoreCount)) * 100.0;
-            cpuPercent = qBound(0.0, cpuPercent, 100.0);
+            // Поэтому процент = (cpuDelta / wallDelta) / cpuCoreCount * PERCENT_MULTIPLIER
+            // Или проще: процент = (cpuDelta / (wallDelta * cpuCoreCount)) * PERCENT_MULTIPLIER
+            cpuPercent = (static_cast<double>(cpuDelta) / (static_cast<double>(wallDelta) * cpuCoreCount)) * Constants::PERCENT_MULTIPLIER;
+            cpuPercent = qBound(0.0, cpuPercent, Constants::PERCENT_MULTIPLIER);
         }
     }
     
     // Обновить значения для следующего вызова только если прошло достаточно времени
     // Это предотвращает накопление ошибок при частых вызовах
-    if (lastWallTime == 0 || (currentWallTime - lastWallTime) >= 100) {
+    if (lastWallTime == 0 || (currentWallTime - lastWallTime) >= Constants::CPU_MIN_INTERVAL_MS) {
         lastWallTime = currentWallTime;
         lastCpuTime = currentCpuTime;
     }
@@ -385,7 +384,7 @@ void ResourceManager::updateCpuUsage()
     QMutexLocker locker(getMutex());
     if (cpuPercent > 0.0 || m_cpuHistory.isEmpty()) {
         m_cpuHistory.append(cpuPercent);
-        if (m_cpuHistory.size() > CPU_HISTORY_SIZE) {
+        if (m_cpuHistory.size() > Constants::CPU_HISTORY_SIZE) {
             m_cpuHistory.removeFirst();
         }
     }
@@ -428,22 +427,22 @@ void ResourceManager::checkResourceLimits()
     
     // Проверка памяти
     double memoryPercent = m_memoryLimitMB > 0 ? (m_memoryUsageMB / m_memoryLimitMB) : 0.0;
-    m_isLowMemory = memoryPercent >= MEMORY_WARNING_THRESHOLD;
+    m_isLowMemory = memoryPercent >= Constants::MEMORY_WARNING_THRESHOLD;
     
     // Проверка CPU
-    m_isHighCpu = m_cpuUsagePercent >= CPU_WARNING_THRESHOLD;
+    m_isHighCpu = m_cpuUsagePercent >= Constants::CPU_WARNING_THRESHOLD;
     
     // Эмиссия сигналов при изменении статуса
     if (wasLowMemory != m_isLowMemory) {
         locker.unlock();
         emit memoryStatusChanged();
         if (m_isLowMemory) {
-            if (memoryPercent >= MEMORY_CRITICAL_THRESHOLD) {
+            if (memoryPercent >= Constants::MEMORY_CRITICAL_THRESHOLD) {
                 emit resourceCritical(QString("Критическое использование памяти: %1%")
-                                      .arg(memoryPercent * 100.0, 0, 'f', 1));
+                                      .arg(memoryPercent * Constants::PERCENT_MULTIPLIER, 0, 'f', 1));
             } else {
                 emit resourceWarning(QString("Высокое использование памяти: %1%")
-                                     .arg(memoryPercent * 100.0, 0, 'f', 1));
+                                     .arg(memoryPercent * Constants::PERCENT_MULTIPLIER, 0, 'f', 1));
             }
         }
         locker.relock();
@@ -453,12 +452,16 @@ void ResourceManager::checkResourceLimits()
         locker.unlock();
         emit cpuStatusChanged();
         if (m_isHighCpu) {
-            if (m_cpuUsagePercent >= CPU_CRITICAL_THRESHOLD) {
-                emit resourceCritical(QString("Критическая нагрузка CPU: %1%")
-                                      .arg(m_cpuUsagePercent, 0, 'f', 1));
+            if (m_cpuUsagePercent >= Constants::CPU_CRITICAL_THRESHOLD) {
+                QString msg = QString("Критическая нагрузка CPU: %1%")
+                              .arg(m_cpuUsagePercent, 0, 'f', 1);
+                LOG_CRITICAL(Logger::CATEGORY_RESOURCE, msg);
+                emit resourceCritical(msg);
             } else {
-                emit resourceWarning(QString("Высокая нагрузка CPU: %1%")
-                                     .arg(m_cpuUsagePercent, 0, 'f', 1));
+                QString msg = QString("Высокая нагрузка CPU: %1%")
+                              .arg(m_cpuUsagePercent, 0, 'f', 1);
+                LOG_WARNING(Logger::CATEGORY_RESOURCE, msg);
+                emit resourceWarning(msg);
             }
         }
         locker.relock();
@@ -499,6 +502,16 @@ void ResourceManager::performMemoryCleanup()
     
     double cacheSizeAfter = m_imageManager->getCacheSizeMB();
     
+    // Логирование успешной очистки
+    if (cacheSizeBefore > 0) {
+        double freedMB = cacheSizeBefore - cacheSizeAfter;
+        LOG_INFO(Logger::CATEGORY_RESOURCE, 
+            QString("Memory cleanup completed: freed %1 MB (before: %2 MB, after: %3 MB)")
+                .arg(freedMB, 0, 'f', 2)
+                .arg(cacheSizeBefore, 0, 'f', 2)
+                .arg(cacheSizeAfter, 0, 'f', 2));
+    }
+    
     // Обновить статистику
     updateMemoryUsage();
     
@@ -515,7 +528,7 @@ void ResourceManager::performMemoryCleanup()
     memoryUsageMB = m_memoryUsageMB;
     
     // Если в агрессивном режиме, применить дополнительные меры
-    if (aggressiveMode && memoryUsageMB > memoryLimitMB * 0.8) {
+    if (aggressiveMode && memoryUsageMB > memoryLimitMB * Constants::AGGRESSIVE_MODE_DISABLE_THRESHOLD) {
         locker.unlock();
         enforceMemoryLimits();
     }
@@ -545,7 +558,7 @@ void ResourceManager::enforceMemoryLimits()
 {
     QMutexLocker locker(getMutex());
     
-    if (m_memoryUsageMB <= m_memoryLimitMB * 0.8) {
+    if (m_memoryUsageMB <= m_memoryLimitMB * Constants::AGGRESSIVE_MODE_DISABLE_THRESHOLD) {
         return;  // В пределах нормы
     }
     
