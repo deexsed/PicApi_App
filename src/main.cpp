@@ -20,6 +20,8 @@
 #include "core/Logger.h"
 #include "core/UserActionTracker.h"
 #include "core/CrashHandler.h"
+#include "core/ProgressManager.h"
+#include "core/NotificationManager.h"
 #include "models/ApiModel.h"
 #include "models/ImageModel.h"
 #include "models/TagModel.h"
@@ -100,6 +102,8 @@ int main(int argc, char *argv[])
     
     // Создать все менеджеры (SettingsManager уже создан выше)
     LockManager lockManager;
+    ProgressManager progressManager;
+    NotificationManager notificationManager;
     ApiManager apiManager;
     CacheManager cacheManager;
     ResourceManager resourceManager;
@@ -110,6 +114,8 @@ int main(int argc, char *argv[])
     // Зарегистрировать все менеджеры в Service Locator
     serviceLocator.registerSettingsManager(&settingsManager);
     serviceLocator.registerLockManager(&lockManager);
+    serviceLocator.registerProgressManager(&progressManager);
+    serviceLocator.registerNotificationManager(&notificationManager);
     serviceLocator.registerApiManager(&apiManager);
     serviceLocator.registerCacheManager(&cacheManager);
     serviceLocator.registerResourceManager(&resourceManager);
@@ -198,6 +204,8 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty("favoriteManager", serviceLocator.favoriteManager());
     engine.rootContext()->setContextProperty("historyManager", serviceLocator.historyManager());
     engine.rootContext()->setContextProperty("userActionTracker", serviceLocator.userActionTracker());
+    engine.rootContext()->setContextProperty("progressManager", serviceLocator.progressManager());
+    engine.rootContext()->setContextProperty("notificationManager", serviceLocator.notificationManager());
     
     QObject::connect(
         &engine,

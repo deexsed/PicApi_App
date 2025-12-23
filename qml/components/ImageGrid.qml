@@ -104,12 +104,23 @@ Item {
         cellWidth: root.cellSize + themeRef.spacingMd
         cellHeight: root.cellSize + themeRef.spacingMd
         clip: true
-        cacheBuffer: Math.max(0, (root.cellSize + themeRef.spacingMd) * 1)  // Кэшировать 1 экран вперед и назад (уменьшено для экономии ОЗУ)
+        // Оптимизированный cacheBuffer: кэшируем 2 экрана вперед и назад для плавной прокрутки
+        cacheBuffer: {
+            var cellHeight = root.cellSize + themeRef.spacingMd
+            // Кэшируем примерно 2 экрана (высота viewport * 2)
+            var buffer = Math.max(cellHeight * 2, height * 2)
+            return Math.max(0, buffer)
+        }
         boundsBehavior: Flickable.StopAtBounds
         flickDeceleration: 2000  // Более плавное замедление
         maximumFlickVelocity: themeRef.flickVelocityMax
         preferredHighlightBegin: 0
         preferredHighlightEnd: 0
+        // Оптимизация производительности
+        displayMarginBeginning: 0
+        displayMarginEnd: 0
+        // Улучшенная виртуализация
+        reuseItems: true
         
         // Infinite scroll: detect when user is near the end (с дебаунсом)
         onContentYChanged: {
@@ -196,21 +207,23 @@ Item {
         }
         
         delegate: Item {
+            id: delegateItem
             width: root.cellSize
             height: root.cellSize
             
             ImageCard {
+                id: imageCard
                 anchors.fill: parent
                 
                 themeRef: root.themeRef
-                imageId: model.imageId
-                imageUrl: model.imageUrl
-                thumbnailUrl: model.thumbnailUrl
-                sourceApi: model.sourceApi
-                tag: model.tag
+                imageId: model.imageId || ""
+                imageUrl: model.imageUrl || ""
+                thumbnailUrl: model.thumbnailUrl || ""
+                sourceApi: model.sourceApi || ""
+                tag: model.tag || ""
                 tags: model.tags || []
-                isGif: model.isGif
-                isCached: model.isCached
+                isGif: model.isGif || false
+                isCached: model.isCached || false
                 isFavorite: model.isFavorite || false
                 isNsfw: model.isNsfw || false
                 showNsfw: root.showNsfwImages
@@ -249,33 +262,109 @@ Item {
             }
         }
         
-        // Loading indicator footer
+        // Modern loading indicator footer
         footer: Item {
             width: gridView.width
-            height: root.isLoading ? 80 : 0
+            height: root.isLoading ? 100 : 0
             visible: root.isLoading
             
             Behavior on height {
-                NumberAnimation { duration: 200 }
+                NumberAnimation { 
+                    duration: themeRef.animFast
+                    easing.type: Easing.OutCubic
+                }
             }
+            
+            Rectangle {
+                anchors.fill: parent
+                color: themeRef.transparent
             
             Row {
                 anchors.centerIn: parent
-                spacing: themeRef.spacingMd
+                    spacing: themeRef.spacingLg
                 visible: root.isLoading
                 
-                LoadingIndicator {
-                    size: themeRef.iconMd
+                    // Modern progress indicator
+                    Item {
+                        width: themeRef.iconLg
+                        height: width
+                        anchors.verticalCenter: parent.verticalCenter
+                        
+                        // Круговой прогресс-бар
+                        Canvas {
+                            id: footerProgressCanvas
+                            anchors.fill: parent
+                            
+                            property real rotationAngle: 0
+                            property real arcLength: 0.6
+                            
+                            onPaint: {
+                                var ctx = getContext("2d")
+                                ctx.reset()
+                                
+                                var centerX = width / 2
+                                var centerY = height / 2
+                                var radius = (Math.min(width, height) - 4) / 2
+                                var lineWidth = 3
+                                
+                                var startAngle = (rotationAngle * Math.PI / 180) - Math.PI / 2
+                                var endAngle = startAngle + (arcLength * 2 * Math.PI)
+                                
+                                // Фоновый круг
+                                ctx.beginPath()
+                                ctx.arc(centerX, centerY, radius, 0, 2 * Math.PI)
+                                ctx.strokeStyle = Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.2)
+                                ctx.lineWidth = lineWidth
+                                ctx.lineCap = "round"
+                                ctx.stroke()
+                                
+                                // Прогресс круг
+                                ctx.beginPath()
+                                ctx.arc(centerX, centerY, radius, startAngle, endAngle)
+                                ctx.strokeStyle = themeRef.accent
+                                ctx.lineWidth = lineWidth
+                                ctx.lineCap = "round"
+                                ctx.stroke()
+                            }
+                            
+                            NumberAnimation on rotationAngle {
+                                running: root.isLoading
+                                from: 0
+                                to: 360
+                                duration: themeRef.animVerySlow
+                                loops: Animation.Infinite
+                            }
+                            
+                            SequentialAnimation on arcLength {
                     running: root.isLoading
-                    themeRef: root.themeRef
+                                loops: Animation.Infinite
+                                NumberAnimation {
+                                    from: 0.2
+                                    to: 0.8
+                                    duration: themeRef.animSlow
+                                    easing.type: Easing.InOutQuad
+                                }
+                                NumberAnimation {
+                                    from: 0.8
+                                    to: 0.2
+                                    duration: themeRef.animSlow
+                                    easing.type: Easing.InOutQuad
+                                }
+                            }
+                            
+                            onRotationAngleChanged: requestPaint()
+                            onArcLengthChanged: requestPaint()
+                        }
                 }
                 
                 Text {
                     text: qsTr("Loading more...")
-                    color: themeRef.textMuted
-                    font.pixelSize: themeRef.fontSizeSm
+                        color: themeRef.textSecondary
+                        font.pixelSize: themeRef.fontSizeMd
                     font.family: themeRef.fontSecondary
+                        font.weight: Font.Medium
                     anchors.verticalCenter: parent.verticalCenter
+                    }
                 }
             }
         }

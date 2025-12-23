@@ -20,19 +20,19 @@ Item {
     property int imageIndex: 0
     
     // Should we blur this image?
-    property bool shouldBlur: isNsfw && !showNsfw
+    readonly property bool shouldBlur: isNsfw && !showNsfw
     
     signal clicked()
     signal favoriteClicked()
     
     // Image states
-    property bool imageReady: root.isGif && settingsManager.autoplayGif ? 
+    readonly property bool imageReady: root.isGif && settingsManager.autoplayGif ? 
                               animatedImage.status === AnimatedImage.Ready : 
                               staticImage.status === Image.Ready
-    property bool imageLoading: root.isGif && settingsManager.autoplayGif ? 
+    readonly property bool imageLoading: root.isGif && settingsManager.autoplayGif ? 
                                 animatedImage.status === AnimatedImage.Loading : 
                                 staticImage.status === Image.Loading
-    property bool imageError: root.isGif && settingsManager.autoplayGif ? 
+    readonly property bool imageError: root.isGif && settingsManager.autoplayGif ? 
                               animatedImage.status === AnimatedImage.Error : 
                               staticImage.status === Image.Error
     
@@ -237,49 +237,28 @@ Item {
         }
     }
     
-            // Loading state
+            // Loading state with modern progress indicator
+            ImageLoadingOverlay {
+                anchors.fill: parent
+                themeRef: root.themeRef
+                isLoading: root.imageLoading
+                progress: {
+                    if (root.isGif && settingsManager.autoplayGif) {
+                        return animatedImage.progress
+                    }
+                    return staticImage.progress
+                }
+            }
+            
+            // Error state
     Rectangle {
         anchors.fill: parent
                 color: themeRef.surface
-        visible: !root.imageReady
-        
-                // Shimmer
-        Rectangle {
-            id: shimmer
-            width: parent.width * 0.5
-            height: parent.height
-            x: -width
-                    visible: root.imageLoading
-            
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: themeRef.transparent }
-                GradientStop { position: 0.5; color: themeRef.overlayWhiteLight }
-                GradientStop { position: 1.0; color: themeRef.transparent }
-            }
-            
-            SequentialAnimation on x {
-                running: root.imageLoading
-                loops: Animation.Infinite
-                        NumberAnimation { to: contentArea.width; duration: themeRef.animVerySlow * 2; easing.type: Easing.InOutQuad }
-                PropertyAction { value: -shimmer.width }
-            }
-        }
-        
-                // Loading indicator
-        LoadingIndicator {
-            anchors.centerIn: parent
-                    size: themeRef.iconXl
-            running: root.imageLoading
-            themeRef: root.themeRef
-            visible: root.imageLoading
-                }
+                visible: root.imageError
                 
-                // Error state
                 Column {
                     anchors.centerIn: parent
                     spacing: themeRef.spacingSm
-                    visible: root.imageError
                     
                     Icon {
                         size: themeRef.iconXl

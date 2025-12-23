@@ -921,4 +921,102 @@
         <translation>Поиск...</translation>
     </message>
 </context>
+<context>
+    <name>ProgressManager</name>
+    <message>
+        <source>%1 completed</source>
+        <translation>%1 завершено</translation>
+    </message>
+    <message>
+        <source>%1 failed</source>
+        <translation>%1 не удалось</translation>
+    </message>
+    <message>
+        <source>Operation cancelled</source>
+        <translation>Операция отменена</translation>
+    </message>
+</context>
+<context>
+    <name>CacheManager</name>
+    <message>
+        <source>Clearing memory cache</source>
+        <translation>Очистка кэша в памяти</translation>
+    </message>
+    <message>
+        <source>Memory cache cleared</source>
+        <translation>Кэш в памяти очищен</translation>
+    </message>
+    <message>
+        <source>Clearing disk cache</source>
+        <translation>Очистка дискового кэша</translation>
+    </message>
+    <message>
+        <source>Clearing images...</source>
+        <translation>Очистка изображений...</translation>
+    </message>
+    <message>
+        <source>Clearing thumbnails...</source>
+        <translation>Очистка миниатюр...</translation>
+    </message>
+    <message>
+        <source>Disk cache cleared</source>
+        <translation>Дисковый кэш очищен</translation>
+    </message>
+    <message>
+        <source>Clearing all cache</source>
+        <translation>Очистка всего кэша</translation>
+    </message>
+    <message>
+        <source>Clearing memory cache...</source>
+        <translation>Очистка кэша в памяти...</translation>
+    </message>
+    <message>
+        <source>Clearing disk cache...</source>
+        <translation>Очистка дискового кэша...</translation>
+    </message>
+    <message>
+        <source>All cache cleared</source>
+        <translation>Весь кэш очищен</translation>
+    </message>
+    <message>
+        <source>Clearing temporary cache</source>
+        <translation>Очистка временного кэша</translation>
+    </message>
+    <message>
+        <source>Temporary cache cleared</source>
+        <translation>Временный кэш очищен</translation>
+    </message>
+    <message>
+        <source>Cleaning up old files</source>
+        <translation>Очистка старых файлов</translation>
+    </message>
+    <message>
+        <source>Database initialization error</source>
+        <translation>Ошибка инициализации базы данных</translation>
+    </message>
+    <message>
+        <source>Transaction start error</source>
+        <translation>Ошибка начала транзакции</translation>
+    </message>
+    <message>
+        <source>Removing old images...</source>
+        <translation>Удаление старых изображений...</translation>
+    </message>
+    <message>
+        <source>Removing old thumbnails...</source>
+        <translation>Удаление старых миниатюр...</translation>
+    </message>
+    <message>
+        <source>Optimizing database...</source>
+        <translation>Оптимизация базы данных...</translation>
+    </message>
+    <message>
+        <source>Old files cleaned up</source>
+        <translation>Старые файлы очищены</translation>
+    </message>
+    <message>
+        <source>Cleanup error</source>
+        <translation>Ошибка при очистке</translation>
+    </message>
+</context>
 </TS>

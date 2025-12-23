@@ -124,6 +124,23 @@ Item {
                     }
                 }
                 
+                // Progress indicator for long operations
+                ProgressIndicator {
+                    id: progressIndicator
+                    Layout.fillWidth: true
+                    Layout.leftMargin: themeRef.pageMargin
+                    Layout.rightMargin: themeRef.pageMargin
+                    Layout.preferredHeight: themeRef.progressIndicatorHeight
+                    themeRef: root.themeRef
+                    
+                    isActive: progressManager ? progressManager.isActive : false
+                    progress: progressManager ? progressManager.progress : 0
+                    operationName: progressManager ? progressManager.currentOperation : ""
+                    statusText: progressManager ? progressManager.statusText : ""
+                    
+                    visible: isActive
+                }
+                
                 // API Sources section
                 SettingsSection {
                     Layout.fillWidth: true

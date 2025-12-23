@@ -17,6 +17,7 @@
 #include "../core/Constants.h"
 
 class LockManager;
+class ProgressManager;
 
 /**
  * @brief Менеджер кэширования изображений на основе SQLite
@@ -87,6 +88,7 @@ public:
     // Установить менеджеры
     void setLockManager(LockManager *lockManager);
     void setResourceManager(class ResourceManager *resourceManager);
+    void setProgressManager(class ProgressManager *progressManager);
     
     // Статистика
     int memoryCacheCount() const override;
@@ -206,6 +208,7 @@ private:
     
     QPointer<LockManager> m_lockManager;  // QPointer для автоматической проверки валидности
     QPointer<ResourceManager> m_resourceManager;  // QPointer для автоматической проверки валидности
+    QPointer<ProgressManager> m_progressManager;  // QPointer для отслеживания прогресса
     mutable QMutex m_mutex;
     
     // SQLite база данных

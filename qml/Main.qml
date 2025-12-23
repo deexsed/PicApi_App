@@ -471,6 +471,67 @@ ApplicationWindow {
                 contentLeftMargin = navBar.expanded ? theme.navBarWidthExpanded : theme.navBarWidth
             }
             
+            // Global progress indicator (visible on all pages)
+            ProgressIndicator {
+                id: globalProgressIndicator
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.margins: theme.spacingMd
+                z: theme.zNotification
+                themeRef: theme
+
+                isActive: progressManager ? progressManager.isActive : false
+                progress: progressManager ? progressManager.progress : 0
+                operationName: progressManager ? progressManager.currentOperation : ""
+                statusText: progressManager ? progressManager.statusText : ""
+
+                visible: isActive
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: theme.animFast
+                        easing.type: Easing.OutCubic
+                    }
+                }
+            }
+            
+            // Контейнер уведомлений
+            Column {
+                id: notificationContainer
+                anchors.top: globalProgressIndicator.visible ? globalProgressIndicator.bottom : parent.top
+                anchors.right: parent.right
+                anchors.topMargin: theme.spacingMd
+                anchors.rightMargin: theme.spacingMd
+                anchors.leftMargin: theme.spacingMd
+                spacing: theme.spacingSm
+                z: theme.zNotification + 1
+                width: Math.min(400, parent.width - theme.spacingMd * 2)
+                
+                Repeater {
+                    model: notificationManager ? notificationManager.getNotifications() : []
+                    
+                    NotificationToast {
+                        required property var modelData
+                        themeRef: theme
+                        notificationId: modelData.id
+                        notificationType: modelData.type
+                        title: modelData.title
+                        message: modelData.message
+                        duration: modelData.duration
+                        
+                        Component.onCompleted: {
+                            // Автоматически отметить как прочитанное через небольшую задержку
+                            if (notificationManager && !modelData.isRead) {
+                                Qt.callLater(function() {
+                                    notificationManager.markAsRead(modelData.id)
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+            
             StackLayout {
                 anchors.fill: parent
                 currentIndex: currentPage

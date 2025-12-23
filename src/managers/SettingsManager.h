@@ -24,6 +24,13 @@ class SettingsManager : public ISettingsManager
     Q_PROPERTY(int autoScanTagsInterval READ autoScanTagsInterval WRITE setAutoScanTagsInterval NOTIFY autoScanTagsIntervalChanged)
     Q_PROPERTY(QVariantList customApis READ customApis NOTIFY customApisChanged)
     
+    // ========== Настраиваемые лимиты ==========
+    Q_PROPERTY(int maxImagesInMemory READ maxImagesInMemory WRITE setMaxImagesInMemory NOTIFY maxImagesInMemoryChanged)
+    Q_PROPERTY(qint64 maxMemoryCacheSize READ maxMemoryCacheSize WRITE setMaxMemoryCacheSize NOTIFY maxMemoryCacheSizeChanged)
+    Q_PROPERTY(int maxConcurrentDownloads READ maxConcurrentDownloads WRITE setMaxConcurrentDownloads NOTIFY maxConcurrentDownloadsChanged)
+    Q_PROPERTY(int maxConcurrentRequests READ maxConcurrentRequests WRITE setMaxConcurrentRequests NOTIFY maxConcurrentRequestsChanged)
+    Q_PROPERTY(double memoryLimitMB READ memoryLimitMB WRITE setMemoryLimitMB NOTIFY memoryLimitMBChanged)
+    
 public:
     explicit SettingsManager(QObject *parent = nullptr);
     ~SettingsManager() override = default;
@@ -164,6 +171,22 @@ public:
      */
     Q_INVOKABLE bool hasCustomTags(const QString &apiId) const;
     
+    // ========== Настраиваемые лимиты ==========
+    int maxImagesInMemory() const;
+    void setMaxImagesInMemory(int count);
+    
+    qint64 maxMemoryCacheSize() const;  // В байтах
+    void setMaxMemoryCacheSize(qint64 size);
+    
+    int maxConcurrentDownloads() const;
+    void setMaxConcurrentDownloads(int count);
+    
+    int maxConcurrentRequests() const;
+    void setMaxConcurrentRequests(int count);
+    
+    double memoryLimitMB() const;
+    void setMemoryLimitMB(double limitMB);
+    
 signals:
     void nsfwEnabledChanged();
     void autoRefreshChanged();
@@ -183,11 +206,17 @@ signals:
     void apiRemoved(const QString &id);
     void categoriesChanged(const QString &apiId);
     void apiNsfwChanged(const QString &apiId);
+    void maxImagesInMemoryChanged();
+    void maxMemoryCacheSizeChanged();
+    void maxConcurrentDownloadsChanged();
+    void maxConcurrentRequestsChanged();
+    void memoryLimitMBChanged();
     
 private:
     void initializeProviderSettings();
     void saveCustomApis(const QVariantList &apis);
     QString generateApiId() const;
+    void migrateSettings();  // Миграция настроек при изменении версии
     
     std::unique_ptr<QSettings> m_settings;
 };

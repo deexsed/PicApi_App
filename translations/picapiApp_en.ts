@@ -989,5 +989,103 @@
         <translation>Search...</translation>
     </message>
 </context>
+<context>
+    <name>ProgressManager</name>
+    <message>
+        <source>%1 completed</source>
+        <translation>%1 completed</translation>
+    </message>
+    <message>
+        <source>%1 failed</source>
+        <translation>%1 failed</translation>
+    </message>
+    <message>
+        <source>Operation cancelled</source>
+        <translation>Operation cancelled</translation>
+    </message>
+</context>
+<context>
+    <name>CacheManager</name>
+    <message>
+        <source>Clearing memory cache</source>
+        <translation>Clearing memory cache</translation>
+    </message>
+    <message>
+        <source>Memory cache cleared</source>
+        <translation>Memory cache cleared</translation>
+    </message>
+    <message>
+        <source>Clearing disk cache</source>
+        <translation>Clearing disk cache</translation>
+    </message>
+    <message>
+        <source>Clearing images...</source>
+        <translation>Clearing images...</translation>
+    </message>
+    <message>
+        <source>Clearing thumbnails...</source>
+        <translation>Clearing thumbnails...</translation>
+    </message>
+    <message>
+        <source>Disk cache cleared</source>
+        <translation>Disk cache cleared</translation>
+    </message>
+    <message>
+        <source>Clearing all cache</source>
+        <translation>Clearing all cache</translation>
+    </message>
+    <message>
+        <source>Clearing memory cache...</source>
+        <translation>Clearing memory cache...</translation>
+    </message>
+    <message>
+        <source>Clearing disk cache...</source>
+        <translation>Clearing disk cache...</translation>
+    </message>
+    <message>
+        <source>All cache cleared</source>
+        <translation>All cache cleared</translation>
+    </message>
+    <message>
+        <source>Clearing temporary cache</source>
+        <translation>Clearing temporary cache</translation>
+    </message>
+    <message>
+        <source>Temporary cache cleared</source>
+        <translation>Temporary cache cleared</translation>
+    </message>
+    <message>
+        <source>Cleaning up old files</source>
+        <translation>Cleaning up old files</translation>
+    </message>
+    <message>
+        <source>Database initialization error</source>
+        <translation>Database initialization error</translation>
+    </message>
+    <message>
+        <source>Transaction start error</source>
+        <translation>Transaction start error</translation>
+    </message>
+    <message>
+        <source>Removing old images...</source>
+        <translation>Removing old images...</translation>
+    </message>
+    <message>
+        <source>Removing old thumbnails...</source>
+        <translation>Removing old thumbnails...</translation>
+    </message>
+    <message>
+        <source>Optimizing database...</source>
+        <translation>Optimizing database...</translation>
+    </message>
+    <message>
+        <source>Old files cleaned up</source>
+        <translation>Old files cleaned up</translation>
+    </message>
+    <message>
+        <source>Cleanup error</source>
+        <translation>Cleanup error</translation>
+    </message>
+</context>
 </TS>
 

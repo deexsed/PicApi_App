@@ -12,6 +12,7 @@ SettingsManager::SettingsManager(QObject *parent)
     , m_settings(std::make_unique<QSettings>())
 {
     initializeProviderSettings();
+    migrateSettings();
 }
 
 void SettingsManager::initializeProviderSettings()
@@ -588,4 +589,139 @@ void SettingsManager::saveCustomApis(const QVariantList &apis)
 QString SettingsManager::generateApiId() const
 {
     return QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+}
+
+// ========== Настраиваемые лимиты ==========
+
+int SettingsManager::maxImagesInMemory() const
+{
+    return m_settings->value("limits/maxImagesInMemory", Constants::MAX_IMAGES_IN_MEMORY).toInt();
+}
+
+void SettingsManager::setMaxImagesInMemory(int count)
+{
+    int minValue = 50;
+    int maxValue = 1000;
+    int clampedValue = qBound(minValue, count, maxValue);
+    
+    if (maxImagesInMemory() != clampedValue) {
+        m_settings->setValue("limits/maxImagesInMemory", clampedValue);
+        emit maxImagesInMemoryChanged();
+    }
+}
+
+qint64 SettingsManager::maxMemoryCacheSize() const
+{
+    return m_settings->value("limits/maxMemoryCacheSize", Constants::MAX_MEMORY_CACHE_SIZE).toLongLong();
+}
+
+void SettingsManager::setMaxMemoryCacheSize(qint64 size)
+{
+    qint64 minValue = 5 * 1024 * 1024;  // 5 МБ
+    qint64 maxValue = 200 * 1024 * 1024; // 200 МБ
+    qint64 clampedValue = qBound(minValue, size, maxValue);
+    
+    if (maxMemoryCacheSize() != clampedValue) {
+        m_settings->setValue("limits/maxMemoryCacheSize", clampedValue);
+        emit maxMemoryCacheSizeChanged();
+    }
+}
+
+int SettingsManager::maxConcurrentDownloads() const
+{
+    return m_settings->value("limits/maxConcurrentDownloads", Constants::MAX_CONCURRENT_DOWNLOADS).toInt();
+}
+
+void SettingsManager::setMaxConcurrentDownloads(int count)
+{
+    int minValue = 1;
+    int maxValue = 10;
+    int clampedValue = qBound(minValue, count, maxValue);
+    
+    if (maxConcurrentDownloads() != clampedValue) {
+        m_settings->setValue("limits/maxConcurrentDownloads", clampedValue);
+        emit maxConcurrentDownloadsChanged();
+    }
+}
+
+int SettingsManager::maxConcurrentRequests() const
+{
+    return m_settings->value("limits/maxConcurrentRequests", Constants::MAX_CONCURRENT_REQUESTS).toInt();
+}
+
+void SettingsManager::setMaxConcurrentRequests(int count)
+{
+    int minValue = 1;
+    int maxValue = 20;
+    int clampedValue = qBound(minValue, count, maxValue);
+    
+    if (maxConcurrentRequests() != clampedValue) {
+        m_settings->setValue("limits/maxConcurrentRequests", clampedValue);
+        emit maxConcurrentRequestsChanged();
+    }
+}
+
+double SettingsManager::memoryLimitMB() const
+{
+    return m_settings->value("limits/memoryLimitMB", Constants::DEFAULT_MEMORY_LIMIT_MB).toDouble();
+}
+
+void SettingsManager::setMemoryLimitMB(double limitMB)
+{
+    double minValue = Constants::MIN_MEMORY_LIMIT_MB;
+    double maxValue = 2048.0;  // 2 ГБ максимум
+    double clampedValue = qBound(minValue, limitMB, maxValue);
+    
+    if (qAbs(memoryLimitMB() - clampedValue) > 0.1) {
+        m_settings->setValue("limits/memoryLimitMB", clampedValue);
+        emit memoryLimitMBChanged();
+    }
+}
+
+// ========== Миграция настроек ==========
+
+void SettingsManager::migrateSettings()
+{
+    // Версия схемы настроек
+    const QString SETTINGS_VERSION_KEY = "settings/version";
+    const int CURRENT_VERSION = 1;
+    
+    int currentVersion = m_settings->value(SETTINGS_VERSION_KEY, 0).toInt();
+    
+    if (currentVersion >= CURRENT_VERSION) {
+        return; // Миграция не требуется
+    }
+    
+    LOG_INFO(Logger::CATEGORY_GENERAL, QString("Migrating settings from version %1 to %2").arg(currentVersion).arg(CURRENT_VERSION));
+    
+    // Миграция с версии 0 на версию 1
+    if (currentVersion == 0) {
+        // Инициализация лимитов значениями по умолчанию, если они не заданы
+        if (!m_settings->contains("limits/maxImagesInMemory")) {
+            m_settings->setValue("limits/maxImagesInMemory", Constants::MAX_IMAGES_IN_MEMORY);
+        }
+        if (!m_settings->contains("limits/maxMemoryCacheSize")) {
+            m_settings->setValue("limits/maxMemoryCacheSize", Constants::MAX_MEMORY_CACHE_SIZE);
+        }
+        if (!m_settings->contains("limits/maxConcurrentDownloads")) {
+            m_settings->setValue("limits/maxConcurrentDownloads", Constants::MAX_CONCURRENT_DOWNLOADS);
+        }
+        if (!m_settings->contains("limits/maxConcurrentRequests")) {
+            m_settings->setValue("limits/maxConcurrentRequests", Constants::MAX_CONCURRENT_REQUESTS);
+        }
+        if (!m_settings->contains("limits/memoryLimitMB")) {
+            m_settings->setValue("limits/memoryLimitMB", Constants::DEFAULT_MEMORY_LIMIT_MB);
+        }
+        
+        currentVersion = 1;
+    }
+    
+    // Здесь можно добавить будущие миграции
+    // if (currentVersion == 1) { ... currentVersion = 2; }
+    
+    // Сохранить текущую версию
+    m_settings->setValue(SETTINGS_VERSION_KEY, CURRENT_VERSION);
+    m_settings->sync();
+    
+    LOG_INFO(Logger::CATEGORY_GENERAL, "Settings migration completed");
 }

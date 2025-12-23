@@ -343,6 +343,11 @@ QtObject {
     readonly property int inputHeightLg: 52
     readonly property int inputHeightXl: 80
     
+    readonly property int progressBarWidth: 200
+    readonly property int progressBarHeight: 8
+    readonly property int progressIndicatorWidth: 320
+    readonly property int progressIndicatorHeight: 100
+    
     readonly property int windowWidth: 1400
     readonly property int windowHeight: 900
     readonly property int windowMinWidth: 1000

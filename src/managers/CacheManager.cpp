@@ -1,6 +1,7 @@
 #include "CacheManager.h"
 #include "LockManager.h"
 #include "ResourceManager.h"
+#include "../core/ProgressManager.h"
 #include "../core/Logger.h"
 #include "../core/Profiler.h"
 #include <QStandardPaths>
@@ -737,6 +738,13 @@ void CacheManager::removeFromMemoryCache(const QString &imageId)
 
 void CacheManager::clearMemoryCache()
 {
+    const QString operationId = "clearMemoryCache";
+    
+    // Начать отслеживание прогресса
+    if (m_progressManager) {
+        m_progressManager->startOperation(operationId, tr("Clearing memory cache"), 1);
+    }
+    
     QMutexLocker locker(getMutex());
     
     m_memoryCache.clear();
@@ -745,6 +753,11 @@ void CacheManager::clearMemoryCache()
     
     locker.unlock();
     
+    // Завершить отслеживание прогресса
+    if (m_progressManager) {
+        m_progressManager->finishOperation(operationId, true, tr("Memory cache cleared"));
+    }
+    
     emit memoryCacheCountChanged();
     emit memoryCacheSizeChanged();
     emit cacheCleared();
@@ -752,16 +765,58 @@ void CacheManager::clearMemoryCache()
 
 void CacheManager::clearDiskCache()
 {
+    const QString operationId = "clearDiskCache";
+    
+    // Начать отслеживание прогресса
+    if (m_progressManager) {
+        m_progressManager->startOperation(operationId, tr("Clearing disk cache"), 2);
+    }
+    
+    // Очистить таблицу изображений
+    if (m_progressManager) {
+        m_progressManager->updateProgress(operationId, 1, tr("Clearing images..."));
+    }
     clearTable(TABLE_IMAGES);
+    
+    // Очистить таблицу миниатюр
+    if (m_progressManager) {
+        m_progressManager->updateProgress(operationId, 2, tr("Clearing thumbnails..."));
+    }
     clearTable(TABLE_THUMBNAILS);
+    
+    // Завершить отслеживание прогресса
+    if (m_progressManager) {
+        m_progressManager->finishOperation(operationId, true, tr("Disk cache cleared"));
+    }
     
     emit diskCacheSizeChanged();
 }
 
 void CacheManager::clearAllCache()
 {
+    const QString operationId = "clearAllCache";
+    
+    // Начать отслеживание прогресса
+    if (m_progressManager) {
+        m_progressManager->startOperation(operationId, tr("Clearing all cache"), 2);
+    }
+    
+    // Очистить кэш в памяти
+    if (m_progressManager) {
+        m_progressManager->updateProgress(operationId, 1, tr("Clearing memory cache..."));
+    }
     clearMemoryCache();
+    
+    // Очистить дисковый кэш
+    if (m_progressManager) {
+        m_progressManager->updateProgress(operationId, 2, tr("Clearing disk cache..."));
+    }
     clearDiskCache();
+    
+    // Завершить отслеживание прогресса
+    if (m_progressManager) {
+        m_progressManager->finishOperation(operationId, true, tr("All cache cleared"));
+    }
 }
 
 void CacheManager::clearMemoryCacheAsync()
@@ -996,7 +1051,19 @@ bool CacheManager::isTemporaryCached(const QString &imageId, bool isGif) const
 
 void CacheManager::clearTemporaryCache()
 {
+    const QString operationId = "clearTemporaryCache";
+    
+    // Начать отслеживание прогресса
+    if (m_progressManager) {
+        m_progressManager->startOperation(operationId, tr("Clearing temporary cache"), 1);
+    }
+    
     clearTable(TABLE_TEMPORARY);
+    
+    // Завершить отслеживание прогресса
+    if (m_progressManager) {
+        m_progressManager->finishOperation(operationId, true, tr("Temporary cache cleared"));
+    }
     
     emit diskCacheSizeChanged();
     emit temporaryCacheSizeChanged();
@@ -1146,6 +1213,11 @@ void CacheManager::setResourceManager(ResourceManager *resourceManager)
     m_resourceManager = resourceManager;
 }
 
+void CacheManager::setProgressManager(ProgressManager *progressManager)
+{
+    m_progressManager = progressManager;
+}
+
 QMutex* CacheManager::getMutex() const
 {
     if (m_lockManager) {
@@ -1158,7 +1230,17 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
 {
     PROFILE_OPERATION_INFO(QString("Cleanup old files: keepImages=%1, keepThumbnails=%2").arg(keepImages).arg(keepThumbnails), Logger::CATEGORY_DATABASE);
     
+    const QString operationId = "cleanupOldFiles";
+    
+    // Начать отслеживание прогресса
+    if (m_progressManager) {
+        m_progressManager->startOperation(operationId, tr("Cleaning up old files"), 3);
+    }
+    
     if (!ensureDatabaseInitialized()) {
+        if (m_progressManager) {
+            m_progressManager->finishOperation(operationId, false, tr("Database initialization error"));
+        }
         return;
     }
     
@@ -1168,6 +1250,10 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
     if (!m_database.transaction()) {
         LOG_ERROR(Logger::CATEGORY_DATABASE, 
             QString("Failed to start transaction for cleanup: %1").arg(m_database.lastError().text()));
+        locker.unlock();
+        if (m_progressManager) {
+            m_progressManager->finishOperation(operationId, false, tr("Transaction start error"));
+        }
         return;
     }
     
@@ -1175,6 +1261,12 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
     bool success = true;
     
     // Удалить старые изображения
+    if (m_progressManager) {
+        locker.unlock();
+        m_progressManager->updateProgress(operationId, 1, tr("Removing old images..."));
+        locker.relock();
+    }
+    
     query.prepare(QString(
         "DELETE FROM %1 WHERE id NOT IN ("
         "  SELECT id FROM %1 ORDER BY created_at DESC LIMIT ?"
@@ -1189,6 +1281,12 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
     }
     
     // Удалить старые миниатюры
+    if (m_progressManager) {
+        locker.unlock();
+        m_progressManager->updateProgress(operationId, 2, tr("Removing old thumbnails..."));
+        locker.relock();
+    }
+    
     query.prepare(QString(
         "DELETE FROM %1 WHERE id NOT IN ("
         "  SELECT id FROM %1 ORDER BY created_at DESC LIMIT ?"
@@ -1208,12 +1306,25 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
             LOG_ERROR(Logger::CATEGORY_DATABASE, 
                 QString("Failed to commit transaction: %1").arg(m_database.lastError().text()));
             m_database.rollback();
+            success = false;
         } else {
             // Оптимизировать базу данных только после успешной транзакции
+            if (m_progressManager) {
+                locker.unlock();
+                m_progressManager->updateProgress(operationId, 3, tr("Optimizing database..."));
+                locker.relock();
+            }
     query.exec("VACUUM");
         }
     } else {
         m_database.rollback();
+    }
+    
+    locker.unlock();
+    
+    // Завершить отслеживание прогресса
+    if (m_progressManager) {
+        m_progressManager->finishOperation(operationId, success, success ? tr("Old files cleaned up") : tr("Cleanup error"));
     }
     
     emit diskCacheSizeChanged();

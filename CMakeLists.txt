@@ -18,6 +18,8 @@ set(SOURCES
     src/core/Profiler.cpp
     src/core/UserActionTracker.cpp
     src/core/CrashHandler.cpp
+    src/core/ProgressManager.cpp
+    src/core/NotificationManager.cpp
     src/managers/ApiManager.cpp
     src/managers/ImageManager.cpp
     src/managers/SettingsManager.cpp
@@ -51,6 +53,7 @@ set(HEADERS
     src/core/interfaces/IUserActionTracker.h
     src/core/UserActionTracker.h
     src/core/CrashHandler.h
+    src/core/ProgressManager.h
     src/managers/ApiManager.h
     src/managers/ImageManager.h
     src/managers/SettingsManager.h
@@ -91,6 +94,9 @@ qt_add_qml_module(picapiApp
         qml/components/LoadingIndicator.qml
         qml/components/SearchBar.qml
         qml/components/Icon.qml
+        qml/components/ProgressIndicator.qml
+        qml/components/ImageLoadingOverlay.qml
+        qml/components/NotificationToast.qml
         qml/styles/Theme.qml
         qml/styles/ThemeColors.qml
         qml/styles/themes/DarkTheme.qml

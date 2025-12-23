@@ -9,6 +9,8 @@
 #include "../managers/HistoryManager.h"
 #include "UserActionTracker.h"
 #include "CrashHandler.h"
+#include "ProgressManager.h"
+#include "NotificationManager.h"
 #include "Logger.h"
 
 ServiceLocator::ServiceLocator(QObject *parent)
@@ -66,6 +68,16 @@ void ServiceLocator::registerCrashHandler(CrashHandler *handler)
     m_crashHandler = handler;
 }
 
+void ServiceLocator::registerProgressManager(ProgressManager *manager)
+{
+    m_progressManager = manager;
+}
+
+void ServiceLocator::registerNotificationManager(NotificationManager *manager)
+{
+    m_notificationManager = manager;
+}
+
 void ServiceLocator::initializeDependencies()
 {
     if (!m_lockManager) {
@@ -75,13 +87,16 @@ void ServiceLocator::initializeDependencies()
     
     // Инициализация зависимостей в правильном порядке
     
-    // 1. CacheManager требует LockManager и ResourceManager
+    // 1. CacheManager требует LockManager, ResourceManager и ProgressManager
     if (m_cacheManager) {
         if (m_lockManager) {
             m_cacheManager->setLockManager(m_lockManager);
         }
         if (m_resourceManager) {
             m_cacheManager->setResourceManager(m_resourceManager);
+        }
+        if (m_progressManager) {
+            m_cacheManager->setProgressManager(m_progressManager);
         }
     }
     
@@ -169,6 +184,11 @@ void ServiceLocator::initializeDependencies()
             m_crashHandler->setLogger(Logger::instance());
         }
         m_crashHandler->initialize();
+    }
+    
+    // 10. ProgressManager требует LockManager
+    if (m_progressManager && m_lockManager) {
+        m_progressManager->setLockManager(m_lockManager);
     }
     
     emit servicesInitialized();

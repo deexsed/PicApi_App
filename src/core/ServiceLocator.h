@@ -15,6 +15,8 @@ class FavoriteManager;
 class HistoryManager;
 class UserActionTracker;
 class CrashHandler;
+class ProgressManager;
+class NotificationManager;
 
 /**
  * @brief Service Locator для централизованного управления зависимостями
@@ -44,6 +46,8 @@ public:
     void registerHistoryManager(HistoryManager *manager);
     void registerUserActionTracker(UserActionTracker *tracker);
     void registerCrashHandler(CrashHandler *handler);
+    void registerProgressManager(ProgressManager *manager);
+    void registerNotificationManager(NotificationManager *manager);
     
     // Получение сервисов
     LockManager* lockManager() const { return m_lockManager; }
@@ -56,6 +60,8 @@ public:
     HistoryManager* historyManager() const { return m_historyManager; }
     UserActionTracker* userActionTracker() const { return m_userActionTracker; }
     CrashHandler* crashHandler() const { return m_crashHandler; }
+    ProgressManager* progressManager() const { return m_progressManager; }
+    NotificationManager* notificationManager() const { return m_notificationManager; }
     
     // Инициализация всех зависимостей после регистрации всех сервисов
     void initializeDependencies();
@@ -74,6 +80,8 @@ private:
     QPointer<HistoryManager> m_historyManager;
     QPointer<UserActionTracker> m_userActionTracker;
     QPointer<CrashHandler> m_crashHandler;
+    QPointer<ProgressManager> m_progressManager;
+    QPointer<NotificationManager> m_notificationManager;
 };
 
 #endif // SERVICELOCATOR_H
