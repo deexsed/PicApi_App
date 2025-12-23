@@ -8,6 +8,7 @@
 #include <QMutexLocker>
 #include <QReadLocker>
 #include <QWriteLocker>
+#include <QAtomicInt>
 #include <memory>
 #include <map>
 
@@ -60,13 +61,38 @@ public:
     
     // Блокировка с приоритетом (для предотвращения deadlock'ов)
     bool tryLock(const QString &resourceName, int timeoutMs = 1000);
-    void lock(const QString &resourceName);
+    void lock(const QString &resourceName);  // Блокировка без таймаута (может привести к deadlock, не рекомендуется)
+    /**
+     * @brief Блокировка с таймаутом (рекомендуется)
+     * @param resourceName Имя ресурса для блокировки
+     * @param timeoutMs Таймаут в миллисекундах (рекомендуется использовать DEFAULT_LOCK_TIMEOUT_MS)
+     * @return true если блокировка успешна, false при таймауте
+     * @note При таймауте эмитируется сигнал lockTimeout()
+     * @example if (lockManager->lock("cache", LockManager::DEFAULT_LOCK_TIMEOUT_MS)) { ... }
+     */
+    bool lock(const QString &resourceName, int timeoutMs);
     void unlock(const QString &resourceName);
     
     // Чтение/запись блокировки
     bool tryReadLock(const QString &resourceName, int timeoutMs = 1000);
-    void readLock(const QString &resourceName);
-    void writeLock(const QString &resourceName);
+    void readLock(const QString &resourceName);  // Блокировка без таймаута (может привести к deadlock, не рекомендуется)
+    /**
+     * @brief Блокировка для чтения с таймаутом (рекомендуется)
+     * @param resourceName Имя ресурса для блокировки
+     * @param timeoutMs Таймаут в миллисекундах (рекомендуется использовать DEFAULT_LOCK_TIMEOUT_MS)
+     * @return true если блокировка успешна, false при таймауте
+     * @note При таймауте эмитируется сигнал lockTimeout()
+     */
+    bool readLock(const QString &resourceName, int timeoutMs);
+    void writeLock(const QString &resourceName);  // Блокировка без таймаута (может привести к deadlock, не рекомендуется)
+    /**
+     * @brief Блокировка для записи с таймаутом (рекомендуется)
+     * @param resourceName Имя ресурса для блокировки
+     * @param timeoutMs Таймаут в миллисекундах (рекомендуется использовать DEFAULT_LOCK_TIMEOUT_MS)
+     * @return true если блокировка успешна, false при таймауте
+     * @note При таймауте эмитируется сигнал lockTimeout()
+     */
+    bool writeLock(const QString &resourceName, int timeoutMs);
     void readUnlock(const QString &resourceName);
     void writeUnlock(const QString &resourceName);
     
@@ -88,9 +114,9 @@ private:
     struct LockInfo {
         std::unique_ptr<QMutex> mutex;
         std::unique_ptr<QReadWriteLock> readWriteLock;
-        int lockCount = 0;
-        int readLockCount = 0;
-        int writeLockCount = 0;
+        QAtomicInt lockCount = 0;  // Атомарный счетчик для потокобезопасности
+        QAtomicInt readLockCount = 0;  // Атомарный счетчик для потокобезопасности
+        QAtomicInt writeLockCount = 0;  // Атомарный счетчик для потокобезопасности
         QString lastLockedBy;
         qint64 lastLockTime = 0;
         int priority = 0;  // Приоритет ресурса (меньше = выше приоритет)
@@ -106,6 +132,7 @@ private:
     // Пороги для обнаружения deadlock'ов
     static constexpr int DEADLOCK_TIMEOUT_MS = 5000;  // 5 секунд
     static constexpr int MAX_LOCK_COUNT = 100;  // Максимум одновременных блокировок
+    static constexpr int DEFAULT_LOCK_TIMEOUT_MS = 5000;  // Таймаут по умолчанию для блокировок (5 секунд)
 };
 
 #endif // LOCKMANAGER_H

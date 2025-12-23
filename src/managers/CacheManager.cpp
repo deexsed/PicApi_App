@@ -58,14 +58,22 @@ bool CacheManager::ensureDatabaseInitialized() const
     if (m_database.isOpen()) {
         m_database.close();
     }
+    if (!m_connectionName.isEmpty()) {
+        QSqlDatabase::removeDatabase(m_connectionName);
+        m_connectionName.clear();
+    }
     
     // Создать новое соединение с уникальным именем на основе указателя
     m_connectionName = QString("CacheConnection_%1").arg(reinterpret_cast<quintptr>(this), 0, 16);
     m_database = QSqlDatabase::addDatabase("QSQLITE", m_connectionName);
     m_database.setDatabaseName(m_databasePath);
     
-    if (!m_database.open()) {
+    // RAII обертка для автоматического закрытия соединения при ошибках
+    DatabaseConnectionGuard guard(m_database, m_connectionName);
+    
+    if (!guard.open()) {
         qWarning() << "Failed to open cache database:" << m_database.lastError().text();
+        guard.setShouldClose(true);  // Закрыть при ошибке
         return false;
     }
     
@@ -84,6 +92,7 @@ bool CacheManager::ensureDatabaseInitialized() const
     
     if (!query.exec(createImagesTable)) {
         qWarning() << "Failed to create images table:" << query.lastError().text();
+        guard.setShouldClose(true);  // Закрыть при ошибке
         return false;
     }
     
@@ -99,6 +108,7 @@ bool CacheManager::ensureDatabaseInitialized() const
     
     if (!query.exec(createThumbnailsTable)) {
         qWarning() << "Failed to create thumbnails table:" << query.lastError().text();
+        guard.setShouldClose(true);  // Закрыть при ошибке
         return false;
     }
     
@@ -115,14 +125,17 @@ bool CacheManager::ensureDatabaseInitialized() const
     
     if (!query.exec(createTemporaryTable)) {
         qWarning() << "Failed to create temporary table:" << query.lastError().text();
+        guard.setShouldClose(true);  // Закрыть при ошибке
         return false;
     }
     
-    // Создать индексы для оптимизации
+    // Создать индексы для оптимизации (не критично, если не удастся)
     query.exec(QString("CREATE INDEX IF NOT EXISTS idx_images_created ON %1(created_at)").arg(TABLE_IMAGES));
     query.exec(QString("CREATE INDEX IF NOT EXISTS idx_thumbnails_created ON %1(created_at)").arg(TABLE_THUMBNAILS));
     query.exec(QString("CREATE INDEX IF NOT EXISTS idx_temporary_created ON %1(created_at)").arg(TABLE_TEMPORARY));
     
+    // Успешная инициализация - не закрывать соединение
+    guard.setShouldClose(false);
     m_databaseInitialized = true;
     return true;
 }
@@ -131,15 +144,21 @@ void CacheManager::closeDatabase()
 {
     QMutexLocker locker(getMutex());
     
-    // Закрыть соединение, если оно открыто
+    // Закрыть соединение, если открыто
     if (m_database.isOpen()) {
         m_database.close();
     }
     
-    // Не удаляем соединение явно, так как могут оставаться активные QSqlQuery объекты
-    // Qt автоматически очистит все соединения при завершении приложения
-    // Это безопаснее, чем пытаться удалить соединение, которое может быть еще в использовании
-    m_connectionName.clear();
+    // Удалить соединение из реестра Qt
+    if (!m_connectionName.isEmpty()) {
+        // Проверить, что соединение действительно существует перед удалением
+        if (QSqlDatabase::contains(m_connectionName)) {
+            QSqlDatabase::removeDatabase(m_connectionName);
+        }
+        m_connectionName.clear();
+    }
+    
+    // Сбросить флаг инициализации
     m_databaseInitialized = false;
 }
 
@@ -179,129 +198,144 @@ QByteArray CacheManager::decompressData(const QByteArray &compressedData) const
 
 bool CacheManager::saveToDatabase(const QString &tableName, const QString &imageId, const QByteArray &data)
 {
-    try {
-        if (!ensureDatabaseInitialized()) {
-            return false;
-        }
-        
-        // Сжать данные вне блокировки (это может быть долго)
-        QByteArray compressedData;
-        try {
-            compressedData = compressData(data);
-        } catch (const std::exception &e) {
-            qWarning() << "Exception in compressData:" << e.what();
-            // Использовать несжатые данные при ошибке сжатия
-            compressedData = data;
-        } catch (...) {
-            qWarning() << "Unknown exception in compressData";
-            compressedData = data;
-        }
-        
-        QMutexLocker locker(getMutex());
-        
-        // Обработка исключений при SQL операциях
-        try {
-            QSqlQuery query(m_database);
-            if (!query.prepare(QString(
-                "INSERT OR REPLACE INTO %1 (id, data, size, created_at) VALUES (?, ?, ?, ?)"
-            ).arg(tableName))) {
-                qWarning() << "Failed to prepare query:" << query.lastError().text();
-                return false;
-            }
-            
-            query.addBindValue(imageId);
-            query.addBindValue(compressedData);
-            query.addBindValue(compressedData.size());
-            query.addBindValue(QDateTime::currentSecsSinceEpoch());
-            
-            if (!query.exec()) {
-                qWarning() << "Failed to save to database:" << query.lastError().text();
-                // Проверить, не является ли ошибка критической (например, повреждение БД)
-                if (query.lastError().type() == QSqlError::ConnectionError ||
-                    query.lastError().type() == QSqlError::StatementError) {
-                    qWarning() << "Critical database error, attempting to reinitialize";
-                    // Попытка переинициализации БД
-                    m_databaseInitialized = false;
-                    if (!ensureDatabaseInitialized()) {
-                        qWarning() << "Failed to reinitialize database";
-                        return false;
-                    }
-                }
-                return false;
-            }
-            
-            return true;
-        } catch (const std::exception &e) {
-            qWarning() << "Exception in SQL operation:" << e.what();
-            return false;
-        } catch (...) {
-            qWarning() << "Unknown exception in SQL operation";
-            return false;
-        }
-    } catch (const std::exception &e) {
-        qWarning() << "Exception in saveToDatabase:" << e.what();
-        return false;
-    } catch (...) {
-        qWarning() << "Unknown exception in saveToDatabase";
+    if (!ensureDatabaseInitialized()) {
         return false;
     }
+    
+    // Валидация имени таблицы для защиты от SQL Injection
+    if (!isValidTableName(tableName)) {
+        qWarning() << "Invalid table name:" << tableName;
+        return false;
+    }
+    
+    // Сжать данные вне блокировки (это может быть долго)
+    QByteArray compressedData = compressData(data);
+    
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    query.prepare(QString(
+        "INSERT OR REPLACE INTO %1 (id, data, size, created_at) VALUES (?, ?, ?, ?)"
+    ).arg(tableName));
+    
+    query.addBindValue(imageId);
+    query.addBindValue(compressedData);
+    query.addBindValue(compressedData.size());
+    query.addBindValue(QDateTime::currentSecsSinceEpoch());
+    
+    if (!query.exec()) {
+        qWarning() << "Failed to save to database:" << query.lastError().text();
+        return false;
+    }
+    
+    return true;
+}
+
+bool CacheManager::saveBatchToDatabase(const QList<BatchItem> &items)
+{
+    if (items.isEmpty()) {
+        return true;
+    }
+    
+    if (!ensureDatabaseInitialized()) {
+        return false;
+    }
+    
+    // Валидация всех имен таблиц перед началом транзакции
+    for (const BatchItem &item : items) {
+        if (!isValidTableName(item.tableName)) {
+            qWarning() << "Invalid table name in batch:" << item.tableName;
+            return false;
+        }
+    }
+    
+    // Сжать все данные вне блокировки (это может быть долго)
+    QList<BatchItem> compressedItems;
+    for (const BatchItem &item : items) {
+        BatchItem compressedItem = item;
+        compressedItem.data = compressData(item.data);
+        compressedItems.append(compressedItem);
+    }
+    
+    QMutexLocker locker(getMutex());
+    
+    // Использовать транзакцию для батчинга операций (значительно улучшает производительность)
+    if (!m_database.transaction()) {
+        qWarning() << "Failed to start transaction for batch save:" << m_database.lastError().text();
+        return false;
+    }
+    
+    QSqlQuery query(m_database);
+    qint64 currentTime = QDateTime::currentSecsSinceEpoch();
+    
+    // Выполнить все операции в одной транзакции
+    for (const BatchItem &item : compressedItems) {
+        query.prepare(QString(
+            "INSERT OR REPLACE INTO %1 (id, data, size, created_at) VALUES (?, ?, ?, ?)"
+        ).arg(item.tableName));
+        
+        query.addBindValue(item.imageId);
+        query.addBindValue(item.data);
+        query.addBindValue(item.data.size());
+        query.addBindValue(currentTime);
+        
+        if (!query.exec()) {
+            qWarning() << "Failed to save item in batch:" << query.lastError().text();
+            m_database.rollback();
+            return false;
+        }
+    }
+    
+    // Зафиксировать транзакцию
+    if (!m_database.commit()) {
+        qWarning() << "Failed to commit batch transaction:" << m_database.lastError().text();
+        m_database.rollback();
+        return false;
+    }
+    
+    return true;
 }
 
 QByteArray CacheManager::loadFromDatabase(const QString &tableName, const QString &imageId) const
 {
-    try {
-        if (!ensureDatabaseInitialized()) {
-            return QByteArray();
-        }
-        
-        QMutexLocker locker(getMutex());
-        
-        try {
-            QSqlQuery query(m_database);
-            if (!query.prepare(QString("SELECT data FROM %1 WHERE id = ?").arg(tableName))) {
-                qWarning() << "Failed to prepare query:" << query.lastError().text();
-                return QByteArray();
-            }
-            query.addBindValue(imageId);
-            
-            if (!query.exec() || !query.next()) {
-                return QByteArray();
-            }
-            
-            QByteArray compressedData = query.value(0).toByteArray();
-            if (compressedData.isEmpty()) {
-                return QByteArray();
-            }
-            
-            // Распаковать данные с обработкой исключений
-            try {
-                return decompressData(compressedData);
-            } catch (const std::exception &e) {
-                qWarning() << "Exception in decompressData:" << e.what();
-                return QByteArray();
-            } catch (...) {
-                qWarning() << "Unknown exception in decompressData";
-                return QByteArray();
-            }
-        } catch (const std::exception &e) {
-            qWarning() << "Exception in SQL query:" << e.what();
-            return QByteArray();
-        } catch (...) {
-            qWarning() << "Unknown exception in SQL query";
-            return QByteArray();
-        }
-    } catch (const std::exception &e) {
-        qWarning() << "Exception in loadFromDatabase:" << e.what();
-        return QByteArray();
-    } catch (...) {
-        qWarning() << "Unknown exception in loadFromDatabase";
+    if (!ensureDatabaseInitialized()) {
         return QByteArray();
     }
+    
+    // Валидация имени таблицы для защиты от SQL Injection
+    if (!isValidTableName(tableName)) {
+        qWarning() << "Invalid table name:" << tableName;
+        return QByteArray();
+    }
+    
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    query.prepare(QString("SELECT data FROM %1 WHERE id = ?").arg(tableName));
+    query.addBindValue(imageId);
+    
+    if (!query.exec() || !query.next()) {
+        return QByteArray();
+    }
+    
+    QByteArray compressedData = query.value(0).toByteArray();
+    if (compressedData.isEmpty()) {
+        return QByteArray();
+    }
+    
+    // Распаковать данные
+    return decompressData(compressedData);
 }
 
 bool CacheManager::existsInDatabase(const QString &tableName, const QString &imageId) const
 {
     if (!ensureDatabaseInitialized()) {
+        return false;
+    }
+    
+    // Валидация имени таблицы для защиты от SQL Injection
+    if (!isValidTableName(tableName)) {
+        qWarning() << "Invalid table name:" << tableName;
         return false;
     }
     
@@ -320,38 +354,36 @@ bool CacheManager::existsInDatabase(const QString &tableName, const QString &ima
 
 void CacheManager::clearTable(const QString &tableName)
 {
-    try {
-        if (!ensureDatabaseInitialized()) {
-            return;
-        }
-        
-        QMutexLocker locker(getMutex());
-        
-        try {
-            QSqlQuery query(m_database);
-            if (!query.exec(QString("DELETE FROM %1").arg(tableName))) {
-                qWarning() << "Failed to clear table:" << query.lastError().text();
-            }
-
-            // Оптимизировать базу данных после очистки
-            if (!query.exec("VACUUM")) {
-                qWarning() << "Failed to VACUUM database:" << query.lastError().text();
-            }
-        } catch (const std::exception &e) {
-            qWarning() << "Exception in clearTable SQL operation:" << e.what();
-        } catch (...) {
-            qWarning() << "Unknown exception in clearTable SQL operation";
-        }
-    } catch (const std::exception &e) {
-        qWarning() << "Exception in clearTable:" << e.what();
-    } catch (...) {
-        qWarning() << "Unknown exception in clearTable";
+    if (!ensureDatabaseInitialized()) {
+        return;
     }
+    
+    // Валидация имени таблицы для защиты от SQL Injection
+    if (!isValidTableName(tableName)) {
+        qWarning() << "Invalid table name:" << tableName;
+        return;
+    }
+    
+    QMutexLocker locker(getMutex());
+    
+    QSqlQuery query(m_database);
+    if (!query.exec(QString("DELETE FROM %1").arg(tableName))) {
+        qWarning() << "Failed to clear table:" << query.lastError().text();
+}
+
+    // Оптимизировать базу данных после очистки
+    query.exec("VACUUM");
 }
 
 qint64 CacheManager::getTableSize(const QString &tableName) const
 {
     if (!ensureDatabaseInitialized()) {
+        return 0;
+    }
+    
+    // Валидация имени таблицы для защиты от SQL Injection
+    if (!isValidTableName(tableName)) {
+        qWarning() << "Invalid table name:" << tableName;
         return 0;
     }
     
@@ -370,6 +402,12 @@ qint64 CacheManager::getTableSize(const QString &tableName) const
 int CacheManager::getTableCount(const QString &tableName) const
 {
     if (!ensureDatabaseInitialized()) {
+        return 0;
+    }
+    
+    // Валидация имени таблицы для защиты от SQL Injection
+    if (!isValidTableName(tableName)) {
+        qWarning() << "Invalid table name:" << tableName;
         return 0;
     }
     
@@ -1072,8 +1110,16 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
     
     QMutexLocker locker(getMutex());
     
-    // Удалить старые изображения
+    // Использовать транзакцию для группировки операций (улучшает производительность)
+    if (!m_database.transaction()) {
+        qWarning() << "Failed to start transaction for cleanup:" << m_database.lastError().text();
+        return;
+    }
+    
     QSqlQuery query(m_database);
+    bool success = true;
+    
+    // Удалить старые изображения
     query.prepare(QString(
         "DELETE FROM %1 WHERE id NOT IN ("
         "  SELECT id FROM %1 ORDER BY created_at DESC LIMIT ?"
@@ -1083,6 +1129,7 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
     
     if (!query.exec()) {
         qWarning() << "Failed to cleanup old images:" << query.lastError().text();
+        success = false;
     }
     
     // Удалить старые миниатюры
@@ -1095,10 +1142,21 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
     
     if (!query.exec()) {
         qWarning() << "Failed to cleanup old thumbnails:" << query.lastError().text();
-            }
+        success = false;
+    }
     
-    // Оптимизировать базу данных
-    query.exec("VACUUM");
+    // Зафиксировать транзакцию или откатить при ошибке
+    if (success) {
+        if (!m_database.commit()) {
+            qWarning() << "Failed to commit transaction:" << m_database.lastError().text();
+            m_database.rollback();
+        } else {
+            // Оптимизировать базу данных только после успешной транзакции
+            query.exec("VACUUM");
+        }
+    } else {
+        m_database.rollback();
+    }
     
     emit diskCacheSizeChanged();
 }
@@ -1202,4 +1260,13 @@ QString CacheManager::chooseOptimalFormat(const QImage &image, bool hasAlpha) co
         }
         return "jpg";
     }
+}
+
+bool CacheManager::isValidTableName(const QString &tableName) const
+{
+    // Whitelist разрешенных имен таблиц для защиты от SQL Injection
+    // Проверяем, что имя таблицы совпадает с одной из констант
+    return tableName == TABLE_IMAGES || 
+           tableName == TABLE_THUMBNAILS || 
+           tableName == TABLE_TEMPORARY;
 }

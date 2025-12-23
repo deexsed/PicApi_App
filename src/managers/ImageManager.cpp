@@ -53,19 +53,32 @@ ImageManager::ImageManager(QObject *parent)
                 // Удалить в обратном порядке
                 std::sort(toRemove.begin(), toRemove.end());
                 std::reverse(toRemove.begin(), toRemove.end());
-                for (int idx : toRemove) {
-                    const ImageInfo &img = m_images.at(idx);
-                    QString hashStr = img.urlHash.isEmpty() 
-                        ? QString(QCryptographicHash::hash(img.url.toUtf8(), QCryptographicHash::Sha256).toHex())
-                        : img.urlHash;
-                    m_urlHashes.remove(hashStr);
-                    m_imageIndexMap.remove(img.id);
-                    m_images.removeAt(idx);
+                // Собрать индексы для удаления
+                QList<int> indicesToRemove = toRemove;
+                // Удалить в обратном порядке, чтобы индексы не сдвигались
+                std::sort(indicesToRemove.begin(), indicesToRemove.end());
+                std::reverse(indicesToRemove.begin(), indicesToRemove.end());
+                
+                // Удалить элементы и обновить индексы инкрементально
+                for (int idx : indicesToRemove) {
+                    if (idx >= 0 && idx < m_images.size()) {
+                        const ImageInfo &img = m_images.at(idx);
+                        // Использовать кэшированный хэш вместо пересчета
+                        QString hashStr = img.urlHash.isEmpty() 
+                            ? QString(QCryptographicHash::hash(img.url.toUtf8(), QCryptographicHash::Sha256).toHex())
+                            : img.urlHash;
+                        m_urlHashes.remove(hashStr);
+                        m_imageIndexMap.remove(img.id);
+                        m_images.removeAt(idx);
+                    }
                 }
-                // Пересоздать индекс
-                m_imageIndexMap.clear();
-                for (int i = 0; i < m_images.size(); ++i) {
-                    m_imageIndexMap[m_images.at(i).id] = i;
+                
+                // Обновить индексы инкрементально только для элементов после удаленных позиций
+                if (!indicesToRemove.isEmpty()) {
+                    int minRemovedIndex = indicesToRemove.last();  // Минимальный удаленный индекс
+                    for (int i = minRemovedIndex; i < m_images.size(); ++i) {
+                        m_imageIndexMap[m_images.at(i).id] = i;
+                    }
                 }
             }
         }
@@ -247,7 +260,9 @@ void ImageManager::addImage(const ImageInfo &info)
     // Проверяем, что менеджер кэша установлен перед запуском
     if (m_cacheManager) {
         QTimer::singleShot(0, this, [this, imageId = infoWithHash.id]() {
-            if (m_cacheManager) {  // Дополнительная проверка на случай удаления
+            // QPointer автоматически становится nullptr при удалении объекта,
+            // поэтому повторная проверка безопасна и корректна
+            if (m_cacheManager) {
                 ensureTemporaryCached(imageId);
             }
         });
@@ -257,9 +272,27 @@ void ImageManager::addImage(const ImageInfo &info)
 bool ImageManager::isDuplicate(const QString &url) const
 {
     QMutexLocker locker(getMutex());
-    // Вычисляем хэш только один раз
+    
+    // Оптимизация: сначала попытаться найти изображение по URL и использовать кэшированный хэш
+    // Это избегает вычисления хэша, если изображение уже есть в списке
+    QString hashStr;
+    for (const ImageInfo &img : m_images) {
+        if (img.url == url) {
+            // Найдено изображение - использовать кэшированный хэш (если есть)
+            if (!img.urlHash.isEmpty()) {
+                hashStr = img.urlHash;
+                // Хэш уже должен быть в m_urlHashes, но проверим для надежности
+                return m_urlHashes.contains(hashStr);
+            }
+            // Если хэш не кэширован, выйдем из цикла и вычислим его
+            break;
+        }
+    }
+    
+    // Если не нашли изображение или у него нет кэшированного хэша, вычислить хэш
     QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256);
-    QString hashStr = QString(hash.toHex());
+    hashStr = QString(hash.toHex());
+    
     return m_urlHashes.contains(hashStr);
 }
 
@@ -738,69 +771,34 @@ bool ImageManager::validateImageData(const QByteArray &data, bool isGif) const
         return false;
     }
     
-    try {
-        if (isGif) {
-            // Для GIF проверяем заголовок файла
-            return (data.size() > 6 && (data.startsWith("GIF87a") || data.startsWith("GIF89a")));
-        } else {
-            // Валидация обычного изображения через QImageReader
-            // Обработка исключений при работе с поврежденными изображениями
-            try {
-                QBuffer buffer;
-                buffer.setData(data);
-                if (!buffer.open(QIODevice::ReadOnly)) {
-                    qWarning() << "Failed to open buffer for image validation";
-                    return false;
-                }
-                QImageReader reader(&buffer);
-                return reader.canRead();
-            } catch (const std::exception &e) {
-                qWarning() << "Exception in image validation:" << e.what();
-                return false;
-            } catch (...) {
-                qWarning() << "Unknown exception in image validation";
-                return false;
-            }
-        }
-    } catch (const std::exception &e) {
-        qWarning() << "Exception in validateImageData:" << e.what();
-        return false;
-    } catch (...) {
-        qWarning() << "Unknown exception in validateImageData";
-        return false;
+    if (isGif) {
+        // Для GIF проверяем заголовок файла
+        return (data.size() > 6 && (data.startsWith("GIF87a") || data.startsWith("GIF89a")));
+    } else {
+        // Валидация обычного изображения через QImageReader
+        QBuffer buffer;
+        buffer.setData(data);
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer);
+        return reader.canRead();
     }
 }
 
 QSize ImageManager::getImageSize(const QByteArray &data) const
 {
-    try {
-        QBuffer buffer;
-        buffer.setData(data);
-        if (!buffer.open(QIODevice::ReadOnly)) {
-            qWarning() << "Failed to open buffer for image size";
-            return QSize();
-        }
-        QImageReader reader(&buffer);
-        try {
-            return reader.size();
-        } catch (const std::exception &e) {
-            qWarning() << "Exception in getImageSize:" << e.what();
-            return QSize();
-        } catch (...) {
-            qWarning() << "Unknown exception in getImageSize";
-            return QSize();
-        }
-    } catch (const std::exception &e) {
-        qWarning() << "Exception in getImageSize (outer):" << e.what();
-        return QSize();
-    } catch (...) {
-        qWarning() << "Unknown exception in getImageSize (outer)";
-        return QSize();
-    }
+    QBuffer buffer;
+    buffer.setData(data);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
+    return reader.size();
 }
 
 void ImageManager::onDownloadFinished(QNetworkReply *reply)
 {
+    if (!reply) {
+        return;
+    }
+    
     // Проверить, не является ли это временной загрузкой
     {
         QMutexLocker locker(getMutex());
@@ -813,10 +811,24 @@ void ImageManager::onDownloadFinished(QNetworkReply *reply)
     
     auto it = m_pendingDownloads.find(reply);
     if (it == m_pendingDownloads.end()) {
+        // Сохранить данные и ошибку до deleteLater для безопасности
+        QNetworkReply::NetworkError error = reply->error();
+        QString errorString = reply->errorString();
+        Q_UNUSED(error);
+        Q_UNUSED(errorString);
         reply->deleteLater();
         return;
     }
     
+    // Сохранить данные и ошибку до deleteLater (критично для безопасности)
+    QNetworkReply::NetworkError error = reply->error();
+    QString errorString = reply->errorString();
+    QByteArray data;
+    if (error == QNetworkReply::NoError) {
+        data = reply->readAll();
+    }
+    
+    // Удалить reply после сохранения всех необходимых данных
     reply->deleteLater();
     
     QString imageId = it.value();
@@ -827,169 +839,106 @@ void ImageManager::onDownloadFinished(QNetworkReply *reply)
         ++m_completedDownloads;
     }
     
-    if (reply->error() != QNetworkReply::NoError) {
-        emit downloadError(imageId, reply->errorString());
-    } else {
-        QByteArray data = reply->readAll();
-        
-        // Обработка изображения в фоновом потоке
-        if (m_resourceManager) {
-            QByteArray dataCopy = data;  // Создать копию для использования в лямбде
-            m_resourceManager->runInBackground([this, imageId, dataCopy]() mutable {
-                try {
-                    // Validate image data
-                    bool isValid = false;
-                    try {
-                        isValid = validateImageData(dataCopy);
-                    } catch (const std::exception &e) {
-                        qWarning() << "Exception in validateImageData:" << e.what();
-                        isValid = false;
-                    } catch (...) {
-                        qWarning() << "Unknown exception in validateImageData";
-                        isValid = false;
-                    }
-                    
-                    if (!isValid) {
-                        // Вернуться в главный поток для эмиссии ошибки
-                        QTimer::singleShot(0, this, [this, imageId]() {
-                            emit downloadError(imageId, "Invalid image data");
-                        });
-                        return;
-                    }
-                    
-                    // Извлечь размеры изображения
-                    QSize imageSize;
-                    int width = 0;
-                    int height = 0;
-                    try {
-                        imageSize = getImageSize(dataCopy);
-                        if (imageSize.isValid() && imageSize.width() > 0 && imageSize.height() > 0) {
-                            width = imageSize.width();
-                            height = imageSize.height();
-                        }
-                    } catch (const std::exception &e) {
-                        qWarning() << "Exception in getImageSize:" << e.what();
-                        width = 0;
-                        height = 0;
-                    } catch (...) {
-                        qWarning() << "Unknown exception in getImageSize";
-                        width = 0;
-                        height = 0;
-                    }
-                    
-                    // Save to cache асинхронно (уже в фоновом потоке)
-                    if (m_cacheManager) {
-                        try {
-                            // Сохранить основное изображение
-                            m_cacheManager->saveToCache(imageId, dataCopy);
-                            
-                            // Сохранить миниатюру
-                            m_cacheManager->saveThumbnailToCache(imageId, dataCopy);
-                        } catch (const std::exception &e) {
-                            qWarning() << "Exception saving to cache:" << e.what();
-                            QString errorMsg = QString::fromUtf8(e.what());
-                            QTimer::singleShot(0, this, [this, imageId, errorMsg]() {
-                                emit downloadError(imageId, QString("Failed to save to cache: %1").arg(errorMsg));
-                            });
-                            return;
-                        } catch (...) {
-                            qWarning() << "Unknown exception saving to cache";
-                            QTimer::singleShot(0, this, [this, imageId]() {
-                                emit downloadError(imageId, "Failed to save to cache: unknown error");
-                            });
-                            return;
-                        }
-                    }
+    if (error != QNetworkReply::NoError) {
+        emit downloadError(imageId, errorString);
+        return;
+    }
+    
+    if (data.isEmpty()) {
+        emit downloadError(imageId, "Empty response");
+        return;
+    }
+    
+    // Обработка изображения в фоновом потоке
+    if (m_resourceManager) {
+        QByteArray dataCopy = data;  // Создать копию для использования в лямбде
+        m_resourceManager->runInBackground([this, imageId, dataCopy]() mutable {
+            // Validate image data
+            if (!validateImageData(dataCopy)) {
+                // Вернуться в главный поток для эмиссии ошибки
+                QTimer::singleShot(0, this, [this, imageId]() {
+                    emit downloadError(imageId, "Invalid image data");
+                });
+                return;
+            }
+            
+            // Извлечь размеры изображения
+            QSize imageSize = getImageSize(dataCopy);
+            int width = 0;
+            int height = 0;
+            if (imageSize.isValid() && imageSize.width() > 0 && imageSize.height() > 0) {
+                width = imageSize.width();
+                height = imageSize.height();
+            }
+            
+            // Save to cache асинхронно (уже в фоновом потоке)
+            if (m_cacheManager) {
+                // Сохранить основное изображение
+                m_cacheManager->saveToCache(imageId, dataCopy);
                 
-                    // Вернуться в главный поток для обновления UI
-                    QTimer::singleShot(0, this, [this, imageId, width, height]() {
-                        try {
-                            // Обновить размеры в ImageInfo
-                            if (width > 0 && height > 0) {
-                                QMutexLocker locker(getMutex());
-                                auto it = m_imageIndexMap.find(imageId);
-                                if (it != m_imageIndexMap.end()) {
-                                    int index = it.value();
-                                    if (index >= 0 && index < m_images.size()) {
-                                        m_images[index].width = width;
-                                        m_images[index].height = height;
-                                        // Обновить timestamp при загрузке
-                                        m_images[index].timestamp = QDateTime::currentMSecsSinceEpoch();
-                                    }
-                                }
-                            }
-                            
-                            // Эмитировать сигналы
-                            emit cachedCountChanged();
-                            emit imageCached(imageId);
-                            
-                            // Сохраняем метаданные после успешного кэширования в фоновом потоке
-                            if (m_resourceManager) {
-                                QList<ImageInfo> imagesCopy;
-                                {
-                                    QMutexLocker locker(getMutex());
-                                    for (const auto &img : m_images) {
-                                        if (isImageCached(img.id)) {
-                                            imagesCopy.append(img);
-                                        }
-                                    }
-                                }
-                                m_resourceManager->runInBackground([imagesCopy]() {
-                                    try {
-                                        QSettings settings;
-                                        QJsonArray array;
-                                        
-                                        for (const auto &img : imagesCopy) {
-                                            QJsonObject obj;
-                                            obj["id"] = img.id;
-                                            obj["url"] = img.url;
-                                            obj["sourceApi"] = img.sourceApi;
-                                            obj["tag"] = img.tag;
-                                            obj["tags"] = QJsonArray::fromStringList(img.tags);
-                                            obj["isGif"] = img.isGif;
-                                            obj["isNsfw"] = img.isNsfw;
-                                            obj["width"] = img.width;
-                                            obj["height"] = img.height;
-                                            obj["timestamp"] = img.timestamp;
-                                            array.append(obj);
-                                        }
-                                        
-                                        settings.setValue("cachedImagesMeta", QJsonDocument(array).toJson(QJsonDocument::Compact));
-                                    } catch (const std::exception &e) {
-                                        qWarning() << "Exception saving cached images meta:" << e.what();
-                                    } catch (...) {
-                                        qWarning() << "Unknown exception saving cached images meta";
-                                    }
-                                });
-                            } else {
-                                try {
-                                    saveCachedImagesMeta();
-                                } catch (const std::exception &e) {
-                                    qWarning() << "Exception in saveCachedImagesMeta:" << e.what();
-                                } catch (...) {
-                                    qWarning() << "Unknown exception in saveCachedImagesMeta";
-                                }
-                            }
-                        } catch (const std::exception &e) {
-                            qWarning() << "Exception in UI update callback:" << e.what();
-                        } catch (...) {
-                            qWarning() << "Unknown exception in UI update callback";
+                // Сохранить миниатюру
+                m_cacheManager->saveThumbnailToCache(imageId, dataCopy);
+            }
+            
+            // Вернуться в главный поток для обновления UI
+            QTimer::singleShot(0, this, [this, imageId, width, height]() {
+                // Обновить размеры в ImageInfo
+                if (width > 0 && height > 0) {
+                    QMutexLocker locker(getMutex());
+                    auto it = m_imageIndexMap.find(imageId);
+                    if (it != m_imageIndexMap.end()) {
+                        int index = it.value();
+                        if (index >= 0 && index < m_images.size()) {
+                            m_images[index].width = width;
+                            m_images[index].height = height;
+                            // Обновить timestamp при загрузке
+                            m_images[index].timestamp = QDateTime::currentMSecsSinceEpoch();
                         }
+                    }
+                }
+                
+                // Эмитировать сигналы
+                emit cachedCountChanged();
+                emit imageCached(imageId);
+                
+                // Сохраняем метаданные после успешного кэширования в фоновом потоке
+                if (m_resourceManager) {
+                    QList<ImageInfo> imagesCopy;
+                    {
+                        QMutexLocker locker(getMutex());
+                        for (const auto &img : m_images) {
+                            if (isImageCached(img.id)) {
+                                imagesCopy.append(img);
+                            }
+                        }
+                    }
+                    m_resourceManager->runInBackground([imagesCopy]() {
+                        QSettings settings;
+                        QJsonArray array;
+                        
+                        for (const auto &img : imagesCopy) {
+                            QJsonObject obj;
+                            obj["id"] = img.id;
+                            obj["url"] = img.url;
+                            obj["sourceApi"] = img.sourceApi;
+                            obj["tag"] = img.tag;
+                            obj["tags"] = QJsonArray::fromStringList(img.tags);
+                            obj["isGif"] = img.isGif;
+                            obj["isNsfw"] = img.isNsfw;
+                            obj["width"] = img.width;
+                            obj["height"] = img.height;
+                            obj["timestamp"] = img.timestamp;
+                            array.append(obj);
+                        }
+                        
+                        settings.setValue("cachedImagesMeta", QJsonDocument(array).toJson(QJsonDocument::Compact));
                     });
-                } catch (const std::exception &e) {
-                    qWarning() << "Exception in image download handler:" << e.what();
-                    QString errorMsg = QString::fromUtf8(e.what());
-                    QTimer::singleShot(0, this, [this, imageId, errorMsg]() {
-                        emit downloadError(imageId, QString("Exception: %1").arg(errorMsg));
-                    });
-                } catch (...) {
-                    qWarning() << "Unknown exception in image download handler";
-                    QTimer::singleShot(0, this, [this, imageId]() {
-                        emit downloadError(imageId, "Unknown exception during image processing");
-                    });
+                } else {
+                    saveCachedImagesMeta();
                 }
             });
-        } else {
+        });
+    } else {
             // Fallback на синхронную обработку (если ResourceManager не установлен)
             QBuffer buffer(&data);
             buffer.open(QIODevice::ReadOnly);
@@ -1065,7 +1014,6 @@ void ImageManager::onDownloadFinished(QNetworkReply *reply)
                 emit downloadError(imageId, "Invalid image data");
             }
         }
-    }
     
     // Update progress
     {
@@ -1442,7 +1390,11 @@ void ImageManager::saveImageToFile(const QString &imageId, const QString &filePa
     QNetworkReply *reply = m_networkManager->get(request);
     
     connect(reply, &QNetworkReply::finished, this, [this, imageId, filePath, reply]() {
-        // Сохранить данные и ошибку до deleteLater
+        if (!reply) {
+            return;
+        }
+        
+        // Сохранить данные и ошибку до deleteLater (критично для безопасности)
         QNetworkReply::NetworkError error = reply->error();
         QString errorString = reply->errorString();
         QByteArray data;
@@ -1706,6 +1658,10 @@ void ImageManager::downloadToTemporaryCache(const QString &imageId)
     // Обработчик завершения загрузки для временного кэша
     // Используем прямой connect, чтобы не попасть в onDownloadFinished
     connect(reply, &QNetworkReply::finished, this, [this, imageId, reply, isGif]() {
+        if (!reply) {
+            return;
+        }
+        
         // Проверить, что это временная загрузка
         bool isTemporary = false;
         {
@@ -1718,10 +1674,12 @@ void ImageManager::downloadToTemporaryCache(const QString &imageId)
         
         if (!isTemporary) {
             // Это не временная загрузка, пусть обработает onDownloadFinished
+            // Но все равно нужно удалить reply
+            reply->deleteLater();
             return;
         }
         
-        // Сохранить данные и ошибку до deleteLater
+        // Сохранить данные и ошибку до deleteLater (критично для безопасности)
         QNetworkReply::NetworkError error = reply->error();
         QByteArray data;
         if (error == QNetworkReply::NoError) {
@@ -1819,28 +1777,47 @@ void ImageManager::cleanupOldImages()
         }
     }
     
-    // Также удалить из m_images и обновить индекс
+    // Собрать индексы для удаления (оптимизация: собираем индексы перед удалением)
+    QList<int> indicesToRemove;
     for (const QString &imageId : toRemove) {
         auto indexIt = m_imageIndexMap.find(imageId);
         if (indexIt != m_imageIndexMap.end()) {
             int index = indexIt.value();
             if (index >= 0 && index < m_images.size()) {
-                const ImageInfo &img = m_images.at(index);
-                QString oldHashStr = img.urlHash.isEmpty() 
-                    ? QString(QCryptographicHash::hash(img.url.toUtf8(), QCryptographicHash::Sha256).toHex())
-                    : img.urlHash;
-                m_urlHashes.remove(oldHashStr);
-                m_images.removeAt(index);
+                indicesToRemove.append(index);
             }
         }
     }
     
-    // Пересоздать индекс после удаления элементов
-    if (!toRemove.isEmpty()) {
-        m_imageIndexMap.clear();
-        for (int i = 0; i < m_images.size(); ++i) {
+    // Удалить в обратном порядке, чтобы индексы не сдвигались при удалении
+    std::sort(indicesToRemove.begin(), indicesToRemove.end());
+    std::reverse(indicesToRemove.begin(), indicesToRemove.end());
+    
+    // Удалить элементы и обновить индексы инкрементально
+    for (int idx : indicesToRemove) {
+        if (idx >= 0 && idx < m_images.size()) {
+            const ImageInfo &img = m_images.at(idx);
+            // Использовать кэшированный хэш вместо пересчета
+            QString oldHashStr = img.urlHash.isEmpty() 
+                ? QString(QCryptographicHash::hash(img.url.toUtf8(), QCryptographicHash::Sha256).toHex())
+                : img.urlHash;
+            m_urlHashes.remove(oldHashStr);
+            m_imageIndexMap.remove(img.id);
+            m_images.removeAt(idx);
+        }
+    }
+    
+    // Обновить индексы инкрементально только для элементов после удаленных позиций
+    // Это намного эффективнее, чем пересоздавать весь индекс
+    if (!indicesToRemove.isEmpty()) {
+        // Найти минимальный удаленный индекс
+        int minRemovedIndex = indicesToRemove.last();  // Последний в отсортированном списке = минимальный
+        
+        // Обновить индексы только для элементов, начиная с минимального удаленного индекса
+        for (int i = minRemovedIndex; i < m_images.size(); ++i) {
             m_imageIndexMap[m_images.at(i).id] = i;
         }
+        
         emit totalCountChanged();
     }
 }

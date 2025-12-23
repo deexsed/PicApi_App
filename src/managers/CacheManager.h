@@ -4,12 +4,14 @@
 #include <QObject>
 #include <QCache>
 #include <QMap>
+#include <QList>
 #include <QMutex>
 #include <QByteArray>
 #include <QString>
 #include <QImage>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QPointer>
 #include <functional>
 
 class LockManager;
@@ -109,6 +111,43 @@ public:
     void cleanupOldFilesAsync(int keepImages = 200, int keepThumbnails = 300);
     
 private:
+    // RAII обертка для управления соединением с БД
+    class DatabaseConnectionGuard {
+    public:
+        DatabaseConnectionGuard(QSqlDatabase &database, QString &connectionName)
+            : m_database(database)
+            , m_connectionName(connectionName)
+            , m_shouldClose(false)
+        {
+        }
+        
+        ~DatabaseConnectionGuard() {
+            if (m_shouldClose && m_database.isOpen()) {
+                m_database.close();
+                if (!m_connectionName.isEmpty()) {
+                    QSqlDatabase::removeDatabase(m_connectionName);
+                }
+            }
+        }
+        
+        void setShouldClose(bool shouldClose) {
+            m_shouldClose = shouldClose;
+        }
+        
+        bool open() {
+            if (!m_database.open()) {
+                m_shouldClose = true;  // Закрыть при ошибке
+                return false;
+            }
+            return true;
+        }
+        
+    private:
+        QSqlDatabase &m_database;
+        QString &m_connectionName;
+        bool m_shouldClose;
+    };
+    
     // Вспомогательный метод для получения мьютекса через LockManager
     QMutex* getMutex() const;
     
@@ -124,9 +163,20 @@ private:
     qint64 getTableSize(const QString &tableName) const;
     int getTableCount(const QString &tableName) const;
     
+    // Батчинг операций БД для улучшения производительности
+    struct BatchItem {
+        QString tableName;
+        QString imageId;
+        QByteArray data;
+    };
+    bool saveBatchToDatabase(const QList<BatchItem> &items);  // Сохранить несколько изображений в одной транзакции
+    
     // Сжатие/распаковка с zlib
     QByteArray compressData(const QByteArray &data) const;
     QByteArray decompressData(const QByteArray &compressedData) const;
+    
+    // Валидация имени таблицы для защиты от SQL Injection
+    bool isValidTableName(const QString &tableName) const;
     
 signals:
     void memoryCacheCountChanged();
@@ -161,8 +211,8 @@ private:
     static constexpr int WEBP_QUALITY_LOSSY = 85;
     static constexpr int PNG_COMPRESSION_LEVEL = 9;
     
-    LockManager *m_lockManager = nullptr;
-    ResourceManager *m_resourceManager = nullptr;
+    QPointer<LockManager> m_lockManager;  // QPointer для автоматической проверки валидности
+    QPointer<ResourceManager> m_resourceManager;  // QPointer для автоматической проверки валидности
     mutable QMutex m_mutex;
     
     // SQLite база данных

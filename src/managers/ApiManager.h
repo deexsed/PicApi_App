@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QUrl>
+#include <QPointer>
 #include <memory>
 #include "../providers/ApiProvider.h"
 
@@ -247,7 +248,7 @@ private:
     void tryNextTagsEndpoint();
     
     std::unique_ptr<QNetworkAccessManager> m_networkManager;
-    ResourceManager *m_resourceManager = nullptr;  // Менеджер ресурсов для асинхронных операций
+    QPointer<ResourceManager> m_resourceManager;  // Менеджер ресурсов для асинхронных операций (QPointer для автоматической проверки валидности)
     
     // reply -> (apiId, category, nsfw, requestType)
     enum class RequestType { Image, Tags, TagsDiscovery };

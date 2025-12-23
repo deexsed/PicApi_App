@@ -8,6 +8,7 @@
 #include <QSet>
 #include <QMutex>
 #include <QTimer>
+#include <QPointer>
 #include <memory>
 #include "ApiManager.h"
 
@@ -123,9 +124,9 @@ private:
     QSize getImageSize(const QByteArray &data) const;
     
     std::unique_ptr<QNetworkAccessManager> m_networkManager;
-    CacheManager *m_cacheManager = nullptr;  // Менеджер кэширования
-    LockManager *m_lockManager = nullptr;    // Менеджер блокировок
-    ResourceManager *m_resourceManager = nullptr;  // Менеджер ресурсов для асинхронных операций
+    QPointer<CacheManager> m_cacheManager;  // Менеджер кэширования (QPointer для автоматической проверки валидности)
+    QPointer<LockManager> m_lockManager;    // Менеджер блокировок (QPointer для автоматической проверки валидности)
+    QPointer<ResourceManager> m_resourceManager;  // Менеджер ресурсов для асинхронных операций (QPointer для автоматической проверки валидности)
     QList<ImageInfo> m_images;
     QMap<QString, int> m_imageIndexMap;  // imageId -> index in m_images для O(1) поиска
     QTimer *m_cleanupTimer;

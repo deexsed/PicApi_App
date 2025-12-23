@@ -522,53 +522,31 @@ void ApiManager::executeTagsRequest(const QString &apiId)
 
 void ApiManager::onNetworkReply(QNetworkReply *reply)
 {
-    try {
-        // Сохранить данные и ошибку до deleteLater
-        QNetworkReply::NetworkError error = QNetworkReply::NoError;
-        QString errorString;
-        QByteArray data;
-        
-        try {
-            if (reply) {
-                error = reply->error();
-                errorString = reply->errorString();
-                data = reply->readAll();
-            }
-        } catch (const std::exception &e) {
-            qWarning() << "Exception reading network reply:" << e.what();
-            error = QNetworkReply::UnknownNetworkError;
-            errorString = QString("Exception: %1").arg(e.what());
-        } catch (...) {
-            qWarning() << "Unknown exception reading network reply";
-            error = QNetworkReply::UnknownNetworkError;
-            errorString = "Unknown exception";
-        }
-        
-        if (reply) {
-            reply->deleteLater();
-        }
-        
-        --m_activeRequests;
-        if (m_activeRequests < 0) {
-            m_activeRequests = 0;
-        }
-        
-        // Попробовать обработать очередь после завершения запроса
-        try {
-            processRequestQueue();
-        } catch (const std::exception &e) {
-            qWarning() << "Exception in processRequestQueue:" << e.what();
-        } catch (...) {
-            qWarning() << "Unknown exception in processRequestQueue";
-        }
-        
-        auto it = m_pendingRequests.find(reply);
-        if (it == m_pendingRequests.end()) {
-            return;
-        }
-        
-        RequestInfo reqInfo = it.value();
-        m_pendingRequests.erase(it);
+    if (!reply) {
+        return;
+    }
+    
+    // Сохранить данные и ошибку до deleteLater (критично для безопасности)
+    QNetworkReply::NetworkError error = reply->error();
+    QString errorString = reply->errorString();
+    QByteArray data = reply->readAll();
+    reply->deleteLater();
+    
+    --m_activeRequests;
+    if (m_activeRequests < 0) {
+        m_activeRequests = 0;
+    }
+    
+    // Попробовать обработать очередь после завершения запроса
+    processRequestQueue();
+    
+    auto it = m_pendingRequests.find(reply);
+    if (it == m_pendingRequests.end()) {
+        return;
+    }
+    
+    RequestInfo reqInfo = it.value();
+    m_pendingRequests.erase(it);
     
     // Обработка TagsDiscovery - отдельная логика (синхронная, так как быстрая)
     if (reqInfo.type == RequestType::TagsDiscovery) {
@@ -588,95 +566,52 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
         // Парсинг JSON в фоновом потоке для TagsDiscovery
         if (m_resourceManager) {
             m_resourceManager->runInBackground([this, data, reqInfo]() {
-                try {
-                    QJsonParseError parseError;
-                    QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-                    
-                    if (parseError.error != QJsonParseError::NoError) {
-                        // Не JSON - пробуем следующий
-                        QTimer::singleShot(0, this, [this]() {
-                            m_discoveryState.currentIndex++;
-                            tryNextTagsEndpoint();
-                        });
-                        return;
-                    }
-                    
-                    // Пробуем распарсить теги
-                    QStringList tags;
-                    try {
-                        tags = parseTagsFromJson(doc);
-                    } catch (const std::exception &e) {
-                        qWarning() << "Exception in parseTagsFromJson:" << e.what();
-                        tags = QStringList();
-                    } catch (...) {
-                        qWarning() << "Unknown exception in parseTagsFromJson";
-                        tags = QStringList();
-                    }
-                    
-                    QString discoveryEndpoint = reqInfo.discoveryEndpoint;
-                    QString baseUrl = m_discoveryState.baseUrl;
-                    
-                    // Вернуться в главный поток для эмиссии сигналов
-                    QTimer::singleShot(0, this, [this, tags, discoveryEndpoint, baseUrl]() {
-                        if (tags.size() >= 3) {  // Минимум 3 тега для валидного результата
-                            m_discoveryState.active = false;
-                            emit tagsDiscovered(baseUrl, tags, discoveryEndpoint);
-                        } else {
-                            // Недостаточно тегов - пробуем следующий
-                            m_discoveryState.currentIndex++;
-                            tryNextTagsEndpoint();
-                        }
-                    });
-                } catch (const std::exception &e) {
-                    qWarning() << "Exception in TagsDiscovery handler:" << e.what();
-                    QTimer::singleShot(0, this, [this]() {
-                        m_discoveryState.currentIndex++;
-                        tryNextTagsEndpoint();
-                    });
-                } catch (...) {
-                    qWarning() << "Unknown exception in TagsDiscovery handler";
-                    QTimer::singleShot(0, this, [this]() {
-                        m_discoveryState.currentIndex++;
-                        tryNextTagsEndpoint();
-                    });
-                }
-            });
-        } else {
-            // Fallback на синхронный парсинг
-            try {
                 QJsonParseError parseError;
                 QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
                 
                 if (parseError.error != QJsonParseError::NoError) {
-                    m_discoveryState.currentIndex++;
-                    tryNextTagsEndpoint();
+                    // Не JSON - пробуем следующий
+                    QTimer::singleShot(0, this, [this]() {
+                        m_discoveryState.currentIndex++;
+                        tryNextTagsEndpoint();
+                    });
                     return;
                 }
                 
-                QStringList tags;
-                try {
-                    tags = parseTagsFromJson(doc);
-                } catch (const std::exception &e) {
-                    qWarning() << "Exception in parseTagsFromJson:" << e.what();
-                    tags = QStringList();
-                } catch (...) {
-                    qWarning() << "Unknown exception in parseTagsFromJson";
-                    tags = QStringList();
-                }
+                // Пробуем распарсить теги
+                QStringList tags = parseTagsFromJson(doc);
+                QString discoveryEndpoint = reqInfo.discoveryEndpoint;
+                QString baseUrl = m_discoveryState.baseUrl;
                 
-                if (tags.size() >= 3) {
-                    m_discoveryState.active = false;
-                    emit tagsDiscovered(m_discoveryState.baseUrl, tags, reqInfo.discoveryEndpoint);
-                } else {
-                    m_discoveryState.currentIndex++;
-                    tryNextTagsEndpoint();
-                }
-            } catch (const std::exception &e) {
-                qWarning() << "Exception in TagsDiscovery handler (sync):" << e.what();
+                // Вернуться в главный поток для эмиссии сигналов
+                QTimer::singleShot(0, this, [this, tags, discoveryEndpoint, baseUrl]() {
+                    if (tags.size() >= 3) {  // Минимум 3 тега для валидного результата
+                        m_discoveryState.active = false;
+                        emit tagsDiscovered(baseUrl, tags, discoveryEndpoint);
+                    } else {
+                        // Недостаточно тегов - пробуем следующий
+                        m_discoveryState.currentIndex++;
+                        tryNextTagsEndpoint();
+                    }
+                });
+            });
+        } else {
+            // Fallback на синхронный парсинг
+            QJsonParseError parseError;
+            QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
+            
+            if (parseError.error != QJsonParseError::NoError) {
                 m_discoveryState.currentIndex++;
                 tryNextTagsEndpoint();
-            } catch (...) {
-                qWarning() << "Unknown exception in TagsDiscovery handler (sync)";
+                return;
+            }
+            
+            QStringList tags = parseTagsFromJson(doc);
+            
+            if (tags.size() >= 3) {
+                m_discoveryState.active = false;
+                emit tagsDiscovered(m_discoveryState.baseUrl, tags, reqInfo.discoveryEndpoint);
+            } else {
                 m_discoveryState.currentIndex++;
                 tryNextTagsEndpoint();
             }
@@ -700,180 +635,106 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
     // Парсинг JSON в фоновом потоке
     if (m_resourceManager) {
         m_resourceManager->runInBackground([this, data, reqInfo]() {
-            try {
-                QJsonParseError parseError;
-                QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-                
-                if (parseError.error != QJsonParseError::NoError) {
-                    // Вернуться в главный поток для установки ошибки
-                    QString apiId = reqInfo.apiId;
-                    QString errorStr = parseError.errorString();
-                    int offset = parseError.offset;
-                    QTimer::singleShot(0, this, [this, apiId, errorStr, offset]() {
-                        setErrorMessage(QString("JSON parse error (%1): %2 at position %3")
-                                        .arg(apiId, errorStr)
-                                        .arg(offset));
-                        emit requestFinished();
-                    });
-                    return;
-                }
-                
-                // Проверяем, что документ не пустой
-                if (doc.isNull() || (doc.isObject() && doc.object().isEmpty() && !doc.isArray())) {
-                    QString apiId = reqInfo.apiId;
-                    QTimer::singleShot(0, this, [this, apiId]() {
-                        setErrorMessage(QString("Empty JSON document from %1").arg(apiId));
-                        emit requestFinished();
-                    });
-                    return;
-                }
-                
-                const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(reqInfo.apiId);
-                if (!provider) {
-                    QString apiId = reqInfo.apiId;
-                    QTimer::singleShot(0, this, [this, apiId]() {
-                        setErrorMessage(QString("Unknown provider: %1").arg(apiId));
-                        emit requestFinished();
-                    });
-                    return;
-                }
-                
-                // Обработка запроса тегов
-                if (reqInfo.type == RequestType::Tags) {
-                    QStringList tags;
-                    try {
-                        tags = parseTagsResponse(doc, *provider);
-                    } catch (const std::exception &e) {
-                        qWarning() << "Exception in parseTagsResponse:" << e.what();
-                        tags = QStringList();
-                    } catch (...) {
-                        qWarning() << "Unknown exception in parseTagsResponse";
-                        tags = QStringList();
-                    }
-                    
-                    QString apiId = reqInfo.apiId;
-                    // Вернуться в главный поток для эмиссии сигналов
-                    QTimer::singleShot(0, this, [this, apiId, tags]() {
-                        emit tagsReceived(apiId, tags);
-                        emit requestFinished();
-                    });
-                    return;
-                }
-                
-                // Обработка запроса изображений
-                ImageInfo image;
-                try {
-                    image = parseResponse(doc, *provider, reqInfo.category, reqInfo.nsfw);
-                } catch (const std::exception &e) {
-                    qWarning() << "Exception in parseResponse:" << e.what();
-                    image = ImageInfo();  // Пустая структура при ошибке
-                } catch (...) {
-                    qWarning() << "Unknown exception in parseResponse";
-                    image = ImageInfo();
-                }
-                
-                // Вернуться в главный поток для эмиссии сигналов
-                QTimer::singleShot(0, this, [this, image]() {
-                    if (!image.url.isEmpty() && isValidImageUrl(image.url)) {
-                        emit imageReceived(image);
-                    }
-                    emit requestFinished();
-                });
-            } catch (const std::exception &e) {
-                qWarning() << "Exception in network reply handler:" << e.what();
-                QString apiId = reqInfo.apiId;
-                QString errorMsg = QString::fromUtf8(e.what());
-                QTimer::singleShot(0, this, [this, apiId, errorMsg]() {
-                    setErrorMessage(QString("Exception processing response from %1: %2")
-                                    .arg(apiId, errorMsg));
-                    emit requestFinished();
-                });
-            } catch (...) {
-                qWarning() << "Unknown exception in network reply handler";
-                QString apiId = reqInfo.apiId;
-                QTimer::singleShot(0, this, [this, apiId]() {
-                    setErrorMessage(QString("Unknown exception processing response from %1").arg(apiId));
-                    emit requestFinished();
-                });
-            }
-        });
-    } else {
-        // Fallback на синхронный парсинг (если ResourceManager не установлен)
-        try {
             QJsonParseError parseError;
             QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
             
             if (parseError.error != QJsonParseError::NoError) {
-                setErrorMessage(QString("JSON parse error (%1): %2 at position %3")
-                                .arg(reqInfo.apiId, parseError.errorString())
-                                .arg(parseError.offset));
-                emit requestFinished();
+                // Вернуться в главный поток для установки ошибки
+                QString apiId = reqInfo.apiId;
+                QString errorStr = parseError.errorString();
+                int offset = parseError.offset;
+                QTimer::singleShot(0, this, [this, apiId, errorStr, offset]() {
+                    setErrorMessage(QString("JSON parse error (%1): %2 at position %3")
+                                    .arg(apiId, errorStr)
+                                    .arg(offset));
+                    emit requestFinished();
+                });
                 return;
             }
             
+            // Проверяем, что документ не пустой
             if (doc.isNull() || (doc.isObject() && doc.object().isEmpty() && !doc.isArray())) {
-                setErrorMessage(QString("Empty JSON document from %1").arg(reqInfo.apiId));
-                emit requestFinished();
+                QString apiId = reqInfo.apiId;
+                QTimer::singleShot(0, this, [this, apiId]() {
+                    setErrorMessage(QString("Empty JSON document from %1").arg(apiId));
+                    emit requestFinished();
+                });
                 return;
             }
             
             const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(reqInfo.apiId);
             if (!provider) {
-                setErrorMessage(QString("Unknown provider: %1").arg(reqInfo.apiId));
-                emit requestFinished();
+                QString apiId = reqInfo.apiId;
+                QTimer::singleShot(0, this, [this, apiId]() {
+                    setErrorMessage(QString("Unknown provider: %1").arg(apiId));
+                    emit requestFinished();
+                });
                 return;
             }
             
+            // Обработка запроса тегов
             if (reqInfo.type == RequestType::Tags) {
-                QStringList tags;
-                try {
-                    tags = parseTagsResponse(doc, *provider);
-                } catch (const std::exception &e) {
-                    qWarning() << "Exception in parseTagsResponse:" << e.what();
-                    tags = QStringList();
-                } catch (...) {
-                    qWarning() << "Unknown exception in parseTagsResponse";
-                    tags = QStringList();
-                }
-                emit tagsReceived(reqInfo.apiId, tags);
-                emit requestFinished();
+                QStringList tags = parseTagsResponse(doc, *provider);
+                
+                QString apiId = reqInfo.apiId;
+                // Вернуться в главный поток для эмиссии сигналов
+                QTimer::singleShot(0, this, [this, apiId, tags]() {
+                    emit tagsReceived(apiId, tags);
+                    emit requestFinished();
+                });
                 return;
             }
             
-            ImageInfo image;
-            try {
-                image = parseResponse(doc, *provider, reqInfo.category, reqInfo.nsfw);
-            } catch (const std::exception &e) {
-                qWarning() << "Exception in parseResponse:" << e.what();
-                image = ImageInfo();
-            } catch (...) {
-                qWarning() << "Unknown exception in parseResponse";
-                image = ImageInfo();
-            }
+            // Обработка запроса изображений
+            ImageInfo image = parseResponse(doc, *provider, reqInfo.category, reqInfo.nsfw);
             
-            if (!image.url.isEmpty() && isValidImageUrl(image.url)) {
-                emit imageReceived(image);
-            }
-            
+            // Вернуться в главный поток для эмиссии сигналов
+            QTimer::singleShot(0, this, [this, image]() {
+                if (!image.url.isEmpty() && isValidImageUrl(image.url)) {
+                    emit imageReceived(image);
+                }
+                emit requestFinished();
+            });
+        });
+    } else {
+        // Fallback на синхронный парсинг (если ResourceManager не установлен)
+        QJsonParseError parseError;
+        QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
+        
+        if (parseError.error != QJsonParseError::NoError) {
+            setErrorMessage(QString("JSON parse error (%1): %2 at position %3")
+                            .arg(reqInfo.apiId, parseError.errorString())
+                            .arg(parseError.offset));
             emit requestFinished();
-        } catch (const std::exception &e) {
-            qWarning() << "Exception in network reply handler (sync):" << e.what();
-            setErrorMessage(QString("Exception processing response from %1: %2")
-                          .arg(reqInfo.apiId, QString::fromUtf8(e.what())));
-            emit requestFinished();
-        } catch (...) {
-            qWarning() << "Unknown exception in network reply handler (sync)";
-            setErrorMessage(QString("Unknown exception processing response from %1").arg(reqInfo.apiId));
-            emit requestFinished();
+            return;
         }
-    }
-    } catch (const std::exception &e) {
-        qWarning() << "Exception in onNetworkReply:" << e.what();
-        setErrorMessage(QString("Exception processing network reply: %1").arg(e.what()));
-        emit requestFinished();
-    } catch (...) {
-        qWarning() << "Unknown exception in onNetworkReply";
-        setErrorMessage("Unknown exception processing network reply");
+        
+        if (doc.isNull() || (doc.isObject() && doc.object().isEmpty() && !doc.isArray())) {
+            setErrorMessage(QString("Empty JSON document from %1").arg(reqInfo.apiId));
+            emit requestFinished();
+            return;
+        }
+        
+        const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(reqInfo.apiId);
+        if (!provider) {
+            setErrorMessage(QString("Unknown provider: %1").arg(reqInfo.apiId));
+            emit requestFinished();
+            return;
+        }
+        
+        if (reqInfo.type == RequestType::Tags) {
+            QStringList tags = parseTagsResponse(doc, *provider);
+            emit tagsReceived(reqInfo.apiId, tags);
+            emit requestFinished();
+            return;
+        }
+        
+        ImageInfo image = parseResponse(doc, *provider, reqInfo.category, reqInfo.nsfw);
+        
+        if (!image.url.isEmpty() && isValidImageUrl(image.url)) {
+            emit imageReceived(image);
+        }
+        
         emit requestFinished();
     }
 }
@@ -881,63 +742,24 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
 ImageInfo ApiManager::parseResponse(const QJsonDocument &doc, const ApiProvider &provider, const QString &category, bool nsfw)
 {
     ImageInfo info;
+    info.sourceApi = provider.id;
+    info.tag = category;
     
-    try {
-        info.sourceApi = provider.id;
-        info.tag = category;
-        
-        // Извлекаем URL используя путь из конфигурации провайдера
-        // Обработка исключений при парсинге JSON
-        try {
-            info.url = provider.extractImageUrl(doc);
-        } catch (const std::exception &e) {
-            qWarning() << "Exception in extractImageUrl:" << e.what();
-            info.url = QString();
-            return info;  // Возвращаем пустую структуру при ошибке
-        } catch (...) {
-            qWarning() << "Unknown exception in extractImageUrl";
-            info.url = QString();
-            return info;
-        }
-        
-        // Определяем NSFW статус
-        try {
-            if (nsfw) {
-                info.isNsfw = true;
-            } else {
-                info.isNsfw = provider.isNsfwByRating(doc);
-            }
-        } catch (const std::exception &e) {
-            qWarning() << "Exception in isNsfwByRating:" << e.what();
-            info.isNsfw = false;  // Безопасное значение по умолчанию
-        } catch (...) {
-            qWarning() << "Unknown exception in isNsfwByRating";
-            info.isNsfw = false;
-        }
-        
-        // Генерируем уникальный ID
-        try {
-            info.id = generateImageId(info.url);
-        } catch (const std::exception &e) {
-            qWarning() << "Exception in generateImageId:" << e.what();
-            // Использовать простой хэш как fallback
-            info.id = QString::number(qHash(info.url));
-        } catch (...) {
-            qWarning() << "Unknown exception in generateImageId";
-            info.id = QString::number(qHash(info.url));
-        }
-        
-        // Определяем GIF
-        info.isGif = info.url.toLower().endsWith(".gif");
-        
-    } catch (const std::exception &e) {
-        qWarning() << "Exception in parseResponse:" << e.what();
-        // Возвращаем пустую структуру при критической ошибке
-        info = ImageInfo();
-    } catch (...) {
-        qWarning() << "Unknown exception in parseResponse";
-        info = ImageInfo();
+    // Извлекаем URL используя путь из конфигурации провайдера
+    info.url = provider.extractImageUrl(doc);
+    
+    // Определяем NSFW статус
+    if (nsfw) {
+        info.isNsfw = true;
+    } else {
+        info.isNsfw = provider.isNsfwByRating(doc);
     }
+    
+    // Генерируем уникальный ID
+    info.id = generateImageId(info.url);
+    
+    // Определяем GIF
+    info.isGif = info.url.toLower().endsWith(".gif");
     
     return info;
 }
@@ -1189,192 +1011,117 @@ QByteArray ApiManager::encryptPassword(const QString &password) const
     // Примечание: Для максимальной безопасности рекомендуется использовать QKeychain
     // или системное хранилище ключей (Windows Credential Manager, macOS Keychain, Linux Secret Service)
     
-    try {
-        QByteArray data = password.toUtf8();
-        
-        if (data.isEmpty()) {
-            return QByteArray();
-        }
-        
-        // Генерация ключа на основе системных данных и уникального идентификатора приложения
-        // Это делает ключ уникальным для каждого пользователя и системы
-        QByteArray keyMaterial = QByteArray("PicAPI_App_Secret_2024");
-        keyMaterial.append(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation).toUtf8());
-        keyMaterial.append(QSysInfo::machineUniqueId());
-        keyMaterial.append(QSysInfo::prettyProductName().toUtf8());
-        
-        // Генерация соли для дополнительной защиты (используем SHA-256 для генерации)
-        QByteArray salt = QCryptographicHash::hash(
-            keyMaterial + QByteArray("_Salt_2024"),
-            QCryptographicHash::Sha256
-        );
-        
-        // Создание основного ключа шифрования (SHA-256)
-        QByteArray key = QCryptographicHash::hash(
-            keyMaterial + salt,
-            QCryptographicHash::Sha256
-        );
-        
-        // Генерация IV (Initialization Vector) для дополнительной безопасности
-        QByteArray iv = QCryptographicHash::hash(
-            salt + keyMaterial + QByteArray("_IV_2024"),
-            QCryptographicHash::Sha256
-        ).left(16);  // Используем первые 16 байт как IV
-        
-        // Шифруем только данные, соль и IV хранятся отдельно
-        QByteArray saltPrefix = salt.left(16);  // Первые 16 байт соли
-        QByteArray encrypted = data;  // Шифруем только данные пароля
-        const int rounds = 3;  // Количество раундов шифрования
-        
-        for (int round = 0; round < rounds; ++round) {
-            QByteArray roundKey = QCryptographicHash::hash(
-                key + QByteArray::number(round) + salt,
-                QCryptographicHash::Sha256
-            );
-            
-            // Применяем шифрование с использованием циклического ключа и IV
-            for (int i = 0; i < encrypted.size(); ++i) {
-                // Комбинируем XOR с циклическим сдвигом и добавлением IV
-                quint8 keyByte = roundKey[i % roundKey.size()];
-                quint8 ivByte = iv[i % iv.size()];
-                quint8 dataByte = encrypted[i];
-                
-                // Более сложное смешивание: XOR + сдвиг + добавление IV
-                encrypted[i] = static_cast<quint8>(
-                    (dataByte ^ keyByte) ^ ivByte
-                ) + static_cast<quint8>((keyByte + ivByte) % 256);
-            }
-            
-            // Перемешивание байтов для дополнительной защиты
-            for (int i = 0; i < encrypted.size() - 1; ++i) {
-                quint8 temp = encrypted[i];
-                encrypted[i] = encrypted[(i + key[i % key.size()]) % encrypted.size()];
-                encrypted[(i + key[i % key.size()]) % encrypted.size()] = temp;
-            }
-        }
-        
-        // Дополнительное хеширование для защиты от простого анализа и проверки целостности
-        QByteArray integrityHash = QCryptographicHash::hash(
-            encrypted + keyMaterial + salt,
-            QCryptographicHash::Sha256
-        );
-        
-        // Объединяем хеш целостности, соль, IV и зашифрованные данные
-        QByteArray result = integrityHash.left(16) + saltPrefix + iv + encrypted;
-        
-        // Кодируем в Base64 для безопасного хранения
-        return result.toBase64();
-    } catch (const std::exception &e) {
-        qWarning() << "Exception in encryptPassword:" << e.what();
-        return QByteArray();
-    } catch (...) {
-        qWarning() << "Unknown exception in encryptPassword";
-        return QByteArray();
+    QByteArray data = password.toUtf8();
+    
+    // Генерация ключа на основе системных данных и уникального идентификатора приложения
+    // Это делает ключ уникальным для каждого пользователя и системы
+    QByteArray keyMaterial = QByteArray("PicAPI_App_Secret_2024");
+    keyMaterial.append(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation).toUtf8());
+    keyMaterial.append(QSysInfo::machineUniqueId());
+    keyMaterial.append(QSysInfo::prettyProductName().toUtf8());
+    
+    // Генерация соли для дополнительной защиты
+    QByteArray salt = QCryptographicHash::hash(
+        keyMaterial + QByteArray("_Salt_2024"),
+        QCryptographicHash::Sha256
+    );
+    
+    // Создание ключа шифрования
+    QByteArray key = QCryptographicHash::hash(
+        keyMaterial + salt,
+        QCryptographicHash::Sha256
+    );
+    
+    // Добавление соли к данным перед шифрованием
+    QByteArray dataWithSalt = salt.left(16) + data; // Используем первые 16 байт соли
+    
+    // XOR шифрование с циклическим ключом
+    QByteArray encrypted;
+    encrypted.resize(dataWithSalt.size());
+    
+    for (int i = 0; i < dataWithSalt.size(); ++i) {
+        encrypted[i] = dataWithSalt[i] ^ key[i % key.size()];
     }
+    
+    // Дополнительное хеширование для защиты от простого анализа
+    QByteArray finalHash = QCryptographicHash::hash(
+        encrypted + keyMaterial,
+        QCryptographicHash::Sha256
+    );
+    
+    // Объединяем хеш и зашифрованные данные
+    QByteArray result = finalHash.left(16) + encrypted; // Первые 16 байт хеша как дополнительная проверка
+    
+    // Кодируем в Base64 для безопасного хранения
+    return result.toBase64();
 }
 
 QString ApiManager::decryptPassword(const QByteArray &encrypted) const
 {
-    try {
-        // Декодируем из Base64
-        QByteArray data = QByteArray::fromBase64(encrypted);
-        
-        if (data.size() < 48) {  // Минимум: 16 (hash) + 16 (salt) + 16 (IV) + данные
-            // Неверный формат данных
-            return QString();
-        }
-        
-        // Извлекаем компоненты: хеш целостности, соль, IV и зашифрованные данные
-        QByteArray integrityHash = data.left(16);
-        QByteArray saltPrefix = data.mid(16, 16);
-        QByteArray iv = data.mid(32, 16);
-        QByteArray encryptedData = data.mid(48);
-        
-        if (encryptedData.isEmpty()) {
-            return QString();
-        }
-        
-        // Генерация ключа (должен совпадать с encryptPassword)
-        QByteArray keyMaterial = QByteArray("PicAPI_App_Secret_2024");
-        keyMaterial.append(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation).toUtf8());
-        keyMaterial.append(QSysInfo::machineUniqueId());
-        keyMaterial.append(QSysInfo::prettyProductName().toUtf8());
-        
-        // Генерация соли
-        QByteArray salt = QCryptographicHash::hash(
-            keyMaterial + QByteArray("_Salt_2024"),
-            QCryptographicHash::Sha256
-        );
-        
-        // Проверка соли
-        if (saltPrefix != salt.left(16)) {
-            // Неверная соль - данные повреждены или ключ неверен
-            return QString();
-        }
-        
-        // Создание ключа дешифрования
-        QByteArray key = QCryptographicHash::hash(
-            keyMaterial + salt,
-            QCryptographicHash::Sha256
-        );
-        
-        // Проверка целостности данных
-        QByteArray expectedHash = QCryptographicHash::hash(
-            encryptedData + keyMaterial + salt,
-            QCryptographicHash::Sha256
-        );
-        
-        if (expectedHash.left(16) != integrityHash) {
-            // Данные повреждены или ключ неверен
-            return QString();
-        }
-        
-        // Дешифрование (обратный процесс шифрования)
-        QByteArray decrypted = encryptedData;
-        const int rounds = 3;  // Количество раундов должно совпадать с шифрованием
-        
-        // Обратный порядок раундов
-        for (int round = rounds - 1; round >= 0; --round) {
-            // Обратное перемешивание байтов
-            QByteArray roundKey = QCryptographicHash::hash(
-                key + QByteArray::number(round) + salt,
-                QCryptographicHash::Sha256
-            );
-            
-            // Обратное перемешивание (в обратном порядке)
-            for (int i = encryptedData.size() - 2; i >= 0; --i) {
-                quint8 temp = decrypted[i];
-                int swapIndex = (i + key[i % key.size()]) % decrypted.size();
-                decrypted[i] = decrypted[swapIndex];
-                decrypted[swapIndex] = temp;
-            }
-            
-            // Обратное шифрование
-            for (int i = 0; i < decrypted.size(); ++i) {
-                quint8 keyByte = roundKey[i % roundKey.size()];
-                quint8 ivByte = iv[i % iv.size()];
-                quint8 dataByte = decrypted[i];
-                
-                // Обратное преобразование
-                quint8 originalByte = static_cast<quint8>(
-                    (dataByte - static_cast<quint8>((keyByte + ivByte) % 256)) ^ keyByte
-                ) ^ ivByte;
-                
-                decrypted[i] = originalByte;
-            }
-        }
-        
-        // После дешифрования decrypted содержит оригинальные данные пароля
-        // (соль и IV уже были извлечены и использованы для дешифрования)
-        
-        return QString::fromUtf8(decrypted);
-    } catch (const std::exception &e) {
-        qWarning() << "Exception in decryptPassword:" << e.what();
-        return QString();
-    } catch (...) {
-        qWarning() << "Unknown exception in decryptPassword";
+    // Декодируем из Base64
+    QByteArray data = QByteArray::fromBase64(encrypted);
+    
+    if (data.size() < 16) {
+        // Неверный формат данных
         return QString();
     }
+    
+    // Извлекаем хеш проверки и зашифрованные данные
+    QByteArray checkHash = data.left(16);
+    QByteArray encryptedData = data.mid(16);
+    
+    // Генерация ключа (должен совпадать с encryptPassword)
+    QByteArray keyMaterial = QByteArray("PicAPI_App_Secret_2024");
+    keyMaterial.append(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation).toUtf8());
+    keyMaterial.append(QSysInfo::machineUniqueId());
+    keyMaterial.append(QSysInfo::prettyProductName().toUtf8());
+    
+    // Генерация соли
+    QByteArray salt = QCryptographicHash::hash(
+        keyMaterial + QByteArray("_Salt_2024"),
+        QCryptographicHash::Sha256
+    );
+    
+    // Создание ключа дешифрования
+    QByteArray key = QCryptographicHash::hash(
+        keyMaterial + salt,
+        QCryptographicHash::Sha256
+    );
+    
+    // Проверка целостности данных
+    QByteArray expectedHash = QCryptographicHash::hash(
+        encryptedData + keyMaterial,
+        QCryptographicHash::Sha256
+    );
+    
+    if (expectedHash.left(16) != checkHash) {
+        // Данные повреждены или ключ неверен
+        return QString();
+    }
+    
+    // Дешифрование
+    QByteArray decrypted;
+    decrypted.resize(encryptedData.size());
+    
+    for (int i = 0; i < encryptedData.size(); ++i) {
+        decrypted[i] = encryptedData[i] ^ key[i % key.size()];
+    }
+    
+    // Извлекаем соль и оригинальные данные
+    if (decrypted.size() < 16) {
+        return QString();
+    }
+    
+    QByteArray extractedSalt = decrypted.left(16);
+    QByteArray originalData = decrypted.mid(16);
+    
+    // Проверка соли
+    if (extractedSalt != salt.left(16)) {
+        // Неверная соль - данные повреждены
+        return QString();
+    }
+    
+    return QString::fromUtf8(originalData);
 }
 
 bool ApiManager::hasValidCredentials(const QString &apiId) const

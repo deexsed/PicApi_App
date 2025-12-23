@@ -8,6 +8,7 @@
 #include <QVariantMap>
 #include <QList>
 #include <QThreadPool>
+#include <QPointer>
 #include <functional>
 #include <memory>
 
@@ -118,11 +119,11 @@ private:
     static constexpr double CPU_WARNING_THRESHOLD = 70.0;     // 70% CPU
     static constexpr double CPU_CRITICAL_THRESHOLD = 85.0;    // 85% CPU
     
-    // Зарегистрированные компоненты
-    ImageManager *m_imageManager = nullptr;
-    ImageProvider *m_imageProvider = nullptr;
-    CacheManager *m_cacheManager = nullptr;  // Менеджер кэширования
-    LockManager *m_lockManager = nullptr;  // Менеджер блокировок
+    // Зарегистрированные компоненты (QPointer для автоматической проверки валидности)
+    QPointer<ImageManager> m_imageManager;
+    QPointer<ImageProvider> m_imageProvider;
+    QPointer<CacheManager> m_cacheManager;  // Менеджер кэширования
+    QPointer<LockManager> m_lockManager;  // Менеджер блокировок
     
     // Управление потоками
     QThreadPool *m_threadPool = nullptr;  // Централизованный пул потоков

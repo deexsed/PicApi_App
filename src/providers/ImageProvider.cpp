@@ -46,20 +46,20 @@ QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &
     // Загрузить изображение из кэша
     QImage image;
     if (m_imageManager) {
-        // Проверить, есть ли изображение в кэше
-        if (m_imageManager->isImageCached(id)) {
-            QByteArray imageData = m_imageManager->getImageData(id);
-            if (!imageData.isEmpty()) {
-                // Проверить, не является ли это GIF
-                bool isGif = (imageData.size() > 6 && 
-                            (imageData.startsWith("GIF87a") || imageData.startsWith("GIF89a")));
-                
-                if (!isGif) {
-                    // Для обычных изображений загружаем через getImage
-                    image = m_imageManager->getImage(id);
-                }
-                // Для GIF возвращаем пустое изображение - QML должен использовать оригинальный URL
+        // Оптимизация: загрузить данные напрямую, избегая множественных проверок кэша
+        // getImageData() уже проверяет кэш внутри, поэтому не нужно вызывать isImageCached() отдельно
+        QByteArray imageData = m_imageManager->getImageData(id);
+        if (!imageData.isEmpty()) {
+            // Проверить, не является ли это GIF
+            bool isGif = (imageData.size() > 6 && 
+                        (imageData.startsWith("GIF87a") || imageData.startsWith("GIF89a")));
+            
+            if (!isGif) {
+                // Для обычных изображений загружаем из уже полученных данных
+                // Избегаем повторного вызова getImageData() через getImage()
+                image.loadFromData(imageData);
             }
+            // Для GIF возвращаем пустое изображение - QML должен использовать оригинальный URL
         }
     }
     

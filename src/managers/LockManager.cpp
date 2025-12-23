@@ -58,7 +58,8 @@ bool LockManager::tryLock(const QString &resourceName, int timeoutMs)
         QMutexLocker managerLocker(&m_managerMutex);
         auto it = m_locks.find(resourceName);
         if (it != m_locks.end()) {
-            it->second.lockCount++;
+            // Атомарное увеличение счетчика
+            it->second.lockCount.ref();
             it->second.lastLockedBy = QString("thread_%1").arg(reinterpret_cast<quintptr>(QThread::currentThread()));
             it->second.lastLockTime = QDateTime::currentMSecsSinceEpoch();
             
@@ -80,13 +81,45 @@ void LockManager::lock(const QString &resourceName)
         return;
     }
     
+    // Заблокировать мьютекс ресурса (без таймаута - может привести к deadlock)
     mutex->lock();
     
-    {
+    // Атомарно увеличить счетчик сразу после блокировки мьютекса
+    // Это устраняет race condition между lock() и unlock()
+    QMutexLocker managerLocker(&m_managerMutex);
+    auto it = m_locks.find(resourceName);
+    if (it != m_locks.end()) {
+        // Атомарное увеличение счетчика
+        it->second.lockCount.ref();
+        
+        // Обновить метаданные под защитой m_managerMutex
+        it->second.lastLockedBy = QString("thread_%1").arg(reinterpret_cast<quintptr>(QThread::currentThread()));
+        it->second.lastLockTime = QDateTime::currentMSecsSinceEpoch();
+        
+        checkDeadlock(resourceName);
+        
+        emit activeLocksChanged();
+    }
+}
+
+bool LockManager::lock(const QString &resourceName, int timeoutMs)
+{
+    QMutex *mutex = getMutex(resourceName);
+    if (!mutex) {
+        return false;
+    }
+    
+    // Попытка заблокировать мьютекс с таймаутом
+    bool locked = mutex->tryLock(timeoutMs);
+    if (locked) {
+        // Атомарно увеличить счетчик сразу после блокировки мьютекса
         QMutexLocker managerLocker(&m_managerMutex);
         auto it = m_locks.find(resourceName);
         if (it != m_locks.end()) {
-            it->second.lockCount++;
+            // Атомарное увеличение счетчика
+            it->second.lockCount.ref();
+            
+            // Обновить метаданные под защитой m_managerMutex
             it->second.lastLockedBy = QString("thread_%1").arg(reinterpret_cast<quintptr>(QThread::currentThread()));
             it->second.lastLockTime = QDateTime::currentMSecsSinceEpoch();
             
@@ -94,7 +127,12 @@ void LockManager::lock(const QString &resourceName)
             
             emit activeLocksChanged();
         }
+    } else {
+        // Таймаут - эмитировать сигнал
+        emit lockTimeout(resourceName);
     }
+    
+    return locked;
 }
 
 void LockManager::unlock(const QString &resourceName)
@@ -104,12 +142,17 @@ void LockManager::unlock(const QString &resourceName)
         return;
     }
     
+    // Атомарно уменьшить счетчик и обновить метаданные под защитой m_managerMutex
+    // Это должно быть сделано до разблокировки мьютекса, чтобы избежать race condition
     {
         QMutexLocker managerLocker(&m_managerMutex);
         auto it = m_locks.find(resourceName);
         if (it != m_locks.end()) {
-            it->second.lockCount = qMax(0, it->second.lockCount - 1);
-            if (it->second.lockCount == 0) {
+            // Атомарное уменьшение счетчика
+            it->second.lockCount.deref();
+            // Получить новое значение для проверки
+            int newCount = it->second.lockCount.loadAcquire();
+            if (newCount <= 0) {
                 it->second.lastLockedBy.clear();
                 it->second.lastLockTime = 0;
             }
@@ -117,6 +160,7 @@ void LockManager::unlock(const QString &resourceName)
         }
     }
     
+    // Разблокировать мьютекс ресурса после обновления счетчика
     mutex->unlock();
 }
 
@@ -132,7 +176,8 @@ bool LockManager::tryReadLock(const QString &resourceName, int timeoutMs)
         QMutexLocker managerLocker(&m_managerMutex);
         auto it = m_locks.find(resourceName);
         if (it != m_locks.end()) {
-            it->second.readLockCount++;
+            // Атомарное увеличение счетчика
+            it->second.readLockCount.ref();
             it->second.lastLockedBy = QString("thread_%1").arg(reinterpret_cast<quintptr>(QThread::currentThread()));
             it->second.lastLockTime = QDateTime::currentMSecsSinceEpoch();
             
@@ -152,19 +197,49 @@ void LockManager::readLock(const QString &resourceName)
         return;
     }
     
+    // Блокировка без таймаута (может привести к deadlock)
     lock->lockForRead();
     
     {
         QMutexLocker managerLocker(&m_managerMutex);
         auto it = m_locks.find(resourceName);
         if (it != m_locks.end()) {
-            it->second.readLockCount++;
+            // Атомарное увеличение счетчика
+            it->second.readLockCount.ref();
             it->second.lastLockedBy = QString("thread_%1").arg(reinterpret_cast<quintptr>(QThread::currentThread()));
             it->second.lastLockTime = QDateTime::currentMSecsSinceEpoch();
             
             emit activeLocksChanged();
         }
     }
+}
+
+bool LockManager::readLock(const QString &resourceName, int timeoutMs)
+{
+    QReadWriteLock *lock = getReadWriteLock(resourceName);
+    if (!lock) {
+        return false;
+    }
+    
+    // Попытка заблокировать для чтения с таймаутом
+    bool locked = lock->tryLockForRead(timeoutMs);
+    if (locked) {
+        QMutexLocker managerLocker(&m_managerMutex);
+        auto it = m_locks.find(resourceName);
+        if (it != m_locks.end()) {
+            // Атомарное увеличение счетчика
+            it->second.readLockCount.ref();
+            it->second.lastLockedBy = QString("thread_%1").arg(reinterpret_cast<quintptr>(QThread::currentThread()));
+            it->second.lastLockTime = QDateTime::currentMSecsSinceEpoch();
+            
+            emit activeLocksChanged();
+        }
+    } else {
+        // Таймаут - эмитировать сигнал
+        emit lockTimeout(resourceName);
+    }
+    
+    return locked;
 }
 
 void LockManager::writeLock(const QString &resourceName)
@@ -174,13 +249,15 @@ void LockManager::writeLock(const QString &resourceName)
         return;
     }
     
+    // Блокировка без таймаута (может привести к deadlock)
     lock->lockForWrite();
     
     {
         QMutexLocker managerLocker(&m_managerMutex);
         auto it = m_locks.find(resourceName);
         if (it != m_locks.end()) {
-            it->second.writeLockCount++;
+            // Атомарное увеличение счетчика
+            it->second.writeLockCount.ref();
             it->second.lastLockedBy = QString("thread_%1").arg(reinterpret_cast<quintptr>(QThread::currentThread()));
             it->second.lastLockTime = QDateTime::currentMSecsSinceEpoch();
             
@@ -189,6 +266,36 @@ void LockManager::writeLock(const QString &resourceName)
             emit activeLocksChanged();
         }
     }
+}
+
+bool LockManager::writeLock(const QString &resourceName, int timeoutMs)
+{
+    QReadWriteLock *lock = getReadWriteLock(resourceName);
+    if (!lock) {
+        return false;
+    }
+    
+    // Попытка заблокировать для записи с таймаутом
+    bool locked = lock->tryLockForWrite(timeoutMs);
+    if (locked) {
+        QMutexLocker managerLocker(&m_managerMutex);
+        auto it = m_locks.find(resourceName);
+        if (it != m_locks.end()) {
+            // Атомарное увеличение счетчика
+            it->second.writeLockCount.ref();
+            it->second.lastLockedBy = QString("thread_%1").arg(reinterpret_cast<quintptr>(QThread::currentThread()));
+            it->second.lastLockTime = QDateTime::currentMSecsSinceEpoch();
+            
+            checkDeadlock(resourceName);
+            
+            emit activeLocksChanged();
+        }
+    } else {
+        // Таймаут - эмитировать сигнал
+        emit lockTimeout(resourceName);
+    }
+    
+    return locked;
 }
 
 void LockManager::readUnlock(const QString &resourceName)
@@ -202,8 +309,11 @@ void LockManager::readUnlock(const QString &resourceName)
         QMutexLocker managerLocker(&m_managerMutex);
         auto it = m_locks.find(resourceName);
         if (it != m_locks.end()) {
-            it->second.readLockCount = qMax(0, it->second.readLockCount - 1);
-            if (it->second.readLockCount == 0 && it->second.writeLockCount == 0) {
+            // Атомарное уменьшение счетчика
+            it->second.readLockCount.deref();
+            // Получить новое значение для проверки
+            int newReadCount = it->second.readLockCount.loadAcquire();
+            if (newReadCount <= 0 && it->second.writeLockCount.loadAcquire() == 0) {
                 it->second.lastLockedBy.clear();
                 it->second.lastLockTime = 0;
             }
@@ -225,8 +335,11 @@ void LockManager::writeUnlock(const QString &resourceName)
         QMutexLocker managerLocker(&m_managerMutex);
         auto it = m_locks.find(resourceName);
         if (it != m_locks.end()) {
-            it->second.writeLockCount = qMax(0, it->second.writeLockCount - 1);
-            if (it->second.readLockCount == 0 && it->second.writeLockCount == 0) {
+            // Атомарное уменьшение счетчика
+            it->second.writeLockCount.deref();
+            // Получить новое значение для проверки
+            int newWriteCount = it->second.writeLockCount.loadAcquire();
+            if (it->second.readLockCount.loadAcquire() == 0 && newWriteCount <= 0) {
                 it->second.lastLockedBy.clear();
                 it->second.lastLockTime = 0;
             }
@@ -243,9 +356,10 @@ int LockManager::activeLocks() const
     int count = 0;
     for (const auto &pair : m_locks) {
         const LockInfo &lockInfo = pair.second;
-        count += lockInfo.lockCount;
-        count += lockInfo.readLockCount;
-        count += lockInfo.writeLockCount;
+        // Использовать атомарное чтение счетчиков
+        count += lockInfo.lockCount.loadAcquire();
+        count += lockInfo.readLockCount.loadAcquire();
+        count += lockInfo.writeLockCount.loadAcquire();
     }
     return count;
 }
@@ -282,15 +396,20 @@ QVariantMap LockManager::getLockStats() const
         const QString &name = it->first;
         const LockInfo &info = it->second;
         
-        totalLocks += info.lockCount;
-        totalReadLocks += info.readLockCount;
-        totalWriteLocks += info.writeLockCount;
+        // Использовать атомарное чтение счетчиков
+        int lockCount = info.lockCount.loadAcquire();
+        int readLockCount = info.readLockCount.loadAcquire();
+        int writeLockCount = info.writeLockCount.loadAcquire();
+        
+        totalLocks += lockCount;
+        totalReadLocks += readLockCount;
+        totalWriteLocks += writeLockCount;
         
         QVariantMap detail;
         detail["resource"] = name;
-        detail["mutexLocks"] = info.lockCount;
-        detail["readLocks"] = info.readLockCount;
-        detail["writeLocks"] = info.writeLockCount;
+        detail["mutexLocks"] = lockCount;
+        detail["readLocks"] = readLockCount;
+        detail["writeLocks"] = writeLockCount;
         detail["priority"] = info.priority;
         detail["lastLockedBy"] = info.lastLockedBy;
         detail["lastLockTime"] = info.lastLockTime;
