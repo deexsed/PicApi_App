@@ -17,6 +17,7 @@ Item {
     property bool isNsfw: false
     property bool showNsfw: false  // If true, don't blur NSFW
     property int imageIndex: 0
+    property bool isVisible: true  // Видимость элемента в GridView (устанавливается из делегата)
     
     // Should we blur this image?
     readonly property bool shouldBlur: isNsfw && !showNsfw
@@ -183,21 +184,19 @@ Item {
             // Получить локальный путь из временного кэша
             var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
             
-            // Если путь изменился или source пустой, обновить
+            // Определить целевой URL
+            var targetUrl = ""
             if (localPath && localPath.length > 0) {
                 var cleanPath = localPath.replace(/\\/g, "/")
-                var fileUrl = cleanPath.startsWith("/") ? ("file://" + cleanPath) : ("file:///" + cleanPath)
-                
-                if (_cachedLocalPath !== localPath || animatedImage.source !== fileUrl) {
-                    _cachedLocalPath = localPath
-                    animatedImage.source = fileUrl
-                }
+                targetUrl = cleanPath.startsWith("/") ? ("file://" + cleanPath) : ("file:///" + cleanPath)
             } else {
-                // Если нет локального пути, используем оригинальный URL
-                if (animatedImage.source !== root.imageUrl) {
-                    _cachedLocalPath = ""
-                    animatedImage.source = root.imageUrl
-                }
+                targetUrl = root.imageUrl
+            }
+            
+            // Обновить source только если он изменился или пустой
+            if (animatedImage.source !== targetUrl) {
+                _cachedLocalPath = localPath || ""
+                animatedImage.source = targetUrl
             }
         }
         
@@ -226,8 +225,20 @@ Item {
         cache: false  // Отключен для экономии памяти - используем свой кэш
         // Пауза когда карточка не видна или изображение не готово
         // Оптимизация: останавливаем GIF при выходе за пределы видимости
-        playing: root.isGif && settingsManager.autoplayGif && root.visible && 
-                 status === AnimatedImage.Ready
+        // Используем root.isVisible (из делегата) вместо root.visible для точного определения видимости в GridView
+        playing: {
+            if (!root.isGif || !settingsManager.autoplayGif) {
+                return false
+            }
+            if (!root.isVisible || !root.visible) {
+                return false
+            }
+            if (status !== AnimatedImage.Ready) {
+                return false
+            }
+            // Всегда возвращать true для видимых готовых GIF (AnimatedImage сам управляет зацикливанием)
+            return true
+        }
         visible: root.isGif && settingsManager.autoplayGif
                 
         // High quality interpolation
@@ -235,6 +246,42 @@ Item {
         
         opacity: status === AnimatedImage.Ready ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
+        
+        // Обработка изменения статуса для корректного воспроизведения и зацикливания
+        onStatusChanged: {
+            if (status === AnimatedImage.Ready) {
+                if (root.isGif && settingsManager.autoplayGif && root.isVisible && root.visible) {
+                    // Когда GIF готов и видим, убедиться что воспроизведение запущено
+                    // AnimatedImage автоматически зацикливает GIF, но нужно убедиться что playing = true
+                    if (!playing) {
+                        // Используем Qt.callLater для гарантии что binding обновится
+                        Qt.callLater(function() {
+                            if (animatedImage.status === AnimatedImage.Ready && root.isVisible && root.visible) {
+                                animatedImage.playing = true
+                            }
+                        })
+                    }
+                }
+            } else if (status === AnimatedImage.Error) {
+                // При ошибке попробовать обновить source
+                Qt.callLater(function() {
+                    animatedImage.updateSource()
+                })
+            }
+        }
+        
+        // Отслеживать завершение анимации для принудительного перезапуска (если нужно)
+        // AnimatedImage должен автоматически зацикливать, но на всякий случай
+        onFrameChanged: {
+            // Если анимация дошла до конца и остановилась, перезапустить
+            if (frameCount > 0 && currentFrame === frameCount - 1 && !playing && root.isVisible && root.visible) {
+                Qt.callLater(function() {
+                    if (animatedImage.status === AnimatedImage.Ready && root.isVisible && root.visible) {
+                        animatedImage.playing = true
+                    }
+                })
+            }
+        }
         
         // Обновить source когда файл будет готов (для GIF и статичных изображений)
         Connections {
@@ -262,6 +309,22 @@ Item {
                 Qt.callLater(function() {
                     animatedImage.updateSource()
                 })
+            }
+        }
+        
+        // Обновить source при изменении isVisible (видимость в GridView)
+        Connections {
+            target: root
+            function onIsVisibleChanged() {
+                if (root.isGif && settingsManager.autoplayGif) {
+                    if (root.isVisible) {
+                        // Элемент стал видимым - обновить source для корректного воспроизведения
+                        Qt.callLater(function() {
+                            animatedImage.updateSource()
+                        })
+                    }
+                    // Если стал невидимым - playing автоматически станет false через binding
+                }
             }
         }
         

@@ -61,6 +61,11 @@ public:
      */
     Q_INVOKABLE void clearTemporaryCache() override;
     Q_INVOKABLE void clearAllImages() override;
+    /**
+     * @brief Принудительно выполнить очистку памяти при необходимости
+     * @note Публичный метод для вызова из ResourceManager
+     */
+    void requestMemoryCleanup();
     Q_INVOKABLE bool isImageCached(const QString &imageId) const override;
     /**
      * @brief Получить путь к постоянному кэшу

@@ -505,6 +505,12 @@ void ResourceManager::performMemoryCleanup()
         m_imageProvider->clearCache();
     }
     
+    // Принудительно ограничить размер коллекции изображений для экономии памяти
+    // Это особенно важно при включении NSFW фильтра, когда загружается много изображений
+    if (m_imageManager) {
+        m_imageManager->requestMemoryCleanup();
+    }
+    
     double cacheSizeAfter = m_imageManager->getCacheSizeMB();
     
     // Логирование успешной очистки

@@ -125,10 +125,20 @@ bool CacheManager::ensureDatabaseInitialized() const
             QString("Failed to enable WAL mode: %1").arg(query.lastError().text()));
     }
     
-    // Настройки для оптимизации производительности
+    // Настройки для оптимизации производительности и экономии места
     query.exec("PRAGMA synchronous=NORMAL");  // Баланс между безопасностью и скоростью
     query.exec("PRAGMA cache_size=10000");    // Увеличить кэш страниц (~40 МБ)
     query.exec("PRAGMA temp_store=MEMORY");   // Временные таблицы в памяти
+    
+    // Оптимизация размера страницы для больших BLOB (изображения)
+    // Больший размер страницы уменьшает фрагментацию и overhead для больших данных
+    query.exec("PRAGMA page_size=65536");     // 64 KB страницы (максимум для SQLite)
+    
+    // Отключить авто-вакуум для экономии места (будем делать вручную при необходимости)
+    query.exec("PRAGMA auto_vacuum=NONE");     // Отключить авто-вакуум
+    
+    // Оптимизация для работы с большими BLOB
+    query.exec("PRAGMA mmap_size=268435456");  // 256 МБ mmap для быстрого доступа к данным
     
     // Создать индексы для оптимизации (не критично, если не удастся)
     query.exec(QString("CREATE INDEX IF NOT EXISTS idx_images_created ON %1(created_at)").arg(TABLE_IMAGES));
@@ -167,25 +177,75 @@ void CacheManager::closeDatabase()
     m_databaseInitialized = false;
 }
 
-QByteArray CacheManager::compressData(const QByteArray &data) const
+QByteArray CacheManager::compressData(const QByteArray &data, bool isGif) const
 {
     if (data.isEmpty()) {
         return QByteArray();
     }
     
-    // Использовать встроенную функцию Qt для сжатия (использует zlib)
+    // Определить формат изображения для оптимального сжатия
+    bool isAlreadyCompressed = false;
+    int compressionLevel = Constants::ZLIB_COMPRESSION_LEVEL;
+    
+    if (isGif) {
+        // GIF уже сжат алгоритмом LZW, дополнительное сжатие обычно неэффективно
+        // Проверяем, действительно ли это GIF
+        if (data.size() > 6 && (data.startsWith("GIF87a") || data.startsWith("GIF89a"))) {
+            // Для GIF используем минимальное сжатие или не сжимаем вообще
+            // Проверим, эффективно ли сжатие (если сжатый размер больше исходного, не сжимаем)
+            QByteArray testCompressed = qCompress(data, 1);  // Минимальное сжатие для проверки
+            if (testCompressed.size() >= data.size() * 0.95) {
+                // Сжатие неэффективно (< 5% экономии), не сжимаем
+                isAlreadyCompressed = true;
+            } else {
+                compressionLevel = 1;  // Минимальное сжатие для GIF
+            }
+        }
+    } else {
+        // Проверить формат для других изображений
+        if (data.size() > 2) {
+            // JPEG: начинается с FF D8 FF
+            if (data.startsWith("\xFF\xD8\xFF")) {
+                // JPEG уже сжат, дополнительное сжатие неэффективно
+                isAlreadyCompressed = true;
+            }
+            // PNG: начинается с 89 50 4E 47
+            else if (data.startsWith("\x89PNG")) {
+                // PNG уже сжат (zlib), но может быть дополнительно сжат
+                // Используем стандартный уровень сжатия
+                compressionLevel = Constants::ZLIB_COMPRESSION_LEVEL;
+            }
+            // WebP: начинается с RIFF...WEBP
+            else if (data.startsWith("RIFF") && data.mid(8, 4) == "WEBP") {
+                // WebP уже сжат, дополнительное сжатие неэффективно
+                isAlreadyCompressed = true;
+            }
+        }
+    }
+    
+    // Если формат уже сжат и сжатие неэффективно, вернуть исходные данные
+    if (isAlreadyCompressed) {
+        return data;
+    }
+    
+    // Применить сжатие
     QByteArray compressed;
     {
         // Профилирование только для больших данных (чтобы не засорять логи)
         if (data.size() > 100 * 1024) {  // > 100 KB
-            PROFILE_OPERATION(QString("Compress large data: %1 KB").arg(data.size() / 1024), Logger::CATEGORY_CACHE);
+            PROFILE_OPERATION(QString("Compress large data: %1 KB (level %2)").arg(data.size() / 1024).arg(compressionLevel), Logger::CATEGORY_CACHE);
         }
-        compressed = qCompress(data, Constants::ZLIB_COMPRESSION_LEVEL);
+        compressed = qCompress(data, compressionLevel);
     }
     
     if (compressed.isEmpty()) {
         LOG_WARNING(Logger::CATEGORY_CACHE, "Compression failed");
         return data;  // Вернуть несжатые данные при ошибке
+    }
+    
+    // Если сжатие неэффективно (сжатый размер больше или равен исходному), вернуть исходные данные
+    if (compressed.size() >= data.size()) {
+        return data;
     }
     
     return compressed;
@@ -195,6 +255,27 @@ QByteArray CacheManager::decompressData(const QByteArray &compressedData) const
 {
     if (compressedData.isEmpty()) {
         return QByteArray();
+    }
+    
+    // Проверить, были ли данные сжаты (qCompress добавляет заголовок)
+    // Если данные начинаются с формата изображения, они не были сжаты
+    if (compressedData.size() > 6) {
+        // GIF: начинается с GIF87a или GIF89a
+        if (compressedData.startsWith("GIF87a") || compressedData.startsWith("GIF89a")) {
+            return compressedData;  // Данные не были сжаты
+        }
+        // JPEG: начинается с FF D8 FF
+        if (compressedData.startsWith("\xFF\xD8\xFF")) {
+            return compressedData;  // Данные не были сжаты
+        }
+        // PNG: начинается с 89 50 4E 47
+        if (compressedData.startsWith("\x89PNG")) {
+            return compressedData;  // Данные не были сжаты
+        }
+        // WebP: начинается с RIFF...WEBP
+        if (compressedData.startsWith("RIFF") && compressedData.mid(8, 4) == "WEBP") {
+            return compressedData;  // Данные не были сжаты
+        }
     }
     
     // Использовать встроенную функцию Qt для распаковки (использует zlib)
@@ -208,8 +289,9 @@ QByteArray CacheManager::decompressData(const QByteArray &compressedData) const
     }
     
     if (decompressed.isEmpty()) {
-        LOG_WARNING(Logger::CATEGORY_CACHE, "Decompression failed");
-        return QByteArray();
+        // Если распаковка не удалась, возможно данные не были сжаты
+        // Вернуть исходные данные
+        return compressedData;
     }
     
     return decompressed;
@@ -231,10 +313,12 @@ bool CacheManager::saveToDatabase(const QString &tableName, const QString &image
     }
     
     // Сжать данные вне блокировки (это может быть долго)
+    // Определить тип изображения для оптимального сжатия
+    bool isGif = (data.size() > 6 && (data.startsWith("GIF87a") || data.startsWith("GIF89a")));
     QByteArray compressedData;
     {
         PROFILE_OPERATION(QString("Compress data: %1").arg(imageId), Logger::CATEGORY_CACHE);
-        compressedData = compressData(data);
+        compressedData = compressData(data, isGif);
     }
     
     QMutexLocker locker(getMutex());
@@ -286,7 +370,9 @@ bool CacheManager::saveBatchToDatabase(const QList<BatchItem> &items)
     QList<BatchItem> compressedItems;
     for (const BatchItem &item : items) {
         BatchItem compressedItem = item;
-        compressedItem.data = compressData(item.data);
+        // Определить формат для оптимального сжатия
+        bool isGif = (item.data.size() > 6 && (item.data.startsWith("GIF87a") || item.data.startsWith("GIF89a")));
+        compressedItem.data = compressData(item.data, isGif);
         compressedItems.append(compressedItem);
     }
     
@@ -778,7 +864,8 @@ bool CacheManager::saveToTemporaryCache(const QString &imageId, const QByteArray
     }
     
     // Сжать данные вне блокировки (это может быть долго)
-    QByteArray compressedData = compressData(data);
+    // Использовать переданный параметр isGif для оптимального сжатия
+    QByteArray compressedData = compressData(data, isGif);
     
     QMutexLocker locker(getMutex());
     

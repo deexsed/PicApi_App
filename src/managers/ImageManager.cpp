@@ -861,6 +861,11 @@ void ImageManager::performCleanupIfNeeded()
     }
 }
 
+void ImageManager::requestMemoryCleanup()
+{
+    performCleanupIfNeeded();
+}
+
 void ImageManager::markImageVisible(const QString &imageId)
 {
     if (m_visibilityTracker) {

@@ -311,6 +311,7 @@ Item {
                 isNsfw: model.isNsfw || false
                 showNsfw: root.showNsfwImages
                 imageIndex: index
+                isVisible: delegateItem.isVisible  // Передать видимость из делегата
                 
                 onClicked: root.imageClicked(model.imageId, index)
                 onFavoriteClicked: {

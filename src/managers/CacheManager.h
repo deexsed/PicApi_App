@@ -177,7 +177,7 @@ private:
     bool saveBatchToDatabase(const QList<BatchItem> &items);  // Сохранить несколько изображений в одной транзакции
     
     // Сжатие/распаковка с zlib
-    QByteArray compressData(const QByteArray &data) const;
+    QByteArray compressData(const QByteArray &data, bool isGif = false) const;
     QByteArray decompressData(const QByteArray &compressedData) const;
     
     // Валидация имени таблицы для защиты от SQL Injection
