@@ -19,6 +19,13 @@ class LockManager;
 class ResourceManager;
 class FavoriteManager;
 class HistoryManager;
+class ImageProvider;
+class ImageDownloader;
+class ImageCollection;
+class ImageCleanupStrategy;
+class ImageVisibilityTracker;
+class ImageMetadataPersistence;
+class ImageQueueManager;
 
 class ImageManager : public IImageManager
 {
@@ -109,6 +116,18 @@ public:
      */
     void setHistoryManager(HistoryManager *historyManager);
     
+    /**
+     * @brief Установить провайдер изображений (для очистки кэша)
+     * @param provider Указатель на ImageProvider
+     */
+    void setImageProvider(ImageProvider *provider);
+    
+    /**
+     * @brief Установить загрузчик изображений
+     * @param downloader Указатель на ImageDownloader
+     */
+    void setImageDownloader(ImageDownloader *downloader);
+    
     // Download to file
     Q_INVOKABLE void saveImageToFile(const QString &imageId, const QString &filePath) override;
     
@@ -116,6 +135,14 @@ public:
     QImage getImage(const QString &imageId) const override;
     QByteArray getImageData(const QString &imageId) const override;
     QList<ImageInfo> getAllImages() const override;
+    
+    /**
+     * @brief Получить указатель на ImageInfo по ID (для оптимизации памяти)
+     * @param imageId ID изображения
+     * @return Указатель на ImageInfo или nullptr если не найдено
+     * @note Возвращает const указатель на внутренние данные - не сохранять надолго!
+     */
+    const ImageInfo* getImageInfoById(const QString &imageId) const;
     
     /**
      * @brief Обновить временную метку изображения (используется HistoryManager)
@@ -133,6 +160,18 @@ public:
      */
     Q_INVOKABLE void ensureTemporaryCached(const QString &imageId) override;
     
+    /**
+     * @brief Отметить изображение как видимое (для оптимизации памяти)
+     * @param imageId ID изображения
+     */
+    Q_INVOKABLE void markImageVisible(const QString &imageId);
+    
+    /**
+     * @brief Отметить изображение как невидимое (для оптимизации памяти)
+     * @param imageId ID изображения
+     */
+    Q_INVOKABLE void markImageInvisible(const QString &imageId);
+    
 signals:
     void cachedCountChanged();
     void totalCountChanged();
@@ -145,59 +184,75 @@ signals:
     void imageSaved(const QString &imageId, const QString &path);
     
 private slots:
-    void onDownloadFinished(QNetworkReply *reply);
-    void onDownloadProgress(qint64 bytesReceived, qint64 bytesTotal);
+    /**
+     * @brief Обработчик успешной загрузки изображения от ImageDownloader
+     */
+    void onImageDownloaded(const QString &imageId, const QByteArray &data, int width, int height);
+    
+    /**
+     * @brief Обработчик ошибки загрузки от ImageDownloader
+     */
+    void onDownloadError(const QString &imageId, const QString &error);
+    
+    /**
+     * @brief Обработчик успешного сохранения изображения в файл
+     */
+    void onImageSaved(const QString &imageId, const QString &filePath);
+    
+    /**
+     * @brief Обработчик загрузки во временный кэш
+     */
+    void onTemporaryCacheDownloaded(const QString &imageId, const QByteArray &data);
     
 private:
-    void setIsDownloading(bool downloading);
-    void setDownloadProgress(double progress);
-    bool isDuplicate(const QString &url) const;
-    void cleanupOldImages();  // Remove old images from memory
+    /**
+     * @brief Очистить старые изображения из памяти
+     */
+    void cleanupOldImages();
     
-    // Вспомогательные методы для очистки памяти (устранение дублирования кода)
-    bool shouldRemoveImage(const ImageInfo &img, bool checkAge = false, qint64 maxAge = 0, qint64 currentTime = 0) const;
-    QList<int> findImagesToRemove(int removeCount, bool checkAge = false, qint64 maxAge = 0, int maxCheck = -1) const;
-    void removeImagesByIndices(const QList<int> &indicesToRemove);
-    
-    // Вспомогательные методы для получения мьютексов через LockManager
-    QMutex* getMutex() const;
-    QMutex* getStateMutex() const;
-    
+    /**
+     * @brief Загрузить метаданные кэшированных изображений
+     */
     void loadCachedImages();
+    
+    /**
+     * @brief Сохранить метаданные кэшированных изображений
+     */
     void saveCachedImagesMeta();
     
-    // Загрузка во временный кэш
+    /**
+     * @brief Загрузить изображение во временный кэш (делегируется ImageDownloader)
+     */
     void downloadToTemporaryCache(const QString &imageId);
     
-    // Вспомогательные методы для валидации изображений
-    bool validateImageData(const QByteArray &data, bool isGif = false) const;
-    QSize getImageSize(const QByteArray &data) const;
+    /**
+     * @brief Обработать очередь загрузок
+     */
+    void processDownloadQueue();
     
-    std::unique_ptr<QNetworkAccessManager> m_networkManager;
-    QPointer<CacheManager> m_cacheManager;  // Менеджер кэширования (QPointer для автоматической проверки валидности)
-    QPointer<LockManager> m_lockManager;    // Менеджер блокировок (QPointer для автоматической проверки валидности)
-    QPointer<ResourceManager> m_resourceManager;  // Менеджер ресурсов для асинхронных операций (QPointer для автоматической проверки валидности)
-    QPointer<FavoriteManager> m_favoriteManager;  // Менеджер избранного
-    QPointer<HistoryManager> m_historyManager;  // Менеджер истории
-    QList<ImageInfo> m_images;
-    QMap<QString, int> m_imageIndexMap;  // imageId -> index in m_images для O(1) поиска
+    /**
+     * @brief Выполнить очистку при превышении лимита изображений
+     */
+    void performCleanupIfNeeded();
+    
+    // Компоненты для разделения ответственности (SOLID)
+    ImageCollection *m_collection = nullptr;  // Управление коллекцией изображений
+    ImageCleanupStrategy *m_cleanupStrategy = nullptr;  // Стратегия очистки изображений
+    ImageVisibilityTracker *m_visibilityTracker = nullptr;  // Отслеживание видимости
+    ImageMetadataPersistence *m_metadataPersistence = nullptr;  // Сохранение метаданных
+    ImageQueueManager *m_queueManager = nullptr;  // Управление очередью загрузок
+    
+    // Зависимости
+    QPointer<CacheManager> m_cacheManager;
+    QPointer<LockManager> m_lockManager;
+    QPointer<ResourceManager> m_resourceManager;
+    QPointer<FavoriteManager> m_favoriteManager;
+    QPointer<HistoryManager> m_historyManager;
+    ImageProvider *m_imageProvider = nullptr;
+    QPointer<ImageDownloader> m_imageDownloader;
+    
+    // Таймеры
     QTimer *m_cleanupTimer;
-    QSet<QString> m_urlHashes;  // For duplicate detection
-    QMap<QNetworkReply*, QString> m_pendingDownloads;
-    QSet<QNetworkReply*> m_temporaryDownloads;  // Временные загрузки для галереи (не обрабатываются в onDownloadFinished)
-    QStringList m_downloadQueue;  // Queue of images waiting to be downloaded
-    
-    // Внутренние мьютексы (fallback если LockManager не установлен)
-    mutable QMutex m_mutex;
-    mutable QMutex m_stateMutex;  // Separate mutex for state variables
-    
-    // Кэшированные мьютексы для оптимизации (избегаем частых вызовов getMutex)
-    mutable QMutex *m_cachedMutex = nullptr;
-    mutable QMutex *m_cachedStateMutex = nullptr;
-    bool m_isDownloading = false;
-    double m_downloadProgress = 0.0;
-    int m_completedDownloads = 0;
-    int m_totalDownloads = 0;
     
     // Константы вынесены в Constants.h
 };

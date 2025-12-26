@@ -39,21 +39,36 @@ constexpr int MAX_CONCURRENT_REQUESTS = 10;
 /// Максимум запросов за один вызов (ApiManager)
 constexpr int MAX_PROCESS_PER_CALL = 5;
 
+/// Максимальный размер очереди загрузок изображений
+constexpr int MAX_DOWNLOAD_QUEUE_SIZE = 100;
+
+/// Максимальный размер временного кэша БД в байтах (3 ГБ)
+constexpr qint64 MAX_TEMPORARY_CACHE_SIZE_BYTES = 3LL * 1024 * 1024 * 1024;
+
+/// Максимальный возраст записи во временном кэше (24 часа в секундах)
+constexpr qint64 MAX_TEMPORARY_CACHE_AGE_SECONDS = 24 * 60 * 60;
+
+/// Порог для запуска очистки временного кэша (80% от MAX_TEMPORARY_CACHE_SIZE_BYTES)
+constexpr double TEMPORARY_CACHE_CLEANUP_THRESHOLD = 0.8;
+
+/// Максимальный размер постоянного дискового кэша в байтах (2 ГБ)
+constexpr qint64 MAX_DISK_CACHE_SIZE_BYTES = 2LL * 1024 * 1024 * 1024;
+
+/// Порог для запуска очистки дискового кэша (80% от MAX_DISK_CACHE_SIZE_BYTES)
+constexpr double DISK_CACHE_CLEANUP_THRESHOLD = 0.8;
+
 // ========== Размеры изображений ==========
-
-/// Максимальный размер миниатюры (ImageManager, в пикселях)
-constexpr int MAX_THUMBNAIL_SIZE = 800;
-
-/// Максимальный размер миниатюры (CacheManager, в пикселях)
-constexpr int MAX_THUMBNAIL_SIZE_CACHE = 600;
 
 /// Максимальный размер изображения в кэше (в пикселях)
 constexpr int MAX_CACHE_IMAGE_SIZE = 1920;
 
-// ========== Качество сжатия изображений ==========
+/// Размер миниатюры для галереи (оптимизация памяти)
+constexpr int THUMBNAIL_SIZE = 512;
 
-/// Качество JPEG для миниатюр (0-100)
-constexpr int JPEG_QUALITY_THUMBNAIL = 70;
+/// Максимальный размер QImage в кэше ImageProvider (в пикселях)
+constexpr int MAX_PROVIDER_IMAGE_SIZE = 512;
+
+// ========== Качество сжатия изображений ==========
 
 /// Качество JPEG для полных изображений (0-100)
 constexpr int JPEG_QUALITY_FULL = 80;
@@ -136,17 +151,17 @@ constexpr int MONITOR_INTERVAL_MS = 2000;
 /// Интервал мониторинга ресурсов в агрессивном режиме
 constexpr int MONITOR_INTERVAL_AGGRESSIVE_MS = 1000;
 
-/// Интервал автоматической очистки памяти в обычном режиме
-constexpr int CLEANUP_INTERVAL_MS = 30000;
+/// Интервал автоматической очистки памяти в обычном режиме (15 секунд - более агрессивно)
+constexpr int CLEANUP_INTERVAL_MS = 15000;
 
-/// Интервал автоматической очистки памяти в агрессивном режиме
-constexpr int CLEANUP_INTERVAL_AGGRESSIVE_MS = 15000;
+/// Интервал автоматической очистки памяти в агрессивном режиме (5 секунд)
+constexpr int CLEANUP_INTERVAL_AGGRESSIVE_MS = 5000;
 
-/// Интервал периодической выгрузки памяти в обычном режиме
-constexpr int PERIODIC_UNLOAD_INTERVAL_MS = 60 * 1000;
+/// Интервал периодической выгрузки памяти в обычном режиме (30 секунд - более агрессивно)
+constexpr int PERIODIC_UNLOAD_INTERVAL_MS = 30 * 1000;
 
-/// Интервал периодической выгрузки памяти в агрессивном режиме
-constexpr int PERIODIC_UNLOAD_INTERVAL_AGGRESSIVE_MS = 30 * 1000;
+/// Интервал периодической выгрузки памяти в агрессивном режиме (15 секунд)
+constexpr int PERIODIC_UNLOAD_INTERVAL_AGGRESSIVE_MS = 15 * 1000;
 
 /// Интервал очистки изображений в ImageManager
 constexpr int IMAGE_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
@@ -186,9 +201,6 @@ constexpr qint64 MAX_IMAGE_AGE_MS = 24 * 60 * 60 * 1000;
 
 /// Количество изображений по умолчанию для cleanupOldFiles
 constexpr int DEFAULT_CLEANUP_KEEP_IMAGES = 200;
-
-/// Количество миниатюр по умолчанию для cleanupOldFiles
-constexpr int DEFAULT_CLEANUP_KEEP_THUMBNAILS = 300;
 
 /// Минимальное количество потоков в пуле
 constexpr int MIN_THREAD_COUNT = 2;

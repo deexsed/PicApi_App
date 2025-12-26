@@ -43,11 +43,25 @@ Item {
     
     // Check for more content when layout changes (с дебаунсом)
     onColumnsChanged: {
+        // Сбросить флаг загрузки при изменении количества колонок
+        root._loadRequestPending = false
         loadMoreDebounce.restart()
     }
     
     onWidthChanged: {
         loadMoreDebounce.restart()
+    }
+    
+    // Сбросить флаг загрузки при изменении размера изображений
+    Connections {
+        target: settingsManager
+        function onImageSizeChanged() {
+            // Сбросить флаг и пересчитать необходимое количество изображений
+            root._loadRequestPending = false
+            Qt.callLater(function() {
+                loadMoreDebounce.restart()
+            })
+        }
     }
     
     signal imageClicked(string imageId, int index)
@@ -62,17 +76,38 @@ Item {
             return
         }
         
-        // If content doesn't fill the viewport, load more immediately
+        // Проверить, сколько строк заполнено
+        var cellHeight = root.cellSize + themeRef.spacingMd
+        if (cellHeight <= 0) return
+        
+        var totalRows = Math.ceil(gridView.count / root.columns)
+        var filledRows = Math.floor(gridView.contentHeight / cellHeight)
+        
+        // Если контент не заполняет viewport или последняя строка не заполнена полностью
+        var needsMoreContent = false
+        
         if (gridView.contentHeight <= gridView.height) {
-            root._loadRequestPending = true
-            root.loadMoreRequested()
-            return
+            // Контент не заполняет viewport - загрузить минимум 2-3 экрана
+            var minRowsNeeded = Math.ceil(gridView.height / cellHeight) + root.columns * 2
+            if (totalRows < minRowsNeeded) {
+                needsMoreContent = true
+            }
+        } else {
+            // Проверить, заполнена ли последняя строка полностью
+            var itemsInLastRow = gridView.count % root.columns
+            if (itemsInLastRow !== 0 && itemsInLastRow < root.columns) {
+                // Последняя строка не заполнена - загрузить больше
+                needsMoreContent = true
+            }
+            
+            // Также проверяем расстояние до конца при скролле
+            var distanceFromEnd = gridView.contentHeight - (gridView.contentY + gridView.height)
+            if (distanceFromEnd < gridView.height * 2 && distanceFromEnd >= 0) {
+                needsMoreContent = true
+            }
         }
         
-        // For scrolling: check if user is near the end
-        var distanceFromEnd = gridView.contentHeight - (gridView.contentY + gridView.height)
-        // Load more when within 2 screen heights of the end
-        if (distanceFromEnd < gridView.height * 2 && distanceFromEnd >= 0) {
+        if (needsMoreContent) {
             root._loadRequestPending = true
             root.loadMoreRequested()
         }
@@ -85,9 +120,8 @@ Item {
             Qt.callLater(function() {
                 root._loadRequestPending = false
                 // Check again after loading completes in case we need more content
-                Qt.callLater(function() {
-                    checkLoadMore()
-                })
+                // Используем дебаунс для оптимизации
+                loadMoreDebounce.restart()
             })
         }
     }
@@ -122,9 +156,26 @@ Item {
         // Улучшенная виртуализация
         reuseItems: true
         
+        // Централизованный таймер для проверки видимости всех делегатов
+        // Заменяет индивидуальные Timer и Connections в каждом делегате
+        Timer {
+            id: visibilityCheckTimer
+            interval: 150  // 150ms задержка для оптимизации
+            onTriggered: {
+                // Проверить видимость всех видимых делегатов
+                for (var i = 0; i < gridView.count; i++) {
+                    var item = gridView.itemAtIndex(i)
+                    if (item && typeof item.checkVisibility === "function") {
+                        item.checkVisibility()
+                    }
+                }
+            }
+        }
+        
         // Infinite scroll: detect when user is near the end (с дебаунсом)
         onContentYChanged: {
             loadMoreDebounce.restart()
+            visibilityCheckTimer.restart()  // Проверка видимости при скролле
         }
         
         // Check when content height changes (new images loaded) (с дебаунсом)
@@ -211,6 +262,39 @@ Item {
             width: root.cellSize
             height: root.cellSize
             
+            // Видимость вычисляется централизованно через visibilityCheckTimer
+            property bool isVisible: false
+            
+            // Проверка видимости - вызывается централизованно
+            function checkVisibility() {
+                if (!gridView.visible) {
+                    isVisible = false
+                    return
+                }
+                var itemY = y
+                var itemHeight = height
+                var viewportTop = gridView.contentY
+                var viewportBottom = viewportTop + gridView.height
+                var buffer = root.cellSize * 0.5
+                var visible = (itemY + itemHeight >= viewportTop - buffer && itemY <= viewportBottom + buffer)
+                if (isVisible !== visible) {
+                    isVisible = visible
+                    // Уведомить ImageManager о изменении видимости
+                    if (imageManager && model.imageId) {
+                        if (visible) {
+                            imageManager.markImageVisible(model.imageId)
+                        } else {
+                            imageManager.markImageInvisible(model.imageId)
+                        }
+                    }
+                }
+            }
+            
+            Component.onCompleted: {
+                // Проверить видимость при создании
+                Qt.callLater(checkVisibility)
+            }
+            
             ImageCard {
                 id: imageCard
                 anchors.fill: parent
@@ -218,7 +302,6 @@ Item {
                 themeRef: root.themeRef
                 imageId: model.imageId || ""
                 imageUrl: model.imageUrl || ""
-                thumbnailUrl: model.thumbnailUrl || ""
                 sourceApi: model.sourceApi || ""
                 tag: model.tag || ""
                 tags: model.tags || []

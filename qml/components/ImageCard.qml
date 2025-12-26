@@ -8,7 +8,6 @@ Item {
     required property QtObject themeRef
     property string imageId: ""
     property string imageUrl: ""
-    property string thumbnailUrl: ""
     property string sourceApi: ""
     property string tag: ""
     property var tags: []
@@ -123,17 +122,21 @@ Item {
                     if (root.isGif && settingsManager.autoplayGif) {
                         return ""
                     }
-                    // Приоритет: кэш -> thumbnail -> оригинальный URL
-                    // Используем image://cached/ только если изображение точно в кэше
-                    if (root.isCached && root.imageId && imageManager && imageManager.isImageCached(root.imageId)) {
-                        return "image://cached/" + root.imageId
+                    // Приоритет: временный кэш БД -> оригинальный URL
+                    // Проверяем временный кэш БД (для быстрой загрузки при возврате)
+                    if (root.imageId && imageManager) {
+                        // Проверяем временный кэш через isImageCached (который включает временный)
+                        if (imageManager.isImageCached(root.imageId)) {
+                            return "image://cached/" + root.imageId
+                        }
                     }
-                    // Fallback на оригинальный URL если кэш недоступен
-                    return root.thumbnailUrl || root.imageUrl
+                    // Если нет в кэше - используем оригинальный URL
+                    // Загрузка во временный кэш запускается параллельно через markImageVisible
+                    return root.imageUrl
                 }
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
-        cache: true
+        cache: false  // Отключен для экономии памяти - используем свой кэш через ImageProvider
         visible: !root.isGif || !settingsManager.autoplayGif
                 
                 // High quality interpolation
@@ -147,7 +150,7 @@ Item {
                 onStatusChanged: {
                     if (status === Image.Error && source.toString().startsWith("image://cached/")) {
                         // Если загрузка из кэша не удалась, используем оригинальный URL
-                        source = root.thumbnailUrl || root.imageUrl
+                        source = root.imageUrl
                     }
                 }
         
@@ -167,6 +170,41 @@ Item {
         anchors.fill: parent
         // Для GIF используем локальный путь из временного кэша, если есть, иначе оригинальный URL
         // AnimatedImage не поддерживает image:// провайдеры, но поддерживает локальные файлы
+        property string _cachedLocalPath: ""
+        
+        function updateSource() {
+            if (!root.isGif || !settingsManager.autoplayGif) {
+                if (animatedImage.source !== "") {
+                    animatedImage.source = ""
+                }
+                return
+            }
+            
+            // Получить локальный путь из временного кэша
+            var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
+            
+            // Если путь изменился или source пустой, обновить
+            if (localPath && localPath.length > 0) {
+                var cleanPath = localPath.replace(/\\/g, "/")
+                var fileUrl = cleanPath.startsWith("/") ? ("file://" + cleanPath) : ("file:///" + cleanPath)
+                
+                if (_cachedLocalPath !== localPath || animatedImage.source !== fileUrl) {
+                    _cachedLocalPath = localPath
+                    animatedImage.source = fileUrl
+                }
+            } else {
+                // Если нет локального пути, используем оригинальный URL
+                if (animatedImage.source !== root.imageUrl) {
+                    _cachedLocalPath = ""
+                    animatedImage.source = root.imageUrl
+                }
+            }
+        }
+        
+        Component.onCompleted: {
+            updateSource()
+        }
+        
         source: {
             if (!root.isGif || !settingsManager.autoplayGif) {
                 return ""
@@ -174,8 +212,6 @@ Item {
             // Сначала пробуем локальный путь из временного кэша
             var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
             if (localPath && localPath.length > 0) {
-                // Преобразуем путь в file:// URL для QML
-                // Убираем лишние слеши для Windows
                 var cleanPath = localPath.replace(/\\/g, "/")
                 if (cleanPath.startsWith("/")) {
                     return "file://" + cleanPath
@@ -183,17 +219,15 @@ Item {
                 return "file:///" + cleanPath
             }
             // Если нет локального пути, используем оригинальный URL
-            // Но сначала убедимся, что загрузка во временный кэш запущена
-            if (imageManager && root.imageId) {
-                imageManager.ensureTemporaryCached(root.imageId)
-            }
             return root.imageUrl
         }
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
-        cache: true
-        // Пауза когда карточка не видна
-        playing: root.isGif && settingsManager.autoplayGif && root.visible
+        cache: false  // Отключен для экономии памяти - используем свой кэш
+        // Пауза когда карточка не видна или изображение не готово
+        // Оптимизация: останавливаем GIF при выходе за пределы видимости
+        playing: root.isGif && settingsManager.autoplayGif && root.visible && 
+                 status === AnimatedImage.Ready
         visible: root.isGif && settingsManager.autoplayGif
                 
         // High quality interpolation
@@ -202,26 +236,43 @@ Item {
         opacity: status === AnimatedImage.Ready ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
         
-        // Обновить source когда файл будет готов
+        // Обновить source когда файл будет готов (для GIF и статичных изображений)
         Connections {
             target: imageManager
             function onImageCached(imageId) {
-                if (imageId === root.imageId && root.isGif) {
-                    // Перезагрузить source для обновления пути
-                    var currentSource = animatedImage.source
-                    animatedImage.source = ""
-                    Qt.callLater(function() {
-                        var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
-                        if (localPath && localPath.length > 0) {
-                            var cleanPath = localPath.replace(/\\/g, "/")
-                            if (cleanPath.startsWith("/")) {
-                                animatedImage.source = "file://" + cleanPath
-                            } else {
-                                animatedImage.source = "file:///" + cleanPath
-                            }
-                        } else {
-                            animatedImage.source = root.imageUrl
+                if (imageId === root.imageId) {
+                    if (root.isGif && settingsManager.autoplayGif) {
+                        // Для GIF - обновить source для пересоздания файла из кэша
+                        Qt.callLater(function() {
+                            animatedImage.updateSource()
+                        })
+                    } else {
+                        // Для статичных изображений - переключиться на кэш
+                        if (staticImage.source.toString() !== ("image://cached/" + root.imageId)) {
+                            staticImage.source = "image://cached/" + root.imageId
                         }
+                    }
+                }
+            }
+        }
+        
+        // Обновить source при изменении видимости (для пересоздания файла при возврате)
+        onVisibleChanged: {
+            if (visible && root.isGif && settingsManager.autoplayGif) {
+                Qt.callLater(function() {
+                    animatedImage.updateSource()
+                })
+            }
+        }
+        
+        // Обновить source при изменении imageId (при прокрутке и возврате)
+        Connections {
+            target: root
+            function onImageIdChanged() {
+                if (root.isGif && settingsManager.autoplayGif) {
+                    Qt.callLater(function() {
+                        animatedImage._cachedLocalPath = ""
+                        animatedImage.updateSource()
                     })
                 }
             }

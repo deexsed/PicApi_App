@@ -10,6 +10,7 @@
 
 #include "managers/ApiManager.h"
 #include "managers/ImageManager.h"
+#include "managers/ImageDownloader.h"
 #include "managers/SettingsManager.h"
 #include "managers/ResourceManager.h"
 #include "managers/CacheManager.h"
@@ -109,6 +110,7 @@ int main(int argc, char *argv[])
     ResourceManager resourceManager;
     FavoriteManager favoriteManager;
     HistoryManager historyManager;
+    ImageDownloader imageDownloader;
     ImageManager imageManager;
     
     // Зарегистрировать все менеджеры в Service Locator
@@ -121,6 +123,7 @@ int main(int argc, char *argv[])
     serviceLocator.registerResourceManager(&resourceManager);
     serviceLocator.registerFavoriteManager(&favoriteManager);
     serviceLocator.registerHistoryManager(&historyManager);
+    serviceLocator.registerImageDownloader(&imageDownloader);
     serviceLocator.registerImageManager(&imageManager);
     
     // Инициализировать все зависимости через Service Locator
@@ -183,6 +186,11 @@ int main(int argc, char *argv[])
     ImageProvider *imageProvider = new ImageProvider(serviceLocator.imageManager());
     imageProvider->setLockManager(serviceLocator.lockManager());
     engine.addImageProvider("cached", imageProvider);
+    
+    // Установить ImageProvider в ImageManager для очистки кэша
+    if (serviceLocator.imageManager()) {
+        serviceLocator.imageManager()->setImageProvider(imageProvider);
+    }
     
     // Register components with ResourceManager
     if (serviceLocator.resourceManager()) {

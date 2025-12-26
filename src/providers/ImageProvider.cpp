@@ -43,6 +43,9 @@ QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &
             if (size) {
                 *size = cached->size();
             }
+            // Обновить маппинг (на случай если он был удален)
+            QString imageId = id.split('_').first();
+            m_imageIdToCacheKeys[imageId].insert(cacheKey);
             return *cached;
         }
     }
@@ -89,23 +92,85 @@ QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &
     }
     
     // Ограничить размер кэшируемого изображения для экономии памяти
-    const int MAX_CACHE_IMAGE_SIZE = 1024;  // Максимум 1024x1024 для кэша
-    if (image.width() > MAX_CACHE_IMAGE_SIZE || image.height() > MAX_CACHE_IMAGE_SIZE) {
-        image = image.scaled(MAX_CACHE_IMAGE_SIZE, MAX_CACHE_IMAGE_SIZE, 
-                            Qt::KeepAspectRatio, Qt::FastTransformation);
+    // Используем THUMBNAIL_SIZE для галереи (512x512 максимум)
+    // Это значительно уменьшает потребление памяти: 512x512 RGBA = 1 МБ vs 1920x1920 = 15 МБ
+    if (image.width() > Constants::MAX_PROVIDER_IMAGE_SIZE || image.height() > Constants::MAX_PROVIDER_IMAGE_SIZE) {
+        image = image.scaled(Constants::MAX_PROVIDER_IMAGE_SIZE, Constants::MAX_PROVIDER_IMAGE_SIZE, 
+                            Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    
+    // Преобразовать в RGB32 если нет альфа-канала (экономия памяти: 3 байта vs 4 байта на пиксель)
+    if (!image.hasAlphaChannel() && image.format() != QImage::Format_RGB32) {
+        image = image.convertToFormat(QImage::Format_RGB32);
     }
     
     if (size) {
         *size = image.size();
     }
     
-    // Сохранить в кэш только если размер разумный
-    if (image.width() * image.height() < 2 * 1024 * 1024) {  // Меньше 2 МП
+    // Сохранить в кэш (после ограничения размера, все изображения подходят)
+    {
         QMutexLocker locker(getCacheMutex());
+        
+        // Оценить размер нового изображения в байтах
+        qint64 imageBytes = static_cast<qint64>(image.sizeInBytes());
+        
+        // Ограничить общий размер кэша (~50 МБ максимум)
+        // 512x512 RGB32 = ~1 МБ, так что ~50 изображений
+        constexpr qint64 MAX_CACHE_BYTES = 50 * 1024 * 1024;
+        
+        // Удалить старые изображения если кэш переполнен
+        while (m_cacheSize + imageBytes > MAX_CACHE_BYTES && m_imageCache.size() > 0) {
+            // QCache автоматически удаляет самые старые элементы
+            // Но нам нужно обновить счётчик размера
+            auto keys = m_imageIdToCacheKeys.keys();
+            if (!keys.isEmpty()) {
+                QString oldestId = keys.first();
+                removeFromCacheInternal(oldestId);
+            } else {
+                break;
+            }
+        }
+        
         QImage *cachedImage = new QImage(image);
         m_imageCache.insert(cacheKey, cachedImage);
+        m_cacheSize += imageBytes;
+        
+        // Сохранить маппинг imageId -> cacheKey для эффективного удаления
+        QString imageId = id.split('_').first();
+        m_imageIdToCacheKeys[imageId].insert(cacheKey);
     }
     
     return image;
+}
+
+void ImageProvider::removeFromCacheInternal(const QString &imageId)
+{
+    // Внутренний метод - предполагается, что мьютекс уже захвачен
+    if (m_imageIdToCacheKeys.contains(imageId)) {
+        QSet<QString> cacheKeys = m_imageIdToCacheKeys[imageId];
+        for (const QString &cacheKey : cacheKeys) {
+            QImage *img = m_imageCache.object(cacheKey);
+            if (img) {
+                m_cacheSize -= img->sizeInBytes();
+            }
+            m_imageCache.remove(cacheKey);
+        }
+        m_imageIdToCacheKeys.remove(imageId);
+    }
+}
+
+void ImageProvider::removeFromCache(const QString &imageId)
+{
+    QMutexLocker locker(getCacheMutex());
+    removeFromCacheInternal(imageId);
+}
+
+void ImageProvider::clearCache()
+{
+    QMutexLocker locker(getCacheMutex());
+    m_imageCache.clear();
+    m_imageIdToCacheKeys.clear();
+    m_cacheSize = 0;
 }
 

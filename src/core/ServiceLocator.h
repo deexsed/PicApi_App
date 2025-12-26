@@ -9,6 +9,7 @@ class LockManager;
 class CacheManager;
 class ResourceManager;
 class ImageManager;
+class ImageDownloader;
 class ApiManager;
 class SettingsManager;
 class FavoriteManager;
@@ -40,6 +41,7 @@ public:
     void registerCacheManager(CacheManager *manager);
     void registerResourceManager(ResourceManager *manager);
     void registerImageManager(ImageManager *manager);
+    void registerImageDownloader(ImageDownloader *downloader);
     void registerApiManager(ApiManager *manager);
     void registerSettingsManager(SettingsManager *manager);
     void registerFavoriteManager(FavoriteManager *manager);
@@ -54,6 +56,7 @@ public:
     CacheManager* cacheManager() const { return m_cacheManager; }
     ResourceManager* resourceManager() const { return m_resourceManager; }
     ImageManager* imageManager() const { return m_imageManager; }
+    ImageDownloader* imageDownloader() const { return m_imageDownloader; }
     ApiManager* apiManager() const { return m_apiManager; }
     SettingsManager* settingsManager() const { return m_settingsManager; }
     FavoriteManager* favoriteManager() const { return m_favoriteManager; }
@@ -74,6 +77,7 @@ private:
     QPointer<CacheManager> m_cacheManager;
     QPointer<ResourceManager> m_resourceManager;
     QPointer<ImageManager> m_imageManager;
+    QPointer<ImageDownloader> m_imageDownloader;
     QPointer<ApiManager> m_apiManager;
     QPointer<SettingsManager> m_settingsManager;
     QPointer<FavoriteManager> m_favoriteManager;

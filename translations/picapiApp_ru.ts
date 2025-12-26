@@ -675,8 +675,8 @@
         <translation>Размер изображений</translation>
     </message>
     <message>
-        <source>Size of image thumbnails in gallery</source>
-        <translation>Размер миниатюр в галерее</translation>
+        <source>Size of images in gallery</source>
+        <translation>Размер изображений в галерее</translation>
     </message>
     <message>
         <source>Small</source>

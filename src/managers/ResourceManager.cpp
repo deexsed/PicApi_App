@@ -500,6 +500,11 @@ void ResourceManager::performMemoryCleanup()
         m_imageManager->clearMemoryCache();
     }
     
+    // Также очистить кэш ImageProvider (QImage объекты в памяти)
+    if (m_imageProvider) {
+        m_imageProvider->clearCache();
+    }
+    
     double cacheSizeAfter = m_imageManager->getCacheSizeMB();
     
     // Логирование успешной очистки

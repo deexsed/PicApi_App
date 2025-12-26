@@ -43,16 +43,12 @@ public:
     
     // Основные операции кэширования (синхронные - для внутреннего использования)
     bool saveToCache(const QString &imageId, const QByteArray &data) override;
-    bool saveThumbnailToCache(const QString &imageId, const QByteArray &data) override;
     QByteArray loadFromCache(const QString &imageId) const override;
-    QByteArray loadThumbnailFromCache(const QString &imageId) const override;
     QByteArray loadFromMemoryCache(const QString &imageId) const;  // Дополнительный метод, не в интерфейсе
     
     // Асинхронные операции кэширования (рекомендуется использовать)
     void saveToCacheAsync(const QString &imageId, const QByteArray &data) override;
-    void saveThumbnailToCacheAsync(const QString &imageId, const QByteArray &data) override;
     void loadFromCacheAsync(const QString &imageId, std::function<void(const QByteArray&)> callback) const override;
-    void loadThumbnailFromCacheAsync(const QString &imageId, std::function<void(const QByteArray&)> callback) const override;
     
     // Временный кэш для галереи (очищается при выходе)
     bool saveToTemporaryCache(const QString &imageId, const QByteArray &data, bool isGif = false) override;
@@ -66,7 +62,6 @@ public:
     
     // Проверка наличия в кэше
     bool isCached(const QString &imageId) const override;
-    bool isThumbnailCached(const QString &imageId) const override;
     bool isInMemoryCache(const QString &imageId) const;  // Дополнительный метод
     
     // Управление кэшем в памяти
@@ -83,7 +78,6 @@ public:
     
     // Получение путей (для совместимости, возвращают путь к БД или специальный URL)
     QString getCachePath(const QString &imageId) const override;
-    QString getThumbnailCachePath(const QString &imageId) const override;
     
     // Установить менеджеры
     void setLockManager(LockManager *lockManager);
@@ -106,13 +100,20 @@ public:
     Q_INVOKABLE QString getCacheBasePath() const;
     Q_INVOKABLE QString getTemporaryCacheBasePath() const;
     Q_INVOKABLE QString getImagesCachePath() const;
-    Q_INVOKABLE QString getThumbnailsCachePath() const;
     Q_INVOKABLE void openCacheFolder() const;
     Q_INVOKABLE void openTemporaryCacheFolder() const;
     
     // Очистка старых файлов (переименовано для совместимости, очищает старые записи в БД)
-    void cleanupOldFiles(int keepImages = Constants::DEFAULT_CLEANUP_KEEP_IMAGES, int keepThumbnails = Constants::DEFAULT_CLEANUP_KEEP_THUMBNAILS);
-    void cleanupOldFilesAsync(int keepImages = Constants::DEFAULT_CLEANUP_KEEP_IMAGES, int keepThumbnails = Constants::DEFAULT_CLEANUP_KEEP_THUMBNAILS);
+    void cleanupOldFiles(int keepImages = Constants::DEFAULT_CLEANUP_KEEP_IMAGES);
+    void cleanupOldFilesAsync(int keepImages = Constants::DEFAULT_CLEANUP_KEEP_IMAGES);
+    
+    // Автоочистка временного кэша по размеру и времени
+    void enforceTemporaryCacheLimits();
+    void enforceTemporaryCacheLimitsAsync();
+    
+    // Автоочистка постоянного дискового кэша при превышении 2 ГБ
+    void enforceDiskCacheLimits();
+    void enforceDiskCacheLimitsAsync();
     
 private:
     // RAII обертка для управления соединением с БД
@@ -219,7 +220,6 @@ private:
     
     // Имена таблиц
     static constexpr const char* TABLE_IMAGES = "images";
-    static constexpr const char* TABLE_THUMBNAILS = "thumbnails";
     static constexpr const char* TABLE_TEMPORARY = "temporary";
 };
 

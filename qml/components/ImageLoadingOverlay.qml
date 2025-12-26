@@ -119,17 +119,18 @@ Item {
             color: themeRef.transparent
             visible: root.isLoading
             
+            // Объявить свойство перед использованием в layer.effect
+            property real glowOpacity: 0.15
+            
             layer.enabled: true
             layer.effect: MultiEffect {
                 shadowEnabled: true
                 shadowColor: themeRef.accent
                 shadowBlur: themeRef.shadowBlurMedium * 1.2
-                shadowOpacity: glowOpacity
+                shadowOpacity: glowRing.glowOpacity  // Явно указать источник свойства
                 shadowVerticalOffset: 0
                 shadowHorizontalOffset: 0
             }
-            
-            property real glowOpacity: 0.15
             
             SequentialAnimation on glowOpacity {
                 running: root.isLoading
@@ -319,7 +320,7 @@ Item {
             color: themeRef.textPrimary
             // Адаптивный размер шрифта на основе размера индикатора
             font.pixelSize: Math.max(themeRef.fontSizeSm, Math.min(parent.width / 4, themeRef.fontSizeLg))
-            font.weight: Font.Semibold
+            font.weight: 600  // Semibold weight
             font.family: themeRef.fontMono
             
             opacity: root.smoothProgress > 0 ? 1 : 0

@@ -22,6 +22,12 @@ set(SOURCES
     src/core/NotificationManager.cpp
     src/managers/ApiManager.cpp
     src/managers/ImageManager.cpp
+    src/managers/ImageDownloader.cpp
+    src/managers/ImageCollection.cpp
+    src/managers/ImageCleanupStrategy.cpp
+    src/managers/ImageVisibilityTracker.cpp
+    src/managers/ImageMetadataPersistence.cpp
+    src/managers/ImageQueueManager.cpp
     src/managers/SettingsManager.cpp
     src/managers/ResourceManager.cpp
     src/managers/CacheManager.cpp
@@ -44,6 +50,7 @@ set(HEADERS
     src/core/interfaces/ILogger.h
     src/core/interfaces/IProfiler.h
     src/core/interfaces/IImageManager.h
+    src/core/interfaces/IImageDownloader.h
     src/core/interfaces/IApiManager.h
     src/core/interfaces/ISettingsManager.h
     src/core/interfaces/ILockManager.h
@@ -56,6 +63,12 @@ set(HEADERS
     src/core/ProgressManager.h
     src/managers/ApiManager.h
     src/managers/ImageManager.h
+    src/managers/ImageDownloader.h
+    src/managers/ImageCollection.h
+    src/managers/ImageCleanupStrategy.h
+    src/managers/ImageVisibilityTracker.h
+    src/managers/ImageMetadataPersistence.h
+    src/managers/ImageQueueManager.h
     src/managers/SettingsManager.h
     src/managers/ResourceManager.h
     src/managers/CacheManager.h

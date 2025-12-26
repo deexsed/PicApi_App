@@ -30,26 +30,11 @@ public:
     virtual bool saveToCache(const QString &imageId, const QByteArray &data) = 0;
     
     /**
-     * @brief Сохранить миниатюру в постоянный кэш
-     * @param imageId ID изображения
-     * @param data Данные миниатюры
-     * @return true если успешно сохранено
-     */
-    virtual bool saveThumbnailToCache(const QString &imageId, const QByteArray &data) = 0;
-    
-    /**
      * @brief Загрузить изображение из постоянного кэша
      * @param imageId ID изображения
      * @return Данные изображения или пустой массив
      */
     virtual QByteArray loadFromCache(const QString &imageId) const = 0;
-    
-    /**
-     * @brief Загрузить миниатюру из постоянного кэша
-     * @param imageId ID изображения
-     * @return Данные миниатюры или пустой массив
-     */
-    virtual QByteArray loadThumbnailFromCache(const QString &imageId) const = 0;
     
     // Асинхронные операции
     /**
@@ -60,25 +45,11 @@ public:
     virtual void saveToCacheAsync(const QString &imageId, const QByteArray &data) = 0;
     
     /**
-     * @brief Сохранить миниатюру в постоянный кэш асинхронно
-     * @param imageId ID изображения
-     * @param data Данные миниатюры
-     */
-    virtual void saveThumbnailToCacheAsync(const QString &imageId, const QByteArray &data) = 0;
-    
-    /**
      * @brief Загрузить изображение из постоянного кэша асинхронно
      * @param imageId ID изображения
      * @param callback Функция обратного вызова с данными
      */
     virtual void loadFromCacheAsync(const QString &imageId, std::function<void(const QByteArray&)> callback) const = 0;
-    
-    /**
-     * @brief Загрузить миниатюру из постоянного кэша асинхронно
-     * @param imageId ID изображения
-     * @param callback Функция обратного вызова с данными
-     */
-    virtual void loadThumbnailFromCacheAsync(const QString &imageId, std::function<void(const QByteArray&)> callback) const = 0;
     
     // Временный кэш
     /**
@@ -135,13 +106,6 @@ public:
      */
     virtual bool isCached(const QString &imageId) const = 0;
     
-    /**
-     * @brief Проверить наличие миниатюры в постоянном кэше
-     * @param imageId ID изображения
-     * @return true если миниатюра в кэше
-     */
-    virtual bool isThumbnailCached(const QString &imageId) const = 0;
-    
     // Управление кэшем
     /**
      * @brief Очистить кэш в памяти
@@ -165,13 +129,6 @@ public:
      * @return Путь к файлу или специальный URL
      */
     virtual QString getCachePath(const QString &imageId) const = 0;
-    
-    /**
-     * @brief Получить путь к миниатюре в постоянном кэше
-     * @param imageId ID изображения
-     * @return Путь к файлу или специальный URL
-     */
-    virtual QString getThumbnailCachePath(const QString &imageId) const = 0;
     
     // Статистика
     /**

@@ -1421,7 +1421,7 @@ Item {
                             Layout.fillWidth: true
                             themeRef: root.themeRef
                             title: qsTr("Image size")
-                            subtitle: qsTr("Size of image thumbnails in gallery")
+                            subtitle: qsTr("Size of images in gallery")
                             
                             Row {
                                 spacing: themeRef.spacingSm

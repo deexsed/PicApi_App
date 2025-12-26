@@ -707,8 +707,8 @@
         <translation>Image size</translation>
     </message>
     <message>
-        <source>Size of image thumbnails in gallery</source>
-        <translation>Size of image thumbnails in gallery</translation>
+        <source>Size of images in gallery</source>
+        <translation>Size of images in gallery</translation>
     </message>
     <message>
         <source>Small</source>

@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <QMutex>
 #include <QPointer>
+#include <QTimer>
 #include "../core/interfaces/IFavoriteManager.h"
 
 class LockManager;
@@ -49,10 +50,14 @@ signals:
     
 private:
     QMutex* getMutex() const;
+    void scheduleSave();  // Отложенное сохранение с debounce
     
     QPointer<LockManager> m_lockManager;
     QPointer<ResourceManager> m_resourceManager;
     QSet<QString> m_favorites;
+    
+    // Debounce таймер для отложенного сохранения
+    QTimer *m_saveTimer = nullptr;
     
     // Внутренний мьютекс (fallback если LockManager не установлен)
     mutable QMutex m_mutex;

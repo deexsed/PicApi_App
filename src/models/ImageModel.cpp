@@ -69,14 +69,6 @@ QVariant ImageModel::data(const QModelIndex &index, int role) const
         return m_favoriteManager ? m_favoriteManager->isFavorite(image.id) : false;
     case WidthRole: return image.width;
     case HeightRole: return image.height;
-    case ThumbnailUrlRole:
-        // Используем кэшированный провайдер, если изображение кэшировано
-        // Иначе используем оригинальный URL для прямого доступа
-        if (m_imageManager && m_imageManager->isImageCached(image.id)) {
-            return QString("image://cached/%1").arg(image.id);
-        }
-        // Fallback на оригинальный URL, если не кэшировано
-        return image.url;
     case TimestampRole: return image.timestamp;
     default: return QVariant();
     }
@@ -97,27 +89,24 @@ QHash<int, QByteArray> ImageModel::roleNames() const
         {IsFavoriteRole, "isFavorite"},
         {WidthRole, "imageWidth"},
         {HeightRole, "imageHeight"},
-        {ThumbnailUrlRole, "thumbnailUrl"},
         {TimestampRole, "timestamp"}
     };
 }
 
 void ImageModel::setFilterTag(const QString &tag)
 {
-    // Filtering only applies to already loaded images, does NOT trigger API requests
     if (m_filterTag != tag) {
         m_filterTag = tag;
-        applyFilters();  // This only filters m_allImages, no API calls
+        applyFilters();
         emit filterTagChanged();
     }
 }
 
 void ImageModel::setFilterApi(const QString &api)
 {
-    // Filtering only applies to already loaded images, does NOT trigger API requests
     if (m_filterApi != api) {
         m_filterApi = api;
-        applyFilters();  // This only filters m_allImages, no API calls
+        applyFilters();
         emit filterApiChanged();
     }
 }
@@ -162,7 +151,6 @@ QVariantMap ImageModel::getImage(int index) const
 
 int ImageModel::indexOf(const QString &imageId) const
 {
-    // Используем индекс для O(1) поиска вместо O(n)
     auto it = m_filteredIndexMap.find(imageId);
     if (it != m_filteredIndexMap.end()) {
         return it.value();
@@ -175,17 +163,16 @@ void ImageModel::addImage(const ImageInfo &info)
     bool hadNsfw = hasNsfwImages();
     m_allImages.append(info);
     
-    // Инкрементальная фильтрация - добавляем только если соответствует фильтрам
+    // Инкрементальная фильтрация
     if (matchesFilters(info)) {
         int row = m_filteredImages.size();
         beginInsertRows(QModelIndex(), row, row);
         m_filteredImages.append(info);
-        m_filteredIndexMap[info.id] = row;  // Обновляем индекс
+        m_filteredIndexMap[info.id] = row;
         endInsertRows();
         emit countChanged();
     }
     
-    // Emit if NSFW status changed
     if (info.isNsfw && !hadNsfw) {
         emit hasNsfwImagesChanged();
     }
@@ -197,7 +184,7 @@ void ImageModel::clear()
     beginResetModel();
     m_allImages.clear();
     m_filteredImages.clear();
-    m_filteredIndexMap.clear();  // Очищаем индекс
+    m_filteredIndexMap.clear();
     endResetModel();
     emit countChanged();
     if (hadNsfw) {
@@ -212,20 +199,19 @@ void ImageModel::refresh()
 
 void ImageModel::onImageCached(const QString &imageId)
 {
-    // Find the image in filtered list using index for O(1) lookup
     auto it = m_filteredIndexMap.find(imageId);
     if (it != m_filteredIndexMap.end()) {
         int row = it.value();
         if (row >= 0 && row < m_filteredImages.size()) {
             QModelIndex idx = index(row);
-            emit dataChanged(idx, idx, {IsCachedRole, ThumbnailUrlRole, LocalPathRole});
+            emit dataChanged(idx, idx, {IsCachedRole, LocalPathRole});
         }
     }
 }
 
 void ImageModel::onFavoriteToggled(const QString &imageId, bool isFavorite)
 {
-    // Find the image in filtered list using index for O(1) lookup
+    Q_UNUSED(isFavorite)
     auto it = m_filteredIndexMap.find(imageId);
     if (it != m_filteredIndexMap.end()) {
         int row = it.value();
@@ -238,18 +224,16 @@ void ImageModel::onFavoriteToggled(const QString &imageId, bool isFavorite)
 
 void ImageModel::applyFilters()
 {
-    // This method only filters already loaded images from m_allImages
-    // It does NOT make any API requests - filtering is purely local
     beginResetModel();
     m_filteredImages.clear();
-    m_filteredIndexMap.clear();  // Пересоздаем индекс
+    m_filteredIndexMap.clear();
     
     for (int i = 0; i < m_allImages.size(); ++i) {
         const ImageInfo &info = m_allImages.at(i);
         if (matchesFilters(info)) {
             int row = m_filteredImages.size();
             m_filteredImages.append(info);
-            m_filteredIndexMap[info.id] = row;  // Обновляем индекс
+            m_filteredIndexMap[info.id] = row;
         }
     }
     
@@ -259,16 +243,10 @@ void ImageModel::applyFilters()
 
 bool ImageModel::matchesFilters(const ImageInfo &info) const
 {
-    // Filter by tag - check both primary tag and all tags array
+    // Filter by tag
     if (!m_filterTag.isEmpty()) {
-        bool tagMatches = false;
+        bool tagMatches = (info.tag == m_filterTag);
         
-        // Check primary tag
-        if (info.tag == m_filterTag) {
-            tagMatches = true;
-        }
-        
-        // Check all tags in array
         if (!tagMatches && !info.tags.isEmpty()) {
             for (const QString &tag : info.tags) {
                 if (tag == m_filterTag) {
@@ -290,4 +268,3 @@ bool ImageModel::matchesFilters(const ImageInfo &info) const
     
     return true;
 }
-

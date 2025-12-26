@@ -40,7 +40,7 @@ public:
     int width = 0;
     int height = 0;
     qint64 timestamp = 0;
-    QString urlHash;  // Кэшированный SHA256 хэш URL для производительности
+    // urlHash удалён - вычисляется по требованию в ImageCollection для экономии памяти
 };
 
 /**

@@ -385,9 +385,12 @@ void ApiManager::executeRequest(const QString &apiId, const QString &category, b
     }
     
     // Проверяем NSFW настройки для этого API
+    // NSFW включается если:
+    // 1. Провайдер поддерживает NSFW И
+    // 2. Либо глобальный NSFW включен, либо NSFW включен для конкретного API
     QSettings settings;
     bool apiNsfwEnabled = settings.value(QString("api/%1/nsfwEnabled").arg(apiId), false).toBool();
-    bool actualNsfw = provider->supportsNsfw && nsfw && apiNsfwEnabled;
+    bool actualNsfw = provider->supportsNsfw && (nsfw || apiNsfwEnabled);
     
     // Получаем включенные категории для API
     QStringList enabledCategories = settings.value(QString("api/%1/enabledCategories").arg(apiId)).toStringList();

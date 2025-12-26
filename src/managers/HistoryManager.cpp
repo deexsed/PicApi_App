@@ -79,10 +79,6 @@ void HistoryManager::addToHistory(const QString &imageId)
     LOG_DEBUG(Logger::CATEGORY_GENERAL, 
         QString("Image added to history: %1 (history size: %2)").arg(imageId).arg(m_history.size()));
     
-    // Логирование операции
-    LOG_DEBUG(Logger::CATEGORY_GENERAL, 
-        QString("Image added to history: %1 (history size: %2)").arg(imageId).arg(m_history.size()));
-    
     saveHistory();
     
     // Отложить сохранение метаданных, чтобы дать время ImageManager добавить изображение
@@ -181,66 +177,41 @@ void HistoryManager::saveHistoryMeta()
         return;
     }
     
-    // Получить метаданные изображений из ImageManager
-    QList<ImageInfo> images = m_imageManager->getAllImages();
+    // Оптимизация: сериализовать данные ДО передачи в фоновый поток
+    // Это позволяет избежать копирования всех ImageInfo в лямбду
+    QJsonArray array;
     
-    // Сохранить в фоновом потоке
+    for (const QString &id : historyIds) {
+        // Получить ImageInfo по ID напрямую (без копирования всего списка)
+        const ImageInfo *img = m_imageManager->getImageInfoById(id);
+        if (img) {
+            QJsonObject obj;
+            obj["id"] = img->id;
+            obj["url"] = img->url;
+            obj["sourceApi"] = img->sourceApi;
+            obj["tag"] = img->tag;
+            obj["tags"] = QJsonArray::fromStringList(img->tags);
+            obj["isGif"] = img->isGif;
+            obj["isNsfw"] = img->isNsfw;
+            obj["width"] = img->width;
+            obj["height"] = img->height;
+            obj["timestamp"] = img->timestamp;
+            array.append(obj);
+        }
+    }
+    
+    // Передаём только сериализованную строку, а не копии ImageInfo
+    QByteArray serializedData = QJsonDocument(array).toJson(QJsonDocument::Compact);
+    
+    // Сохранить в фоновом потоке (передаём только QByteArray ~несколько КБ вместо ~сотен КБ)
     if (m_resourceManager) {
-        m_resourceManager->runInBackground([historyIds, images]() {
+        m_resourceManager->runInBackground([serializedData]() {
             QSettings settings;
-            QJsonArray array;
-            
-            // Сохранить метаданные только для изображений из истории
-            for (const QString &id : historyIds) {
-                // Найти изображение в списке
-                auto it = std::find_if(images.begin(), images.end(),
-                    [&id](const ImageInfo &img) { return img.id == id; });
-                
-                if (it != images.end()) {
-                    const ImageInfo &img = *it;
-                    QJsonObject obj;
-                    obj["id"] = img.id;
-                    obj["url"] = img.url;
-                    obj["sourceApi"] = img.sourceApi;
-                    obj["tag"] = img.tag;
-                    obj["tags"] = QJsonArray::fromStringList(img.tags);
-                    obj["isGif"] = img.isGif;
-                    obj["isNsfw"] = img.isNsfw;
-                    obj["width"] = img.width;
-                    obj["height"] = img.height;
-                    obj["timestamp"] = img.timestamp;
-                    array.append(obj);
-                }
-            }
-            
-            settings.setValue("historyMeta", QJsonDocument(array).toJson(QJsonDocument::Compact));
+            settings.setValue("historyMeta", serializedData);
         });
     } else {
         QSettings settings;
-        QJsonArray array;
-        
-        for (const QString &id : historyIds) {
-            auto it = std::find_if(images.begin(), images.end(),
-                [&id](const ImageInfo &img) { return img.id == id; });
-            
-            if (it != images.end()) {
-                const ImageInfo &img = *it;
-                QJsonObject obj;
-                obj["id"] = img.id;
-                obj["url"] = img.url;
-                obj["sourceApi"] = img.sourceApi;
-                obj["tag"] = img.tag;
-                obj["tags"] = QJsonArray::fromStringList(img.tags);
-                obj["isGif"] = img.isGif;
-                obj["isNsfw"] = img.isNsfw;
-                obj["width"] = img.width;
-                obj["height"] = img.height;
-                obj["timestamp"] = img.timestamp;
-                array.append(obj);
-            }
-        }
-        
-        settings.setValue("historyMeta", QJsonDocument(array).toJson(QJsonDocument::Compact));
+        settings.setValue("historyMeta", serializedData);
     }
 }
 

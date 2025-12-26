@@ -3,6 +3,7 @@
 #include "../managers/CacheManager.h"
 #include "../managers/ResourceManager.h"
 #include "../managers/ImageManager.h"
+#include "../managers/ImageDownloader.h"
 #include "../managers/ApiManager.h"
 #include "../managers/SettingsManager.h"
 #include "../managers/FavoriteManager.h"
@@ -36,6 +37,11 @@ void ServiceLocator::registerResourceManager(ResourceManager *manager)
 void ServiceLocator::registerImageManager(ImageManager *manager)
 {
     m_imageManager = manager;
+}
+
+void ServiceLocator::registerImageDownloader(ImageDownloader *downloader)
+{
+    m_imageDownloader = downloader;
 }
 
 void ServiceLocator::registerApiManager(ApiManager *manager)
@@ -133,7 +139,20 @@ void ServiceLocator::initializeDependencies()
         }
     }
     
-    // 6. ImageManager требует CacheManager, LockManager, ResourceManager, FavoriteManager и HistoryManager
+    // 6. ImageDownloader требует CacheManager, LockManager и ResourceManager
+    if (m_imageDownloader) {
+        if (m_cacheManager) {
+            m_imageDownloader->setCacheManager(m_cacheManager);
+        }
+        if (m_lockManager) {
+            m_imageDownloader->setLockManager(m_lockManager);
+        }
+        if (m_resourceManager) {
+            m_imageDownloader->setResourceManager(m_resourceManager);
+        }
+    }
+    
+    // 7. ImageManager требует CacheManager, LockManager, ResourceManager, FavoriteManager, HistoryManager и ImageDownloader
     if (m_imageManager) {
         if (m_cacheManager) {
             m_imageManager->setCacheManager(m_cacheManager);
@@ -150,9 +169,12 @@ void ServiceLocator::initializeDependencies()
         if (m_historyManager) {
             m_imageManager->setHistoryManager(m_historyManager);
         }
+        if (m_imageDownloader) {
+            m_imageManager->setImageDownloader(m_imageDownloader);
+        }
     }
     
-    // 7. ResourceManager регистрирует компоненты для мониторинга
+    // 8. ResourceManager регистрирует компоненты для мониторинга
     if (m_resourceManager) {
         if (m_imageManager) {
             m_resourceManager->registerImageManager(m_imageManager);
@@ -162,7 +184,7 @@ void ServiceLocator::initializeDependencies()
         }
     }
     
-    // 8. UserActionTracker требует LockManager, ResourceManager и Logger
+    // 9. UserActionTracker требует LockManager, ResourceManager и Logger
     if (m_userActionTracker) {
         if (m_lockManager) {
             m_userActionTracker->setLockManager(m_lockManager);
@@ -175,7 +197,7 @@ void ServiceLocator::initializeDependencies()
         }
     }
     
-    // 9. CrashHandler требует UserActionTracker и Logger
+    // 10. CrashHandler требует UserActionTracker и Logger
     if (m_crashHandler) {
         if (m_userActionTracker) {
             m_crashHandler->setUserActionTracker(m_userActionTracker);
@@ -186,7 +208,7 @@ void ServiceLocator::initializeDependencies()
         m_crashHandler->initialize();
     }
     
-    // 10. ProgressManager требует LockManager
+    // 11. ProgressManager требует LockManager
     if (m_progressManager && m_lockManager) {
         m_progressManager->setLockManager(m_lockManager);
     }

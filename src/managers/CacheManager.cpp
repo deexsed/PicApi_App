@@ -100,23 +100,6 @@ bool CacheManager::ensureDatabaseInitialized() const
         return false;
     }
     
-    // Таблица для миниатюр
-    QString createThumbnailsTable = QString(
-        "CREATE TABLE IF NOT EXISTS %1 ("
-        "id TEXT PRIMARY KEY,"
-        "data BLOB NOT NULL,"
-        "size INTEGER NOT NULL,"
-        "created_at INTEGER NOT NULL"
-        ")"
-    ).arg(TABLE_THUMBNAILS);
-    
-    if (!query.exec(createThumbnailsTable)) {
-        LOG_ERROR(Logger::CATEGORY_DATABASE, 
-            QString("Failed to create thumbnails table: %1").arg(query.lastError().text()));
-        guard.setShouldClose(true);  // Закрыть при ошибке
-        return false;
-    }
-    
     // Таблица для временного кэша
     QString createTemporaryTable = QString(
         "CREATE TABLE IF NOT EXISTS %1 ("
@@ -135,10 +118,26 @@ bool CacheManager::ensureDatabaseInitialized() const
         return false;
     }
     
+    // Включить WAL режим для лучшей производительности параллельных операций
+    // WAL позволяет одновременное чтение и запись, уменьшает блокировки
+    if (!query.exec("PRAGMA journal_mode=WAL")) {
+        LOG_WARNING(Logger::CATEGORY_DATABASE, 
+            QString("Failed to enable WAL mode: %1").arg(query.lastError().text()));
+    }
+    
+    // Настройки для оптимизации производительности
+    query.exec("PRAGMA synchronous=NORMAL");  // Баланс между безопасностью и скоростью
+    query.exec("PRAGMA cache_size=10000");    // Увеличить кэш страниц (~40 МБ)
+    query.exec("PRAGMA temp_store=MEMORY");   // Временные таблицы в памяти
+    
     // Создать индексы для оптимизации (не критично, если не удастся)
     query.exec(QString("CREATE INDEX IF NOT EXISTS idx_images_created ON %1(created_at)").arg(TABLE_IMAGES));
-    query.exec(QString("CREATE INDEX IF NOT EXISTS idx_thumbnails_created ON %1(created_at)").arg(TABLE_THUMBNAILS));
     query.exec(QString("CREATE INDEX IF NOT EXISTS idx_temporary_created ON %1(created_at)").arg(TABLE_TEMPORARY));
+    // Индекс по size для быстрой очистки больших файлов
+    query.exec(QString("CREATE INDEX IF NOT EXISTS idx_images_size ON %1(size)").arg(TABLE_IMAGES));
+    query.exec(QString("CREATE INDEX IF NOT EXISTS idx_temporary_size ON %1(size)").arg(TABLE_TEMPORARY));
+    
+    LOG_DEBUG(Logger::CATEGORY_DATABASE, "SQLite optimized: WAL mode enabled, indexes created");
     
     // Успешная инициализация - не закрывать соединение
     guard.setShouldClose(false);
@@ -487,10 +486,8 @@ bool CacheManager::saveToCache(const QString &imageId, const QByteArray &data)
             return false;
         }
         
-        // Также сохранить миниатюру
-        saveThumbnailToCache(imageId, data);
-        
         emit diskCacheSizeChanged();
+        enforceDiskCacheLimitsAsync();  // Автоочистка при превышении лимита
         return true;
     }
     
@@ -503,6 +500,7 @@ bool CacheManager::saveToCache(const QString &imageId, const QByteArray &data)
         }
         
         emit diskCacheSizeChanged();
+        enforceDiskCacheLimitsAsync();  // Автоочистка при превышении лимита
         return true;
     }
     
@@ -556,10 +554,8 @@ bool CacheManager::saveToCache(const QString &imageId, const QByteArray &data)
         return false;
     }
     
-    // Также сохранить миниатюру
-    saveThumbnailToCache(imageId, data);
-    
     emit diskCacheSizeChanged();
+    enforceDiskCacheLimitsAsync();  // Автоочистка при превышении лимита
     
     return true;
 }
@@ -579,84 +575,9 @@ void CacheManager::saveToCacheAsync(const QString &imageId, const QByteArray &da
     }
 }
 
-bool CacheManager::saveThumbnailToCache(const QString &imageId, const QByteArray &data)
-{
-    // Загрузить изображение
-    QImage image;
-    if (!image.loadFromData(data)) {
-        return false;
-    }
-    
-    // Масштабировать до максимума MAX_THUMBNAIL_SIZE, сохраняя пропорции
-    if (image.width() > Constants::MAX_THUMBNAIL_SIZE_CACHE || image.height() > Constants::MAX_THUMBNAIL_SIZE_CACHE) {
-        image = image.scaled(Constants::MAX_THUMBNAIL_SIZE_CACHE, Constants::MAX_THUMBNAIL_SIZE_CACHE, 
-                            Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    }
-    
-    // Определить, есть ли альфа-канал
-    bool hasAlpha = hasAlphaChannel(image);
-    
-    // Выбрать оптимальный формат для миниатюры
-    QString format = chooseOptimalFormat(image, hasAlpha);
-    
-    // Для миниатюр предпочитаем WebP или JPEG (меньше размер)
-    if (!hasAlpha) {
-        QList<QByteArray> supportedFormats = QImageWriter::supportedImageFormats();
-        if (supportedFormats.contains("webp")) {
-            format = "webp";
-        } else {
-            format = "jpg";
-        }
-    } else {
-        // Для миниатюр с альфа-каналом используем WebP или PNG
-        QList<QByteArray> supportedFormats = QImageWriter::supportedImageFormats();
-        if (supportedFormats.contains("webp")) {
-            format = "webp";
-        } else {
-            format = "png";
-        }
-    }
-    
-    // Сохранить миниатюру
-    QByteArray thumbnailData;
-    QBuffer buffer(&thumbnailData);
-    buffer.open(QIODevice::WriteOnly);
-    
-    QImageWriter writer(&buffer, format.toUtf8());
-    
-    if (format == "webp") {
-        bool hasAlpha = hasAlphaChannel(image);
-        if (hasAlpha) {
-            writer.setQuality(Constants::WEBP_QUALITY_LOSSLESS);
-        } else {
-            writer.setQuality(Constants::WEBP_QUALITY_LOSSY);
-        }
-        writer.setOptimizedWrite(true);
-    } else if (format == "png") {
-        writer.setQuality(Constants::PNG_COMPRESSION_LEVEL * 10);
-        writer.setOptimizedWrite(true);
-        writer.setCompression(Constants::PNG_COMPRESSION_LEVEL);
-    } else if (format == "jpg" || format == "jpeg") {
-        writer.setQuality(Constants::JPEG_QUALITY_THUMBNAIL);
-        writer.setOptimizedWrite(true);
-        writer.setProgressiveScanWrite(true);
-    }
-    
-    if (!writer.write(image)) {
-        return false;
-    }
-    
-    return saveToDatabase(TABLE_THUMBNAILS, imageId, thumbnailData);
-}
-
 QByteArray CacheManager::loadFromCache(const QString &imageId) const
 {
     return loadFromDatabase(TABLE_IMAGES, imageId);
-}
-
-QByteArray CacheManager::loadThumbnailFromCache(const QString &imageId) const
-{
-    return loadFromDatabase(TABLE_THUMBNAILS, imageId);
 }
 
 QByteArray CacheManager::loadFromMemoryCache(const QString &imageId) const
@@ -683,11 +604,6 @@ bool CacheManager::isCached(const QString &imageId) const
     
     // Проверить кэш в БД
     return existsInDatabase(TABLE_IMAGES, imageId);
-}
-
-bool CacheManager::isThumbnailCached(const QString &imageId) const
-{
-    return existsInDatabase(TABLE_THUMBNAILS, imageId);
 }
 
 bool CacheManager::isInMemoryCache(const QString &imageId) const
@@ -769,7 +685,7 @@ void CacheManager::clearDiskCache()
     
     // Начать отслеживание прогресса
     if (m_progressManager) {
-        m_progressManager->startOperation(operationId, tr("Clearing disk cache"), 2);
+        m_progressManager->startOperation(operationId, tr("Clearing disk cache"), 1);
     }
     
     // Очистить таблицу изображений
@@ -777,12 +693,6 @@ void CacheManager::clearDiskCache()
         m_progressManager->updateProgress(operationId, 1, tr("Clearing images..."));
     }
     clearTable(TABLE_IMAGES);
-    
-    // Очистить таблицу миниатюр
-    if (m_progressManager) {
-        m_progressManager->updateProgress(operationId, 2, tr("Clearing thumbnails..."));
-    }
-    clearTable(TABLE_THUMBNAILS);
     
     // Завершить отслеживание прогресса
     if (m_progressManager) {
@@ -909,8 +819,15 @@ bool CacheManager::saveToTemporaryCache(const QString &imageId, const QByteArray
             emit temporaryCacheSizeChanged();
             emit temporaryCacheCountChanged();
     
-    return true;
+    // Проверить лимиты временного кэша после каждого 10-го сохранения
+    static int saveCounter = 0;
+    if (++saveCounter >= 10) {
+        saveCounter = 0;
+        enforceTemporaryCacheLimitsAsync();
     }
+    
+    return true;
+}
     
 void CacheManager::saveToTemporaryCacheAsync(const QString &imageId, const QByteArray &data, bool isGif)
 {
@@ -922,20 +839,6 @@ void CacheManager::saveToTemporaryCacheAsync(const QString &imageId, const QByte
     } else {
         QThreadPool::globalInstance()->start([this, imageId, data, isGif]() {
             saveToTemporaryCache(imageId, data, isGif);
-        });
-    }
-}
-
-void CacheManager::saveThumbnailToCacheAsync(const QString &imageId, const QByteArray &data)
-{
-    // Выполнить сохранение миниатюры в фоновом потоке через ResourceManager
-    if (m_resourceManager) {
-        m_resourceManager->runInBackground([this, imageId, data]() {
-            saveThumbnailToCache(imageId, data);
-        });
-        } else {
-        QThreadPool::globalInstance()->start([this, imageId, data]() {
-            saveThumbnailToCache(imageId, data);
         });
     }
 }
@@ -954,27 +857,6 @@ void CacheManager::loadFromCacheAsync(const QString &imageId, std::function<void
     } else {
         QThreadPool::globalInstance()->start([this, imageId, callback]() {
             QByteArray data = loadFromCache(imageId);
-            QTimer::singleShot(0, const_cast<CacheManager*>(this), [callback, data]() {
-                callback(data);
-            });
-        });
-    }
-}
-
-void CacheManager::loadThumbnailFromCacheAsync(const QString &imageId, std::function<void(const QByteArray&)> callback) const
-{
-    // Выполнить загрузку миниатюры в фоновом потоке через ResourceManager
-    if (m_resourceManager) {
-        m_resourceManager->runInBackground([this, imageId, callback]() {
-            QByteArray data = loadThumbnailFromCache(imageId);
-            // Вызвать callback в главном потоке
-            QTimer::singleShot(0, const_cast<CacheManager*>(this), [callback, data]() {
-                callback(data);
-            });
-        });
-    } else {
-        QThreadPool::globalInstance()->start([this, imageId, callback]() {
-            QByteArray data = loadThumbnailFromCache(imageId);
             QTimer::singleShot(0, const_cast<CacheManager*>(this), [callback, data]() {
                 callback(data);
             });
@@ -1060,6 +942,23 @@ void CacheManager::clearTemporaryCache()
     
     clearTable(TABLE_TEMPORARY);
     
+    // Очистить временные GIF файлы на диске
+    QString tempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+    QDir dir(tempDir);
+    QStringList filters;
+    filters << "picapi_*.gif";
+    QFileInfoList files = dir.entryInfoList(filters, QDir::Files);
+    int removedCount = 0;
+    for (const QFileInfo &fileInfo : files) {
+        if (QFile::remove(fileInfo.absoluteFilePath())) {
+            ++removedCount;
+        }
+    }
+    if (removedCount > 0) {
+        LOG_DEBUG(Logger::CATEGORY_CACHE, 
+            QString("Removed %1 temporary GIF files").arg(removedCount));
+    }
+    
     // Завершить отслеживание прогресса
     if (m_progressManager) {
         m_progressManager->finishOperation(operationId, true, tr("Temporary cache cleared"));
@@ -1089,12 +988,6 @@ QString CacheManager::getCachePath(const QString &imageId) const
     // Возвращаем специальный URL для использования с ImageProvider
     // Реальный путь к файлу больше не используется
     return QString("cached://%1").arg(imageId);
-    }
-    
-QString CacheManager::getThumbnailCachePath(const QString &imageId) const
-{
-    // Возвращаем специальный URL для миниатюры
-    return QString("cached://thumbnail/%1").arg(imageId);
 }
 
 QString CacheManager::getTemporaryCachePath(const QString &imageId, bool isGif) const
@@ -1126,10 +1019,7 @@ int CacheManager::diskCacheCount() const
 double CacheManager::diskCacheSizeMB() const
 {
     qint64 imagesSize = getTableSize(TABLE_IMAGES);
-    qint64 thumbnailsSize = getTableSize(TABLE_THUMBNAILS);
-    qint64 totalSize = imagesSize + thumbnailsSize;
-    
-    return static_cast<double>(totalSize) / (1024.0 * 1024.0);
+    return static_cast<double>(imagesSize) / (1024.0 * 1024.0);
 }
 
 double CacheManager::temporaryCacheSizeMB() const
@@ -1186,11 +1076,6 @@ QString CacheManager::getImagesCachePath() const
     return QFileInfo(m_databasePath).absolutePath();
 }
 
-QString CacheManager::getThumbnailsCachePath() const
-{
-    return QFileInfo(m_databasePath).absolutePath();
-}
-
 void CacheManager::openCacheFolder() const
 {
     QUrl url = QUrl::fromLocalFile(getCacheBasePath());
@@ -1226,15 +1111,15 @@ QMutex* CacheManager::getMutex() const
     return const_cast<QMutex*>(&m_mutex);
 }
 
-void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
+void CacheManager::cleanupOldFiles(int keepImages)
 {
-    PROFILE_OPERATION_INFO(QString("Cleanup old files: keepImages=%1, keepThumbnails=%2").arg(keepImages).arg(keepThumbnails), Logger::CATEGORY_DATABASE);
+    PROFILE_OPERATION_INFO(QString("Cleanup old files: keepImages=%1").arg(keepImages), Logger::CATEGORY_DATABASE);
     
     const QString operationId = "cleanupOldFiles";
     
     // Начать отслеживание прогресса
     if (m_progressManager) {
-        m_progressManager->startOperation(operationId, tr("Cleaning up old files"), 3);
+        m_progressManager->startOperation(operationId, tr("Cleaning up old files"), 2);
     }
     
     if (!ensureDatabaseInitialized()) {
@@ -1280,26 +1165,6 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
         success = false;
     }
     
-    // Удалить старые миниатюры
-    if (m_progressManager) {
-        locker.unlock();
-        m_progressManager->updateProgress(operationId, 2, tr("Removing old thumbnails..."));
-        locker.relock();
-    }
-    
-    query.prepare(QString(
-        "DELETE FROM %1 WHERE id NOT IN ("
-        "  SELECT id FROM %1 ORDER BY created_at DESC LIMIT ?"
-        ")"
-    ).arg(TABLE_THUMBNAILS));
-    query.addBindValue(keepThumbnails);
-    
-    if (!query.exec()) {
-        LOG_ERROR(Logger::CATEGORY_DATABASE, 
-            QString("Failed to cleanup old thumbnails: %1").arg(query.lastError().text()));
-        success = false;
-            }
-    
     // Зафиксировать транзакцию или откатить при ошибке
     if (success) {
         if (!m_database.commit()) {
@@ -1311,7 +1176,7 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
             // Оптимизировать базу данных только после успешной транзакции
             if (m_progressManager) {
                 locker.unlock();
-                m_progressManager->updateProgress(operationId, 3, tr("Optimizing database..."));
+                m_progressManager->updateProgress(operationId, 2, tr("Optimizing database..."));
                 locker.relock();
             }
     query.exec("VACUUM");
@@ -1330,16 +1195,188 @@ void CacheManager::cleanupOldFiles(int keepImages, int keepThumbnails)
     emit diskCacheSizeChanged();
 }
 
-void CacheManager::cleanupOldFilesAsync(int keepImages, int keepThumbnails)
+void CacheManager::cleanupOldFilesAsync(int keepImages)
 {
     // Выполнить очистку старых файлов в фоновом потоке через ResourceManager
     if (m_resourceManager) {
-        m_resourceManager->runInBackground([this, keepImages, keepThumbnails]() {
-            cleanupOldFiles(keepImages, keepThumbnails);
+        m_resourceManager->runInBackground([this, keepImages]() {
+            cleanupOldFiles(keepImages);
         });
     } else {
-        QThreadPool::globalInstance()->start([this, keepImages, keepThumbnails]() {
-            cleanupOldFiles(keepImages, keepThumbnails);
+        QThreadPool::globalInstance()->start([this, keepImages]() {
+            cleanupOldFiles(keepImages);
+        });
+    }
+}
+
+void CacheManager::enforceTemporaryCacheLimits()
+{
+    if (!ensureDatabaseInitialized()) {
+        return;
+    }
+    
+    QMutexLocker locker(getMutex());
+    
+    // Получить текущий размер временного кэша
+    QSqlQuery sizeQuery(m_database);
+    sizeQuery.prepare(QString("SELECT SUM(size) FROM %1").arg(TABLE_TEMPORARY));
+    if (!sizeQuery.exec() || !sizeQuery.next()) {
+        return;
+    }
+    
+    qint64 currentSize = sizeQuery.value(0).toLongLong();
+    qint64 threshold = static_cast<qint64>(Constants::MAX_TEMPORARY_CACHE_SIZE_BYTES * Constants::TEMPORARY_CACHE_CLEANUP_THRESHOLD);
+    
+    // Проверить, нужна ли очистка по размеру
+    bool needsSizeCleanup = currentSize > threshold;
+    
+    // Удалить записи старше 24 часов
+    qint64 maxAge = QDateTime::currentSecsSinceEpoch() - Constants::MAX_TEMPORARY_CACHE_AGE_SECONDS;
+    QSqlQuery ageQuery(m_database);
+    ageQuery.prepare(QString("DELETE FROM %1 WHERE created_at < ?").arg(TABLE_TEMPORARY));
+    ageQuery.addBindValue(maxAge);
+    
+    int deletedByAge = 0;
+    if (ageQuery.exec()) {
+        deletedByAge = ageQuery.numRowsAffected();
+    }
+    
+    // Если нужна очистка по размеру, удалить старые записи
+    int deletedBySize = 0;
+    if (needsSizeCleanup) {
+        // Удалять самые старые записи пока не достигнем 70% от лимита
+        qint64 targetSize = static_cast<qint64>(Constants::MAX_TEMPORARY_CACHE_SIZE_BYTES * 0.7);
+        
+        while (currentSize > targetSize) {
+            // Удалить самую старую запись
+            QSqlQuery deleteQuery(m_database);
+            deleteQuery.prepare(QString(
+                "DELETE FROM %1 WHERE id = (SELECT id FROM %1 ORDER BY created_at ASC LIMIT 1)"
+            ).arg(TABLE_TEMPORARY));
+            
+            if (!deleteQuery.exec()) {
+                break;
+            }
+            
+            if (deleteQuery.numRowsAffected() == 0) {
+                break;
+            }
+            
+            ++deletedBySize;
+            
+            // Пересчитать размер
+            sizeQuery.exec();
+            if (sizeQuery.next()) {
+                currentSize = sizeQuery.value(0).toLongLong();
+            } else {
+                break;
+            }
+        }
+    }
+    
+    locker.unlock();
+    
+    if (deletedByAge > 0 || deletedBySize > 0) {
+        LOG_DEBUG(Logger::CATEGORY_CACHE, 
+            QString("Temporary cache cleanup: removed %1 by age, %2 by size (current: %3 MB)")
+                .arg(deletedByAge).arg(deletedBySize).arg(currentSize / (1024.0 * 1024.0), 0, 'f', 2));
+        
+        emit temporaryCacheSizeChanged();
+        emit temporaryCacheCountChanged();
+    }
+}
+
+void CacheManager::enforceTemporaryCacheLimitsAsync()
+{
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this]() {
+            enforceTemporaryCacheLimits();
+        });
+    } else {
+        QThreadPool::globalInstance()->start([this]() {
+            enforceTemporaryCacheLimits();
+        });
+    }
+}
+
+void CacheManager::enforceDiskCacheLimits()
+{
+    if (!ensureDatabaseInitialized()) {
+        return;
+    }
+    
+    QMutexLocker locker(getMutex());
+    
+    // Получить текущий размер постоянного кэша
+    QSqlQuery sizeQuery(m_database);
+    sizeQuery.prepare(QString("SELECT SUM(size) FROM %1").arg(TABLE_IMAGES));
+    if (!sizeQuery.exec() || !sizeQuery.next()) {
+        return;
+    }
+    
+    qint64 currentSize = sizeQuery.value(0).toLongLong();
+    qint64 threshold = static_cast<qint64>(Constants::MAX_DISK_CACHE_SIZE_BYTES * Constants::DISK_CACHE_CLEANUP_THRESHOLD);
+    
+    // Проверить, нужна ли очистка
+    if (currentSize <= threshold) {
+        return;
+    }
+    
+    LOG_INFO(Logger::CATEGORY_CACHE, 
+        QString("Disk cache cleanup triggered: %1 MB > threshold %2 MB")
+            .arg(currentSize / (1024.0 * 1024.0), 0, 'f', 2)
+            .arg(threshold / (1024.0 * 1024.0), 0, 'f', 2));
+    
+    // Целевой размер - 70% от максимума
+    qint64 targetSize = static_cast<qint64>(Constants::MAX_DISK_CACHE_SIZE_BYTES * 0.7);
+    int deletedCount = 0;
+    
+    while (currentSize > targetSize) {
+        // Удалить самую старую запись
+        QSqlQuery deleteQuery(m_database);
+        deleteQuery.prepare(QString(
+            "DELETE FROM %1 WHERE id = (SELECT id FROM %1 ORDER BY created_at ASC LIMIT 1)"
+        ).arg(TABLE_IMAGES));
+        
+        if (!deleteQuery.exec() || deleteQuery.numRowsAffected() == 0) {
+            break;
+        }
+        
+        ++deletedCount;
+        
+        // Пересчитать размер каждые 100 удалений для производительности
+        if (deletedCount % 100 == 0) {
+            sizeQuery.exec();
+            if (sizeQuery.next()) {
+                currentSize = sizeQuery.value(0).toLongLong();
+            } else {
+                break;
+            }
+        } else {
+            // Примерно оценить удалённый размер (~500 КБ на изображение)
+            currentSize -= 500 * 1024;
+        }
+    }
+    
+    locker.unlock();
+    
+    if (deletedCount > 0) {
+        LOG_INFO(Logger::CATEGORY_CACHE, 
+            QString("Disk cache cleanup: removed %1 old images").arg(deletedCount));
+        
+        emit diskCacheSizeChanged();
+    }
+}
+
+void CacheManager::enforceDiskCacheLimitsAsync()
+{
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([this]() {
+            enforceDiskCacheLimits();
+        });
+    } else {
+        QThreadPool::globalInstance()->start([this]() {
+            enforceDiskCacheLimits();
         });
     }
 }
@@ -1436,6 +1473,5 @@ bool CacheManager::isValidTableName(const QString &tableName) const
     // Whitelist разрешенных имен таблиц для защиты от SQL Injection
     // Проверяем, что имя таблицы совпадает с одной из констант
     return tableName == TABLE_IMAGES || 
-           tableName == TABLE_THUMBNAILS || 
            tableName == TABLE_TEMPORARY;
 }

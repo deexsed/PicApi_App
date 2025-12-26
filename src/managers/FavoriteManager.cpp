@@ -7,8 +7,14 @@
 
 FavoriteManager::FavoriteManager(QObject *parent)
     : IFavoriteManager(parent)
+    , m_saveTimer(new QTimer(this))
 {
     loadFavorites();
+    
+    // Настроить debounce таймер для отложенного сохранения
+    m_saveTimer->setSingleShot(true);
+    m_saveTimer->setInterval(1000);  // 1 секунда задержка
+    connect(m_saveTimer, &QTimer::timeout, this, &FavoriteManager::saveFavorites);
 }
 
 void FavoriteManager::setLockManager(LockManager *lockManager)
@@ -55,16 +61,8 @@ void FavoriteManager::toggleFavorite(const QString &imageId)
     LOG_DEBUG(Logger::CATEGORY_GENERAL, 
         QString("Favorite %1: %2").arg(nowFavorite ? "added" : "removed", imageId));
     
-    // Сохранить в фоновом потоке
-    if (m_resourceManager) {
-        QSet<QString> favoritesCopy = m_favorites;
-        m_resourceManager->runInBackground([favoritesCopy]() {
-            QSettings settings;
-            settings.setValue("favorites", QStringList(favoritesCopy.begin(), favoritesCopy.end()));
-        });
-    } else {
-        saveFavorites();
-    }
+    // Отложенное сохранение с debounce
+    scheduleSave();
     
     emit favoriteToggled(imageId, nowFavorite);
     emit countChanged();
@@ -103,7 +101,24 @@ void FavoriteManager::saveFavorites()
     QSet<QString> favoritesCopy = m_favorites;
     locker.unlock();
     
-    QSettings settings;
-    settings.setValue("favorites", QStringList(favoritesCopy.begin(), favoritesCopy.end()));
+    // Сохранить в фоновом потоке для избежания блокировки UI
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground([favoritesCopy]() {
+            QSettings settings;
+            settings.setValue("favorites", QStringList(favoritesCopy.begin(), favoritesCopy.end()));
+        });
+    } else {
+        QSettings settings;
+        settings.setValue("favorites", QStringList(favoritesCopy.begin(), favoritesCopy.end()));
+    }
+}
+
+void FavoriteManager::scheduleSave()
+{
+    // Перезапустить таймер (debounce)
+    if (m_saveTimer) {
+        m_saveTimer->stop();
+        m_saveTimer->start();
+    }
 }
 

@@ -30,7 +30,6 @@ public:
         IsFavoriteRole,
         WidthRole,
         HeightRole,
-        ThumbnailUrlRole,
         TimestampRole
     };
     
@@ -79,6 +78,9 @@ private:
     
     QPointer<ImageManager> m_imageManager;
     QPointer<FavoriteManager> m_favoriteManager;
+    
+    // Хранить копии ImageInfo для гарантии доступности метаданных
+    // даже после очистки памяти в ImageCollection
     QList<ImageInfo> m_allImages;
     QList<ImageInfo> m_filteredImages;
     QMap<QString, int> m_filteredIndexMap;  // imageId -> index в m_filteredImages для O(1) поиска
