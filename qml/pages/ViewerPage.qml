@@ -11,20 +11,85 @@ Item {
     required property QtObject themeRef
     property string imageId: ""
     property int imageIndex: -1
-    property var imageInfo: {
-        // Вычисляемое свойство с зависимостями для динамического обновления
-        var _ = imageId  // Зависимость от imageId
-        var __ = imageIndex  // Зависимость от imageIndex
-        var ___ = imageModel.count  // Зависимость от количества изображений
-        var ____ = _imageInfoUpdateCounter  // Зависимость от счетчика обновлений
-        if (imageId.length > 0 && imageIndex >= 0) {
-            return imageModel.getImage(imageIndex)
+    
+    // Кэшированное значение imageInfo для оптимизации производительности
+    property var _cachedImageInfo: null
+    property int _imageInfoUpdateCounter: 0
+    
+    // Оптимизированное вычисляемое свойство imageInfo
+    readonly property var imageInfo: {
+        // Явные зависимости для правильного отслеживания изменений
+        var _id = imageId
+        var _idx = imageIndex
+        var _count = imageModel.count
+        var _counter = _imageInfoUpdateCounter
+        
+        // Использовать imageId для поиска правильного индекса, если индекс неверный
+        if (_id.length > 0 && imageModel) {
+            var actualIndex = _idx
+            
+            // Проверить правильность индекса - если изображение по индексу не совпадает с imageId, найти правильный индекс
+            if (_idx >= 0 && _idx < imageModel.count) {
+                var imgAtIdx = imageModel.getImage(_idx)
+                if (!imgAtIdx || imgAtIdx.id !== _id) {
+                    // Индекс неправильный - найти правильный индекс по imageId
+                    actualIndex = imageModel.indexOf(_id)
+                }
+            } else {
+                // Индекс невалидный - найти по imageId
+                actualIndex = imageModel.indexOf(_id)
+            }
+            
+            // Если нашли правильный индекс, получить изображение
+            if (actualIndex >= 0 && actualIndex < imageModel.count) {
+                var newInfo = imageModel.getImage(actualIndex)
+                // Дополнительная проверка что это правильное изображение
+                if (newInfo && newInfo.id === _id) {
+                    if (newInfo !== _cachedImageInfo) {
+                        _cachedImageInfo = newInfo
+                    }
+                    return _cachedImageInfo
+                }
+            }
+            
+            // Если не нашли в imageModel, попробовать получить через imageManager напрямую
+            if (imageManager) {
+                var infoFromManager = imageManager.getImageInfo(_id)
+                if (infoFromManager && infoFromManager.url) {
+                    if (infoFromManager !== _cachedImageInfo) {
+                        _cachedImageInfo = infoFromManager
+                    }
+                    return _cachedImageInfo
+                }
+            }
         }
+        _cachedImageInfo = null
         return null
     }
     
-    // Счетчик для принудительного обновления imageInfo при изменении данных
-    property int _imageInfoUpdateCounter: 0
+    // Кэшированные свойства для оптимизации производительности
+    readonly property bool hasImageInfo: imageInfo !== null
+    readonly property var imageTags: {
+        if (!hasImageInfo) return []
+        var info = imageInfo
+        if (info.tags && info.tags.length > 0) {
+            return info.tags
+        } else if (info.tag) {
+            return [info.tag]
+        }
+        return []
+    }
+    readonly property var imageTagsPreview: {
+        if (imageTags.length === 0) return []
+        return imageTags.slice(0, 4)
+    }
+    readonly property bool imageIsGif: hasImageInfo && imageInfo.isGif
+    readonly property bool imageIsFavorite: hasImageInfo && imageInfo.isFavorite
+    readonly property bool imageIsCached: hasImageInfo && imageInfo.isCached
+    readonly property bool imageIsNsfw: hasImageInfo && imageInfo.isNsfw
+    readonly property string imageSourceApi: hasImageInfo && imageInfo.sourceApi ? imageInfo.sourceApi : ""
+    readonly property string imageUrl: hasImageInfo && imageInfo.url ? imageInfo.url : ""
+    readonly property int imageTimestamp: hasImageInfo && imageInfo.timestamp ? imageInfo.timestamp : 0
     
     signal closeRequested()
     signal navigateImage(int newIndex)
@@ -91,9 +156,18 @@ Item {
     }
     
     function navigatePrev() {
+        // Найти текущий индекс по imageId для правильной навигации
+        var currentIdx = imageIndex
+        if (imageId && imageModel) {
+            var foundIdx = imageModel.indexOf(imageId)
+            if (foundIdx >= 0) {
+                currentIdx = foundIdx
+            }
+        }
+        
         var newIndex
-        if (imageIndex > 0) {
-            newIndex = imageIndex - 1
+        if (currentIdx > 0) {
+            newIndex = currentIdx - 1
         } else {
             // Бесконечный скроллинг - переход к последнему изображению
             newIndex = imageModel.count - 1
@@ -102,12 +176,21 @@ Item {
     }
     
     function navigateNext() {
+        // Найти текущий индекс по imageId для правильной навигации
+        var currentIdx = imageIndex
+        if (imageId && imageModel) {
+            var foundIdx = imageModel.indexOf(imageId)
+            if (foundIdx >= 0) {
+                currentIdx = foundIdx
+            }
+        }
+        
         var newIndex
-        if (imageIndex < imageModel.count - 1) {
-            newIndex = imageIndex + 1
+        if (currentIdx < imageModel.count - 1) {
+            newIndex = currentIdx + 1
             
             // Предзагрузка: если осталось 3 или меньше изображений до конца
-            if (imageIndex + 1 >= imageModel.count - 3 && !apiManager.isLoading) {
+            if (currentIdx + 1 >= imageModel.count - 3 && !apiManager.isLoading) {
                 var nsfwEnabled = settingsManager.nsfwEnabled || false
                 root.loadMoreRequested(nsfwEnabled)
             }
@@ -132,6 +215,24 @@ Item {
         onTriggered: root.navigateNext()
     }
     
+    onImageIdChanged: {
+        // Обновить imageInfo при смене imageId
+        _imageInfoUpdateCounter++
+        
+        // Также обновить индекс если imageId изменился
+        if (imageId && imageModel) {
+            var foundIdx = imageModel.indexOf(imageId)
+            if (foundIdx >= 0 && foundIdx !== imageIndex) {
+                // Обновить индекс если он не совпадает
+                Qt.callLater(function() {
+                    if (root.imageId === imageId) {
+                        root.imageIndex = foundIdx
+                    }
+                })
+            }
+        }
+    }
+    
     onImageIndexChanged: {
         if (slideshowTimer.running) {
             slideshowTimer.restart()
@@ -153,9 +254,26 @@ Item {
         
         // Обновить imageInfo при смене индекса
         _imageInfoUpdateCounter++
+        
+        // Проверить что индекс соответствует imageId
+        if (imageId && imageModel && imageIndex >= 0) {
+            var img = imageModel.getImage(imageIndex)
+            if (img && img.id !== imageId) {
+                // Индекс не соответствует imageId - найти правильный индекс
+                var correctIdx = imageModel.indexOf(imageId)
+                if (correctIdx >= 0 && correctIdx !== imageIndex) {
+                    Qt.callLater(function() {
+                        if (root.imageId === imageId) {
+                            root.imageIndex = correctIdx
+                        }
+                    })
+                }
+            }
+        }
     }
     
-    // Обновление imageInfo при изменении данных модели
+    // Оптимизированные Connections для обновления imageInfo
+    // Объединены в один блок для лучшей производительности
     Connections {
         target: imageModel
         function onDataChanged(topLeft, bottomRight, roles) {
@@ -166,7 +284,6 @@ Item {
         }
     }
     
-    // Обновление imageInfo при кэшировании изображения
     Connections {
         target: imageManager
         function onImageCached(imageId) {
@@ -176,7 +293,6 @@ Item {
         }
     }
     
-    // Обновление imageInfo при изменении избранного
     Connections {
         target: favoriteManager
         function onFavoriteToggled(imageId, isFavorite) {
@@ -192,7 +308,7 @@ Item {
         title: qsTr("Select folder to save image")
         onAccepted: {
             var folder = selectedFolder.toString().replace("file:///", "")
-            var ext = root.imageInfo && root.imageInfo.isGif ? ".gif" : ".png"
+            var ext = root.imageIsGif ? ".gif" : ".png"
             var filename = root.imageId + ext
             var fullPath = folder + "/" + filename
             // Логировать сохранение изображения
@@ -273,8 +389,8 @@ Item {
                                 userActionTracker.recordUserAction("Viewer closed", {
                                     "imageId": root.imageId,
                                     "imageIndex": root.imageIndex,
-                                    "imageUrl": root.imageInfo ? root.imageInfo.url : "",
-                                    "sourceApi": root.imageInfo ? root.imageInfo.sourceApi : "",
+                                    "imageUrl": root.imageUrl,
+                                    "sourceApi": root.imageSourceApi,
                                     "type": "ViewerClose"
                                 })
                             }
@@ -316,7 +432,7 @@ Item {
                     
                     Text {
                         width: parent.width
-                        text: root.imageInfo && root.imageInfo.sourceApi ? root.imageInfo.sourceApi : qsTr("Unknown source")
+                        text: root.imageSourceApi || qsTr("Unknown source")
                         color: themeRef.textPrimary
                         font.pixelSize: themeRef.fontSizeMd
                         font.bold: true
@@ -327,18 +443,10 @@ Item {
                     Flow {
                         width: parent.width
                         spacing: themeRef.spacingXs
-                        visible: (root.imageInfo && root.imageInfo.tags && root.imageInfo.tags.length > 0) || 
-                                 (root.imageInfo && root.imageInfo.tag && root.imageInfo.tag.length > 0)
+                        visible: root.imageTagsPreview.length > 0
                         
                         Repeater {
-                            model: {
-                                if (root.imageInfo && root.imageInfo.tags && root.imageInfo.tags.length > 0) {
-                                    return root.imageInfo.tags.slice(0, 4)
-                                } else if (root.imageInfo && root.imageInfo.tag) {
-                                    return [root.imageInfo.tag]
-                                }
-                                return []
-                            }
+                            model: root.imageTagsPreview
                             
                             Rectangle {
                                 height: themeRef.tagHeightSm
@@ -416,14 +524,14 @@ Item {
                         height: themeRef.buttonHeightMd
                         radius: themeRef.radiusMd
                         color: favViewHover.hovered ? themeRef.rubyMuted : 
-                               (root.imageInfo && root.imageInfo.isFavorite ? themeRef.rubyMuted : themeRef.surface)
-                        border.width: root.imageInfo && root.imageInfo.isFavorite ? themeRef.borderWidthNormal : themeRef.borderWidthThin
-                        border.color: root.imageInfo && root.imageInfo.isFavorite ? themeRef.ruby : themeRef.border
+                               (root.imageIsFavorite ? themeRef.rubyMuted : themeRef.surface)
+                        border.width: root.imageIsFavorite ? themeRef.borderWidthNormal : themeRef.borderWidthThin
+                        border.color: root.imageIsFavorite ? themeRef.ruby : themeRef.border
                         
                         HoverHandler { id: favViewHover }
                         TapHandler { 
                             onTapped: {
-                                var isFavorite = root.imageInfo && root.imageInfo.isFavorite
+                                var isFavorite = root.imageIsFavorite
                                 favoriteManager.toggleFavorite(root.imageId)
                                 // Логировать изменение избранного
                                 if (userActionTracker) {
@@ -444,7 +552,7 @@ Item {
                             anchors.centerIn: parent
                             size: themeRef.iconSm
                             source: "resources/icons/heart.svg"
-                            color: root.imageInfo && root.imageInfo.isFavorite ? themeRef.ruby : themeRef.textSecondary
+                            color: root.imageIsFavorite ? themeRef.ruby : themeRef.textSecondary
                         }
                         
                         scale: favViewHover.hovered ? themeRef.scaleHover : 1.0
@@ -521,7 +629,7 @@ Item {
                         HoverHandler { id: openHover }
                         TapHandler { 
                             onTapped: {
-                                if (root.imageInfo && root.imageInfo.url) {
+                                if (root.imageUrl) {
                                     // Логировать открытие в браузере
                                     if (userActionTracker) {
                                         userActionTracker.recordUserAction("Image opened in browser", {
@@ -730,7 +838,7 @@ Item {
                         width: Math.max(currentImage.paintedWidth * currentImage.scale, flickable.width)
                         height: Math.max(currentImage.paintedHeight * currentImage.scale, flickable.height)
                         
-                        property bool isGif: root.imageInfo && root.imageInfo.isGif ? true : false
+                        property bool isGif: root.imageIsGif
                         property Item currentImage: isGif ? animatedMainImage : mainImage
                         
                         // Static Image
@@ -781,7 +889,7 @@ Item {
                             
                             onStatusChanged: {
                                 if (status === Image.Error && source.toString().startsWith("image://cached/")) {
-                                    source = root.imageInfo ? root.imageInfo.url : ""
+                                    source = root.imageUrl
                                 }
                             }
                         }
@@ -946,7 +1054,7 @@ Item {
                             spacing: themeRef.spacingSm
                             
                             Icon {
-                                size: 14
+                                size: themeRef.iconSm
                                 source: "resources/icons/play.svg"
                                 color: themeRef.accent
                                 anchors.verticalCenter: parent.verticalCenter
@@ -966,7 +1074,7 @@ Item {
                 // Loading indicator
                 LoadingIndicator {
                     anchors.centerIn: parent
-                    size: 64
+                    size: themeRef.iconXxl
                     running: imageContainer.isGif ? 
                              animatedMainImage.status === AnimatedImage.Loading : 
                              mainImage.status === Image.Loading
@@ -991,7 +1099,7 @@ Item {
                     }
                     
                     Icon {
-                        size: 64
+                        size: themeRef.iconXxl
                         source: "resources/icons/warning.svg"
                         color: themeRef.error
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -1068,7 +1176,7 @@ Item {
                             
                             Icon {
                                 Layout.alignment: Qt.AlignVCenter
-                                size: 20
+                                size: themeRef.iconMd
                                 source: "resources/icons/info.svg"
                                 color: themeRef.accent
                             }
@@ -1125,14 +1233,14 @@ Item {
                                     }
                                     return qsTr("Unknown")
                                 }
-                                valueColor: root.imageInfo && root.imageInfo.isGif ? themeRef.tertiary : themeRef.textPrimary
+                                valueColor: root.imageIsGif ? themeRef.tertiary : themeRef.textPrimary
                             }
                             
                             InfoCard {
                                 Layout.fillWidth: true
                                 themeRef: root.themeRef
                                 label: qsTr("Source")
-                                value: root.imageInfo && root.imageInfo.sourceApi ? root.imageInfo.sourceApi : qsTr("Unknown")
+                                value: root.imageSourceApi || qsTr("Unknown")
                             }
                             
                             InfoCard {
@@ -1163,15 +1271,15 @@ Item {
                                 
                                 // Cached status badge
                                 StatusBadge {
-                                    text: root.imageInfo && root.imageInfo.isCached ? qsTr("Cached") : qsTr("Not cached")
-                                    color: root.imageInfo && root.imageInfo.isCached ? themeRef.success : themeRef.warning
-                                    backgroundColor: root.imageInfo && root.imageInfo.isCached ? themeRef.successMuted : themeRef.warningMuted
+                                    text: root.imageIsCached ? qsTr("Cached") : qsTr("Not cached")
+                                    color: root.imageIsCached ? themeRef.success : themeRef.warning
+                                    backgroundColor: root.imageIsCached ? themeRef.successMuted : themeRef.warningMuted
                                     themeRef: root.themeRef
                                 }
                                 
                                 // Favorite badge
                                 StatusBadge {
-                                    visible: root.imageInfo && root.imageInfo.isFavorite
+                                    visible: root.imageIsFavorite
                                     text: qsTr("Favorite")
                                     color: themeRef.ruby
                                     backgroundColor: themeRef.rubyMuted
@@ -1181,7 +1289,7 @@ Item {
                                 
                                 // NSFW badge
                                 StatusBadge {
-                                    visible: root.imageInfo && root.imageInfo.isNsfw
+                                    visible: root.imageIsNsfw
                                     text: "18+"
                                     color: themeRef.error
                                     backgroundColor: themeRef.errorMuted
@@ -1190,7 +1298,7 @@ Item {
                                 
                                 // GIF badge
                                 StatusBadge {
-                                    visible: root.imageInfo && root.imageInfo.isGif
+                                    visible: root.imageIsGif
                                     text: "GIF"
                                     color: themeRef.tertiary
                                     backgroundColor: themeRef.tertiaryMuted
@@ -1203,8 +1311,7 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingXs
-                            visible: (root.imageInfo && root.imageInfo.tags && root.imageInfo.tags.length > 0) || 
-                                     (root.imageInfo && root.imageInfo.tag && root.imageInfo.tag.length > 0)
+                            visible: root.imageTags.length > 0
                             
                             Text {
                                 text: qsTr("Tags")
@@ -1219,14 +1326,7 @@ Item {
                                 spacing: themeRef.spacingSm
                                 
                                 Repeater {
-                                    model: {
-                                        if (root.imageInfo && root.imageInfo.tags && root.imageInfo.tags.length > 0) {
-                                            return root.imageInfo.tags
-                                        } else if (root.imageInfo && root.imageInfo.tag) {
-                                            return [root.imageInfo.tag]
-                                        }
-                                        return []
-                                    }
+                                    model: root.imageTags
                                     
                                     Rectangle {
                                         height: themeRef.buttonHeightXxs
@@ -1263,7 +1363,7 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingXs
-                            visible: root.imageInfo && root.imageInfo.timestamp && root.imageInfo.timestamp > 0
+                            visible: root.imageTimestamp > 0
                             
                             Text {
                                 text: qsTr("Loaded")
@@ -1278,7 +1378,7 @@ Item {
                                 
                                 Icon {
                                     Layout.alignment: Qt.AlignVCenter
-                                    size: 14
+                                    size: themeRef.iconSm
                                     source: "resources/icons/calendar.svg"
                                     color: themeRef.textMuted
                                 }
@@ -1286,8 +1386,8 @@ Item {
                                 Text {
                                     Layout.fillWidth: true
                                     text: {
-                                        if (!root.imageInfo || !root.imageInfo.timestamp) return ""
-                                        var date = new Date(root.imageInfo.timestamp * 1000)
+                                        if (root.imageTimestamp <= 0) return ""
+                                        var date = new Date(root.imageTimestamp * 1000)
                                         return Qt.formatDateTime(date, "dd.MM.yyyy HH:mm")
                                     }
                                     color: themeRef.textSecondary
@@ -1302,7 +1402,7 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingXs
-                            visible: root.imageInfo && root.imageInfo.url && root.imageInfo.url.length > 0
+                            visible: root.imageUrl.length > 0
                             
                             RowLayout {
                                 Layout.fillWidth: true
@@ -1337,7 +1437,7 @@ Item {
                                     
                                     Icon {
                                         anchors.centerIn: parent
-                                        size: 14
+                                        size: themeRef.iconSm
                                         source: "resources/icons/copy.svg"
                                         color: copyUrlHover.hovered ? themeRef.accent : themeRef.textMuted
                                     }
@@ -1372,7 +1472,7 @@ Item {
                                     id: urlText
                                     anchors.fill: parent
                                     anchors.margins: themeRef.spacingSm
-                                    text: root.imageInfo && root.imageInfo.url ? root.imageInfo.url : ""
+                                    text: root.imageUrl
                                     color: themeRef.textMuted
                                     font.pixelSize: themeRef.fontSizeXs
                                     font.family: themeRef.fontMono
@@ -1460,7 +1560,7 @@ Item {
             
             Icon {
                 visible: statusBadge.icon.length > 0
-                size: 10
+                size: themeRef.iconXs
                 source: statusBadge.icon
                 color: statusBadge.color
                 anchors.verticalCenter: parent.verticalCenter

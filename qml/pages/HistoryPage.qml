@@ -95,7 +95,7 @@ Rectangle {
                     spacing: themeRef.spacingXs
                     
                     Icon {
-                        size: 16
+                        size: themeRef.iconSm
                         source: "resources/icons/delete.svg"
                         color: clearHistoryArea.containsMouse ? themeRef.textOnAccent : themeRef.textSecondary
                         anchors.verticalCenter: parent.verticalCenter
@@ -132,7 +132,7 @@ Rectangle {
                     
                     Icon {
                         anchors.centerIn: parent
-                        size: 48
+                        size: themeRef.iconXxl
                         source: "resources/icons/clock.svg"
                         color: themeRef.textMuted
                     }
@@ -206,8 +206,37 @@ Rectangle {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
+                                    // Использовать imageId для поиска правильного индекса в imageModel
                                     var idx = imageModel.indexOf(model.imageId)
-                                    if (idx >= 0) {
+                                    
+                                    // Если изображение не найдено в отфильтрованном списке, попробовать добавить его в историю
+                                    // чтобы оно восстановилось из метаданных и попало в imageModel
+                                    if (idx < 0) {
+                                        // Изображение не в imageModel - восстановить из метаданных истории
+                                        historyManager.addToHistory(model.imageId)
+                                        // Подождать немного и попробовать найти снова
+                                        Qt.callLater(function() {
+                                            idx = imageModel.indexOf(model.imageId)
+                                            if (idx >= 0) {
+                                                // Логировать клик по изображению в истории
+                                                if (userActionTracker) {
+                                                    var img = imageModel.getImage(idx)
+                                                    userActionTracker.recordUserAction("Image clicked in history", {
+                                                        "imageId": model.imageId,
+                                                        "imageIndex": idx,
+                                                        "imageUrl": img ? img.url : "",
+                                                        "sourceApi": img ? img.sourceApi : "",
+                                                        "type": "ImageClick"
+                                                    })
+                                                }
+                                                root.imageClicked(model.imageId, idx)
+                                            } else {
+                                                // Если все еще не найдено, открыть напрямую по imageId (индекс будет -1, но ViewerPage использует imageId)
+                                                root.imageClicked(model.imageId, -1)
+                                            }
+                                        })
+                                    } else {
+                                        // Изображение найдено - открыть сразу
                                         // Логировать клик по изображению в истории
                                         if (userActionTracker) {
                                             var img = imageModel.getImage(idx)
@@ -284,7 +313,7 @@ Rectangle {
                                                 
                                                 Icon {
                                                     anchors.centerIn: parent
-                                                    size: 24
+                                                    size: themeRef.iconLg
                                                     source: "resources/icons/loader.svg"
                                                     color: themeRef.textMuted
                                                     
@@ -336,7 +365,7 @@ Rectangle {
                                                 
                                                 Icon {
                                                     anchors.centerIn: parent
-                                                    size: 24
+                                                    size: themeRef.iconLg
                                                     source: "resources/icons/loader.svg"
                                                     color: themeRef.textMuted
                                                     
@@ -364,7 +393,7 @@ Rectangle {
                                             
                                             Icon {
                                                 anchors.centerIn: parent
-                                                size: 14
+                                                size: themeRef.iconSm
                                                 source: "resources/icons/heart.svg"
                                                 color: themeRef.error
                                             }
@@ -414,7 +443,7 @@ Rectangle {
                                             
                                             Icon {
                                                 anchors.centerIn: parent
-                                                size: 14
+                                                size: themeRef.iconSm
                                                 source: "resources/icons/check.svg"
                                                 color: themeRef.success
                                             }
@@ -446,7 +475,7 @@ Rectangle {
                                             
                                             Icon {
                                                 anchors.centerIn: parent
-                                                size: 14
+                                                size: themeRef.iconSm
                                                 source: "resources/icons/heart.svg"
                                                 color: themeRef.error
                                             }
@@ -501,35 +530,57 @@ Rectangle {
         id: historyListModel
     }
     
+    // Флаг для предотвращения рекурсивного обновления
+    property bool _updatingModel: false
+    
     // Function to update history list model
     function updateHistoryModel() {
+        if (_updatingModel) {
+            return  // Предотвратить рекурсию
+        }
+        _updatingModel = true
+        
         historyListModel.clear()
         var ids = historyManager.getHistoryIds()
+        
         for (var i = 0; i < ids.length; i++) {
-            var info = imageManager.getImageInfo(ids[i])
+            var imageId = ids[i]
+            var info = imageManager.getImageInfo(imageId)
+            
+            // Если изображение найдено, добавить в модель
             if (info && info.url) {
                 historyListModel.append({
-                    "imageId": ids[i],
+                    "imageId": imageId,
                     "imageUrl": info.url,
                     "sourceApi": info.sourceApi || "",
                     "tag": info.tag || "",
                     "isGif": info.isGif || false,
-                    "isCached": imageManager.isImageCached(ids[i]),
-                    "isFavorite": favoriteManager.isFavorite(ids[i])
+                    "isCached": imageManager.isImageCached(imageId),
+                    "isFavorite": favoriteManager.isFavorite(imageId)
                 })
             }
+            // Если изображение не найдено, просто пропустить его
+            // Восстановление будет происходить только при явном клике пользователя
         }
+        
+        _updatingModel = false
     }
     
     // Connection to refresh when history changes
     Connections {
         target: historyManager
         function onHistoryChanged() {
-            updateHistoryModel()
+            // Использовать Qt.callLater для предотвращения рекурсии
+            Qt.callLater(function() {
+                updateHistoryModel()
+            })
         }
         
         function onCountChanged() {
-            updateHistoryModel()
+            // Использовать Qt.callLater для предотвращения рекурсии
+            Qt.callLater(function() {
+                updateHistoryModel()
+            })
         }
     }
     
@@ -555,6 +606,18 @@ Rectangle {
                     historyListModel.setProperty(i, "isCached", imageManager.isImageCached(imageId))
                     break
                 }
+            }
+        }
+        
+        function onImageAdded(imageInfo) {
+            // Когда изображение добавлено в ImageManager, проверить есть ли оно в истории
+            // и обновить модель если нужно
+            var ids = historyManager.getHistoryIds()
+            if (ids.indexOf(imageInfo.id) !== -1) {
+                // Изображение есть в истории - обновить модель
+                Qt.callLater(function() {
+                    updateHistoryModel()
+                })
             }
         }
     }

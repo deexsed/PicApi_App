@@ -230,7 +230,7 @@ Item {
                 
                 Icon {
                     anchors.centerIn: parent
-                    size: 20
+                    size: themeRef.iconMd
                     source: gridView.contentY < gridView.middleMouseStartContentY ? 
                             "resources/icons/chevron-up.svg" : "resources/icons/chevron-down.svg"
                     color: themeRef.accent

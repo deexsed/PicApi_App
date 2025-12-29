@@ -101,7 +101,7 @@ Rectangle {
                 spacing: themeRef.spacingMd
                 
                 Icon {
-                    size: 24
+                    size: themeRef.iconLg
                     source: root.isEditing ? "resources/icons/edit.svg" : "resources/icons/add.svg"
                     color: themeRef.accent
                     anchors.verticalCenter: parent.verticalCenter
@@ -326,7 +326,7 @@ Rectangle {
                                 spacing: themeRef.spacingSm
                                 
                                 Icon {
-                                    size: 16
+                                    size: themeRef.iconSm
                                     source: "resources/icons/search.svg"
                                     color: themeRef.textOnAccent
                                     anchors.verticalCenter: parent.verticalCenter
@@ -411,7 +411,7 @@ Rectangle {
                             
                             Icon {
                                 anchors.centerIn: parent
-                                size: 14
+                                size: themeRef.iconSm
                                 source: "resources/icons/close.svg"
                                 color: cancelDetectArea.containsMouse ? themeRef.textOnAccent : themeRef.textSecondary
                             }
@@ -568,7 +568,7 @@ Rectangle {
                     indicator: Icon {
                         x: authTypeCombo.width - width - themeRef.spacingMd
                         y: authTypeCombo.height / 2 - height / 2
-                        size: 16
+                        size: themeRef.iconSm
                         source: "resources/icons/chevron-down.svg"
                         color: themeRef.textSecondary
                     }
@@ -663,7 +663,7 @@ Rectangle {
                         
                         Icon {
                             anchors.centerIn: parent
-                            size: 16
+                            size: themeRef.iconSm
                             source: apiKeyField.showApiKey ? "resources/icons/eye.svg" : "resources/icons/eye-off.svg"
                             color: themeRef.textSecondary
                         }
@@ -717,7 +717,7 @@ Rectangle {
                     spacing: themeRef.spacingSm
                     
                     Icon {
-                        size: 16
+                        size: themeRef.iconSm
                         source: "resources/icons/info.svg"
                         color: themeRef.accent
                         anchors.verticalCenter: parent.verticalCenter
@@ -844,7 +844,7 @@ Rectangle {
                         spacing: themeRef.spacingSm
                         
                         Icon {
-                            size: 16
+                            size: themeRef.iconSm
                             source: "resources/icons/check.svg"
                             color: themeRef.textOnAccent
                             anchors.verticalCenter: parent.verticalCenter
@@ -884,7 +884,7 @@ Rectangle {
         spacing: themeRef.spacingSm
         
         Icon {
-            size: 18
+            size: themeRef.iconSm
             source: icon
             color: themeRef.accent
         }

@@ -589,21 +589,23 @@ ApplicationWindow {
                     onNavigateImage: function(newIndex) {
                         if (newIndex >= 0 && newIndex < imageModel.count) {
                             var img = imageModel.getImage(newIndex)
-                            root.selectedImageId = img.id
-                            root.selectedImageIndex = newIndex
-                            
-                            // Логировать навигацию между изображениями
-                            if (userActionTracker) {
-                                var direction = newIndex > root.selectedImageIndex ? "next" : "prev"
-                                userActionTracker.recordUserAction("Image navigation in viewer", {
-                                    "imageId": img.id,
-                                    "imageIndex": newIndex,
-                                    "previousIndex": root.selectedImageIndex,
-                                    "direction": direction,
-                                    "imageUrl": img ? img.url : "",
-                                    "sourceApi": img ? img.sourceApi : "",
-                                    "type": "ImageNavigation"
-                                })
+                            if (img && img.id) {
+                                root.selectedImageId = img.id
+                                root.selectedImageIndex = newIndex
+                                
+                                // Логировать навигацию между изображениями
+                                if (userActionTracker) {
+                                    var direction = newIndex > root.selectedImageIndex ? "next" : "prev"
+                                    userActionTracker.recordUserAction("Image navigation in viewer", {
+                                        "imageId": img.id,
+                                        "imageIndex": newIndex,
+                                        "previousIndex": root.selectedImageIndex,
+                                        "direction": direction,
+                                        "imageUrl": img ? img.url : "",
+                                        "sourceApi": img ? img.sourceApi : "",
+                                        "type": "ImageNavigation"
+                                    })
+                                }
                             }
                         }
                     }

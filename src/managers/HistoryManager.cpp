@@ -9,7 +9,9 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QTimer>
+#include <QSet>
 
 HistoryManager::HistoryManager(QObject *parent)
     : IHistoryManager(parent)
@@ -37,6 +39,12 @@ void HistoryManager::setResourceManager(ResourceManager *resourceManager)
 void HistoryManager::setImageManager(ImageManager *imageManager)
 {
     m_imageManager = imageManager;
+    
+    // После установки ImageManager загрузить метаданные истории
+    // чтобы восстановить изображения из прошлого сеанса
+    if (m_imageManager) {
+        loadHistoryMeta();
+    }
 }
 
 QMutex* HistoryManager::getMutex() const
@@ -56,7 +64,86 @@ void HistoryManager::addToHistory(const QString &imageId)
         return;
     }
     
+    // Защита от повторных вызовов - проверяем, не находится ли изображение уже в начале списка
+    // Это предотвращает бесконечную рекурсию при множественных вызовах
+    {
+        QMutexLocker locker(getMutex());
+        if (!m_history.isEmpty() && m_history.first() == imageId) {
+            // Изображение уже в начале - не нужно ничего делать
+            return;
+        }
+    }
+    
+    // Убедиться что изображение есть в ImageManager
+    // Если нет - попробовать загрузить из метаданных истории
+    if (m_imageManager) {
+        const ImageInfo *existingInfo = m_imageManager->getImageInfoById(imageId);
+        if (!existingInfo) {
+            // Изображение не найдено в ImageManager - попробовать загрузить из метаданных
+            QSettings settings;
+            QByteArray metaData = settings.value("historyMeta").toByteArray();
+            
+            if (!metaData.isEmpty()) {
+                QJsonParseError parseError;
+                QJsonDocument doc = QJsonDocument::fromJson(metaData, &parseError);
+                
+                if (parseError.error == QJsonParseError::NoError && doc.isArray()) {
+                    QJsonArray array = doc.array();
+                    
+                    // Найти изображение в метаданных
+                    for (const QJsonValue &value : array) {
+                        if (!value.isObject()) {
+                            continue;
+                        }
+                        
+                        QJsonObject obj = value.toObject();
+                        if (obj["id"].toString() == imageId) {
+                            // Создать ImageInfo из метаданных
+                            ImageInfo info;
+                            info.id = imageId;
+                            info.url = obj["url"].toString();
+                            info.sourceApi = obj["sourceApi"].toString();
+                            info.tag = obj["tag"].toString();
+                            
+                            // Загрузить tags из JSON массива
+                            if (obj.contains("tags") && obj["tags"].isArray()) {
+                                QJsonArray tagsArray = obj["tags"].toArray();
+                                for (const QJsonValue &tagValue : tagsArray) {
+                                    if (tagValue.isString()) {
+                                        info.tags.append(tagValue.toString());
+                                    }
+                                }
+                            }
+                            
+                            info.isGif = obj["isGif"].toBool();
+                            info.isNsfw = obj["isNsfw"].toBool();
+                            info.width = obj["width"].toInt();
+                            info.height = obj["height"].toInt();
+                            info.timestamp = obj["timestamp"].toVariant().toLongLong();
+                            
+                            // Добавить изображение в ImageManager
+                            m_imageManager->addImage(info);
+                            LOG_DEBUG(Logger::CATEGORY_GENERAL, 
+                                QString("Restored image %1 from history metadata").arg(imageId));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        
+        // Обновить timestamp изображения в ImageManager
+        m_imageManager->updateImageTimestamp(imageId);
+    }
+    
     QMutexLocker locker(getMutex());
+    
+    // Проверить, не находится ли изображение уже в начале списка
+    if (!m_history.isEmpty() && m_history.first() == imageId) {
+        // Изображение уже в начале - не нужно ничего делать
+        locker.unlock();
+        return;
+    }
     
     // Remove if already exists (to move to front)
     m_history.removeAll(imageId);
@@ -69,11 +156,6 @@ void HistoryManager::addToHistory(const QString &imageId)
         m_history.removeLast();
     }
     locker.unlock();
-    
-    // Обновить timestamp изображения в ImageManager
-    if (m_imageManager) {
-        m_imageManager->updateImageTimestamp(imageId);
-    }
     
     // Логирование операции
     LOG_DEBUG(Logger::CATEGORY_GENERAL, 
@@ -148,6 +230,90 @@ void HistoryManager::saveHistory()
     
     QSettings settings;
     settings.setValue("history", historyCopy);
+}
+
+void HistoryManager::loadHistoryMeta()
+{
+    if (!m_imageManager) {
+        return;
+    }
+    
+    QSettings settings;
+    QByteArray metaData = settings.value("historyMeta").toByteArray();
+    
+    if (metaData.isEmpty()) {
+        return;  // Нет сохраненных метаданных
+    }
+    
+    // Распарсить JSON с метаданными
+    QJsonParseError parseError;
+    QJsonDocument doc = QJsonDocument::fromJson(metaData, &parseError);
+    
+    if (parseError.error != QJsonParseError::NoError) {
+        LOG_WARNING(Logger::CATEGORY_GENERAL, 
+            QString("Failed to parse history metadata: %1").arg(parseError.errorString()));
+        return;
+    }
+    
+    if (!doc.isArray()) {
+        LOG_WARNING(Logger::CATEGORY_GENERAL, "History metadata is not an array");
+        return;
+    }
+    
+    QJsonArray array = doc.array();
+    int loadedCount = 0;
+    
+    // Добавить изображения из метаданных в ImageManager
+    for (const QJsonValue &value : array) {
+        if (!value.isObject()) {
+            continue;
+        }
+        
+        QJsonObject obj = value.toObject();
+        
+        // Проверить, есть ли уже это изображение в ImageManager
+        QString imageId = obj["id"].toString();
+        if (imageId.isEmpty()) {
+            continue;
+        }
+        
+        // Если изображение уже есть в ImageManager, пропустить
+        if (m_imageManager->getImageInfoById(imageId)) {
+            continue;
+        }
+        
+        // Создать ImageInfo из метаданных
+        ImageInfo info;
+        info.id = imageId;
+        info.url = obj["url"].toString();
+        info.sourceApi = obj["sourceApi"].toString();
+        info.tag = obj["tag"].toString();
+        
+        // Загрузить tags из JSON массива
+        if (obj.contains("tags") && obj["tags"].isArray()) {
+            QJsonArray tagsArray = obj["tags"].toArray();
+            for (const QJsonValue &tagValue : tagsArray) {
+                if (tagValue.isString()) {
+                    info.tags.append(tagValue.toString());
+                }
+            }
+        }
+        
+        info.isGif = obj["isGif"].toBool();
+        info.isNsfw = obj["isNsfw"].toBool();
+        info.width = obj["width"].toInt();
+        info.height = obj["height"].toInt();
+        info.timestamp = obj["timestamp"].toVariant().toLongLong();
+        
+        // Добавить изображение в ImageManager
+        m_imageManager->addImage(info);
+        loadedCount++;
+    }
+    
+    if (loadedCount > 0) {
+        LOG_INFO(Logger::CATEGORY_GENERAL, 
+            QString("Loaded %1 images from history metadata").arg(loadedCount));
+    }
 }
 
 void HistoryManager::saveHistoryMeta()

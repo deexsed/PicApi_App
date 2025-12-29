@@ -250,23 +250,28 @@ Item {
         // Обработка изменения статуса для корректного воспроизведения и зацикливания
         onStatusChanged: {
             if (status === AnimatedImage.Ready) {
+                // Когда GIF готов и видим, принудительно запустить воспроизведение
                 if (root.isGif && settingsManager.autoplayGif && root.isVisible && root.visible) {
-                    // Когда GIF готов и видим, убедиться что воспроизведение запущено
-                    // AnimatedImage автоматически зацикливает GIF, но нужно убедиться что playing = true
-                    if (!playing) {
-                        // Используем Qt.callLater для гарантии что binding обновится
-                        Qt.callLater(function() {
-                            if (animatedImage.status === AnimatedImage.Ready && root.isVisible && root.visible) {
-                                animatedImage.playing = true
-                            }
-                        })
-                    }
+                    // Используем Qt.callLater для гарантии что все bindings обновятся
+                    Qt.callLater(function() {
+                        if (animatedImage.status === AnimatedImage.Ready && 
+                            root.isGif && settingsManager.autoplayGif && 
+                            root.isVisible && root.visible) {
+                            // Принудительно установить playing = true для гарантии воспроизведения
+                            animatedImage.playing = true
+                        }
+                    })
                 }
             } else if (status === AnimatedImage.Error) {
                 // При ошибке попробовать обновить source
                 Qt.callLater(function() {
                     animatedImage.updateSource()
                 })
+            } else if (status === AnimatedImage.Loading) {
+                // При начале загрузки убедиться что playing = false
+                if (playing) {
+                    animatedImage.playing = false
+                }
             }
         }
         
@@ -276,7 +281,9 @@ Item {
             // Если анимация дошла до конца и остановилась, перезапустить
             if (frameCount > 0 && currentFrame === frameCount - 1 && !playing && root.isVisible && root.visible) {
                 Qt.callLater(function() {
-                    if (animatedImage.status === AnimatedImage.Ready && root.isVisible && root.visible) {
+                    if (animatedImage.status === AnimatedImage.Ready && 
+                        root.isVisible && root.visible &&
+                        root.isGif && settingsManager.autoplayGif) {
                         animatedImage.playing = true
                     }
                 })
@@ -321,9 +328,19 @@ Item {
                         // Элемент стал видимым - обновить source для корректного воспроизведения
                         Qt.callLater(function() {
                             animatedImage.updateSource()
+                            // Принудительно запустить воспроизведение когда элемент стал видимым
+                            if (animatedImage.status === AnimatedImage.Ready && 
+                                root.isVisible && root.visible &&
+                                root.isGif && settingsManager.autoplayGif) {
+                                animatedImage.playing = true
+                            }
                         })
+                    } else {
+                        // Элемент стал невидимым - остановить воспроизведение
+                        if (animatedImage.playing) {
+                            animatedImage.playing = false
+                        }
                     }
-                    // Если стал невидимым - playing автоматически станет false через binding
                 }
             }
         }

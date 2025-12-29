@@ -241,7 +241,7 @@ Rectangle {
                     spacing: themeRef.spacingXxs
                     
                     Icon {
-                        size: 10
+                        size: themeRef.iconXs
                         source: "resources/icons/hash.svg"
                         color: themeRef.accent
                         anchors.verticalCenter: parent.verticalCenter

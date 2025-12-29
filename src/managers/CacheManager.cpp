@@ -890,9 +890,17 @@ bool CacheManager::saveToTemporaryCache(const QString &imageId, const QByteArray
     // Это нужно для AnimatedImage, который не поддерживает провайдеры
     if (isGif && !data.isEmpty()) {
         locker.unlock(); // Разблокировать перед операциями с файлами
-        QString tempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
-        QString safeId = QString::fromUtf8(QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5).toHex());
-        QString tempFile = QString("%1/picapi_%2.gif").arg(tempDir).arg(safeId);
+        // Оптимизация: кэшируем путь к временной директории
+        static QString cachedTempDir;
+        if (cachedTempDir.isEmpty()) {
+            cachedTempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+        }
+        QString tempDir = cachedTempDir;
+        
+        // Оптимизация: используем более эффективный способ создания безопасного ID
+        QByteArray hashBytes = QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5);
+        QString safeId = QString::fromLatin1(hashBytes.toHex());  // toHex() возвращает ASCII
+        QString tempFile = QString("%1/picapi_%2.gif").arg(tempDir, safeId);
         
         QFile file(tempFile);
         if (file.open(QIODevice::WriteOnly)) {

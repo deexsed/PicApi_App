@@ -69,7 +69,7 @@ Rectangle {
             
             Icon {
                 anchors.centerIn: parent
-                size: 14
+                size: themeRef.iconSm
                 source: "resources/icons/close.svg"
                 color: clearHover.hovered ? themeRef.textPrimary : themeRef.textMuted
                 

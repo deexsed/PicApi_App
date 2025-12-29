@@ -45,6 +45,7 @@ public:
     
     // Загрузка/сохранение
     void loadHistory();
+    void loadHistoryMeta();  // Загрузить метаданные истории и добавить изображения в ImageManager
     void saveHistory();
     
 signals:

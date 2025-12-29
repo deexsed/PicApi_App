@@ -374,9 +374,17 @@ QString ImageManager::getTemporaryLocalPath(const QString &imageId) const
     
     // Для GIF нужно создать временный файл из данных БД, так как AnimatedImage не поддерживает провайдеры
     // Проверяем оба варианта (GIF и не-GIF) на случай если метаданные недоступны
-    QString tempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
-    QString safeId = QString::fromUtf8(QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5).toHex());
-    QString tempFile = QString("%1/picapi_%2.gif").arg(tempDir).arg(safeId);
+    // Оптимизация: кэшируем путь к временной директории
+    static QString cachedTempDir;
+    if (cachedTempDir.isEmpty()) {
+        cachedTempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+    }
+    QString tempDir = cachedTempDir;
+    
+    // Оптимизация: используем более эффективный способ создания безопасного ID
+    QByteArray hashBytes = QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5);
+    QString safeId = QString::fromLatin1(hashBytes.toHex());  // toHex() возвращает ASCII, можно использовать fromLatin1
+    QString tempFile = QString("%1/picapi_%2.gif").arg(tempDir, safeId);
     
     // Проверить, существует ли уже файл
     QFile file(tempFile);

@@ -519,7 +519,7 @@ Item {
                                                     spacing: themeRef.spacingXxs
                                                     
                                                     Icon {
-                                                        size: 10
+                                                        size: themeRef.iconXs
                                                         source: "resources/icons/lock.svg"
                                                         color: themeRef.warning
                                                         anchors.verticalCenter: parent.verticalCenter
@@ -755,7 +755,7 @@ Item {
                                                     
                                                     Icon {
                                                         anchors.centerIn: parent
-                                                        size: 18
+                                                        size: themeRef.iconSm
                                                         source: "resources/icons/eye-off.svg"
                                                         color: nsfwSection.isNsfwEnabled ? themeRef.error : themeRef.textMuted
                                                     }
@@ -801,7 +801,7 @@ Item {
                                                         
                                                         Icon {
                                                             anchors.centerIn: parent
-                                                            size: 14
+                                                            size: themeRef.iconSm
                                                             source: nsfwSection.isNsfwEnabled ? "resources/icons/check.svg" : "resources/icons/close.svg"
                                                             color: nsfwSection.isNsfwEnabled ? themeRef.error : themeRef.textMuted
                                                         }
@@ -827,19 +827,25 @@ Item {
                                             property int updateCounter: 0
                                             
                                             // Use custom tags if available, otherwise use provider's categories
+                                            // Оптимизированное вычисляемое свойство с явными зависимостями
                                             property var allCategories: {
-                                                var _ = updateCounter  // Force recalculation
+                                                // Явные зависимости для правильного отслеживания изменений
+                                                var _counter = updateCounter
+                                                var _apiId = currentApiId
                                                 if (apiManager) {
-                                                    return apiManager.getCategories(currentApiId)
+                                                    return apiManager.getCategories(_apiId)
                                                 }
                                                 return apiDelegate.providerInfo.categories || []
                                             }
                                             
                                             // Computed property for enabled count
+                                            // Оптимизированное вычисляемое свойство с явными зависимостями
                                             property int enabledCount: {
-                                                // Depend on updateCounter to force recalculation
-                                                var _ = updateCounter
-                                                return getEnabledCategoriesCount(currentApiId, allCategories)
+                                                // Явные зависимости для правильного отслеживания изменений
+                                                var _counter = updateCounter
+                                                var _apiId = currentApiId
+                                                var _categories = allCategories
+                                                return getEnabledCategoriesCount(_apiId, _categories)
                                             }
                                             
                                             Connections {
@@ -865,7 +871,7 @@ Item {
                                                     spacing: themeRef.spacingSm
                                                     
                                                     Icon {
-                                                        size: 16
+                                                        size: themeRef.iconSm
                                                         source: "resources/icons/tag.svg"
                                                         color: themeRef.accent
                                                     }
@@ -926,7 +932,7 @@ Item {
                                                                 spacing: themeRef.spacingXxs
                                                                 
                                                                 Icon {
-                                                                    size: 12
+                                                                    size: themeRef.iconXs
                                                                     source: "resources/icons/check.svg"
                                                                     color: selectAllArea.containsMouse ? themeRef.textOnAccent : themeRef.textSecondary
                                                                     anchors.verticalCenter: parent.verticalCenter
@@ -965,7 +971,7 @@ Item {
                                                                 spacing: themeRef.spacingXxs
                                                                 
                                                                 Icon {
-                                                                    size: 12
+                                                                    size: themeRef.iconXs
                                                                     source: "resources/icons/close.svg"
                                                                     color: deselectAllArea.containsMouse ? themeRef.textOnAccent : themeRef.textSecondary
                                                                     anchors.verticalCenter: parent.verticalCenter
@@ -1019,7 +1025,7 @@ Item {
                                                                 spacing: themeRef.spacingXs
                                                                 
                                                                 Icon {
-                                                                    size: 12
+                                                                    size: themeRef.iconXs
                                                                     source: "resources/icons/refresh.svg"
                                                                     color: scanTagsArea.containsMouse ? themeRef.textOnAccent : themeRef.textSecondary
                                                                     anchors.verticalCenter: parent.verticalCenter
@@ -1071,7 +1077,7 @@ Item {
                                                     visible: apiManager && apiManager.supportsTagsFetch(categoriesSection.currentApiId)
                                                     
                                                     Icon {
-                                                        size: 12
+                                                        size: themeRef.iconXs
                                                         source: "resources/icons/clock.svg"
                                                         color: themeRef.textMuted
                                                     }
@@ -1135,9 +1141,11 @@ Item {
                                                                     radius: themeRef.toggleRadius
                                                                     
                                                                     property bool isEnabled: {
-                                                                        // Depend on updateCounter to force recalculation
-                                                                        var _ = categoriesSection.updateCounter
-                                                                        return settingsManager.isCategoryEnabled(categoriesSection.currentApiId, modelData)
+                                                                        // Явные зависимости для правильного отслеживания изменений
+                                                                        var _counter = categoriesSection.updateCounter
+                                                                        var _apiId = categoriesSection.currentApiId
+                                                                        var _category = modelData
+                                                                        return settingsManager.isCategoryEnabled(_apiId, _category)
                                                                     }
                                                                     property bool isHovered: catChipMouseArea.containsMouse
                                                                     
@@ -1291,7 +1299,7 @@ Item {
                                                         
                                                         Icon {
                                                             anchors.centerIn: parent
-                                                            size: 14
+                                                            size: themeRef.iconSm
                                                             source: apiKeyInput.showKey ? "resources/icons/eye.svg" : "resources/icons/eye-off.svg"
                                                             color: themeRef.textMuted
                                                         }
@@ -1328,7 +1336,7 @@ Item {
                                                         spacing: themeRef.spacingXs
                                                         
                                                         Icon {
-                                                            size: 14
+                                                            size: themeRef.iconSm
                                                             source: "resources/icons/save.svg"
                                                             color: themeRef.textOnAccent
                                                             anchors.verticalCenter: parent.verticalCenter
@@ -1380,7 +1388,7 @@ Item {
                                                     spacing: themeRef.spacingSm
                                                     
                                                     Icon {
-                                                        size: 16
+                                                        size: themeRef.iconSm
                                                         source: "resources/icons/edit.svg"
                                                         color: themeRef.textSecondary
                                                         anchors.verticalCenter: parent.verticalCenter
@@ -1773,7 +1781,7 @@ Item {
                                 spacing: themeRef.spacingSm
                                 
                                 Icon {
-                                    size: 20
+                                    size: themeRef.iconMd
                                     source: "resources/icons/refresh.svg"
                                     color: themeRef.textOnAccent
                                     
@@ -1796,7 +1804,7 @@ Item {
                                 }
                                 
                                 Icon {
-                                    size: 16
+                                    size: themeRef.iconSm
                                     source: "resources/icons/chevron-right.svg"
                                     color: themeRef.textOnAccent
                                     opacity: themeRef.opacityNormal
@@ -1811,7 +1819,7 @@ Item {
                             spacing: themeRef.spacingSm
                             
                             Icon {
-                                size: 14
+                                size: themeRef.iconSm
                                 source: "resources/icons/info.svg"
                                 color: themeRef.textMuted
                             }
@@ -2090,7 +2098,7 @@ Item {
                                             spacing: themeRef.spacingXs
                                             
                                             Icon {
-                                                size: 12
+                                                size: themeRef.iconXs
                                                 source: clearDbCacheBtn.isClearing ? "resources/icons/loader.svg" : "resources/icons/delete.svg"
                                                 color: clearDbCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
                                                 anchors.verticalCenter: parent.verticalCenter
@@ -2213,7 +2221,7 @@ Item {
                                             spacing: themeRef.spacingXs
                                             
                                             Icon {
-                                                size: 12
+                                                size: themeRef.iconXs
                                                 source: clearTempCacheBtn.isClearing ? "resources/icons/loader.svg" : "resources/icons/delete.svg"
                                                 color: clearTempCacheArea.containsMouse ? themeRef.textPrimary : themeRef.textSecondary
                                                 anchors.verticalCenter: parent.verticalCenter
@@ -2244,7 +2252,7 @@ Item {
                                 spacing: themeRef.spacingSm
                                 
                                 Icon {
-                                    size: 10
+                                    size: themeRef.iconXs
                                     source: "resources/icons/circle.svg"
                                     color: imageManager.totalCount > 0 ? themeRef.success : themeRef.textMuted
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2474,7 +2482,7 @@ Item {
                 
                 // Section icon
                 Icon {
-                    size: 24
+                    size: themeRef.iconLg
                     visible: section.iconType.length > 0
                     source: {
                         if (section.iconType === "api") return "resources/icons/link.svg"

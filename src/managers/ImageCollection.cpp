@@ -33,8 +33,9 @@ QMutex* ImageCollection::getMutex() const
 
 QString ImageCollection::calculateUrlHash(const QString &url) const
 {
+    // Оптимизация: toHex() возвращает ASCII, можно использовать fromLatin1 вместо fromUtf8
     QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256);
-    return QString(hash.toHex());
+    return QString::fromLatin1(hash.toHex());
 }
 
 bool ImageCollection::addImage(const ImageInfo &info)
