@@ -20,7 +20,6 @@ UserActionTracker::UserActionTracker(QObject *parent)
     , m_cleanupTimer(new QTimer(this))
     , m_saveTimer(new QTimer(this))
 {
-    // Настроить таймеры
     m_cleanupTimer->setSingleShot(false);
     m_cleanupTimer->setInterval(Constants::ACTION_CLEANUP_INTERVAL_MS);
     connect(m_cleanupTimer, &QTimer::timeout, this, &UserActionTracker::onCleanupTimer);
@@ -31,20 +30,17 @@ UserActionTracker::UserActionTracker(QObject *parent)
     connect(m_saveTimer, &QTimer::timeout, this, &UserActionTracker::onSaveTimer);
     m_saveTimer->start();
     
-    // Создать директорию для отчетов
     m_reportsDirectory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/reports";
     QDir().mkpath(m_reportsDirectory);
     
     // Путь к файлу с действиями
     m_actionsFilePath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/actions.json";
     
-    // Загрузить сохраненные действия
     loadActionsFromDisk();
 }
 
 UserActionTracker::~UserActionTracker()
 {
-    // Сохранить действия перед уничтожением
     if (m_enabled) {
         saveActionsToDisk();
     }
@@ -80,7 +76,6 @@ qint64 UserActionTracker::recordAction(ActionType type, const QString &descripti
     
     m_actions.append(record);
     
-    // Ограничить размер списка
     if (m_actions.size() > Constants::MAX_ACTION_RECORDS) {
         m_actions.removeFirst();
     }
@@ -89,7 +84,6 @@ qint64 UserActionTracker::recordAction(ActionType type, const QString &descripti
     if (m_logger) {
         ILogger::LogLevel logLevel = ILogger::Debug;  // По умолчанию Debug для всех действий
         
-        // Определить уровень логирования на основе типа и серьезности
         if (severity == Critical || type == Error || type == Crash) {
             logLevel = ILogger::Error;
         } else if (severity == High || type == Hang) {
@@ -105,7 +99,6 @@ qint64 UserActionTracker::recordAction(ActionType type, const QString &descripti
             description
         );
         
-        // Добавить детали, если они есть
         if (!details.isEmpty()) {
             QStringList detailParts;
             for (auto it = details.constBegin(); it != details.constEnd(); ++it) {
@@ -129,7 +122,6 @@ qint64 UserActionTracker::recordUserAction(const QString &description,
                                           const QVariantMap &details, 
                                           ActionSeverity severity)
 {
-    // Автоматически определить тип действия по описанию
     ActionType type = PageNavigation;  // Значение по умолчанию
     QString lowerDesc = description.toLower();
     
@@ -172,7 +164,6 @@ qint64 UserActionTracker::recordError(const QString &errorMessage,
     
     qint64 errorId = recordAction(Error, errorMessage, details, Critical);
     
-    // Сохранить стек вызовов
     if (!fullStackTrace.isEmpty()) {
         QMutex* mutex = getMutex();
         QMutexLocker locker(mutex);
@@ -187,7 +178,6 @@ qint64 UserActionTracker::recordError(const QString &errorMessage,
     
     emit errorRecorded(errorId, errorMessage);
     
-    // Автоматически сгенерировать отчет
     autoGenerateErrorReport(errorId);
     
     return errorId;
@@ -207,12 +197,10 @@ qint64 UserActionTracker::recordCrash(const QString &crashReason,
     
     qint64 crashId = recordAction(Crash, crashReason, details, Critical);
     
-    // Сохранить стек вызовов
     if (!fullStackTrace.isEmpty()) {
         QMutex* mutex = getMutex();
         QMutexLocker locker(mutex);
         
-        // Найти и обновить запись с аварийным завершением
         for (int i = m_actions.size() - 1; i >= 0; --i) {
             if (m_actions[i].id == crashId) {
                 m_actions[i].stackTrace = fullStackTrace;
@@ -223,10 +211,8 @@ qint64 UserActionTracker::recordCrash(const QString &crashReason,
     
     emit crashRecorded(crashId, crashReason);
     
-    // Автоматически сгенерировать отчет
     QString reportPath = autoGenerateErrorReport(crashId);
     
-    // Сохранить действия перед завершением
     saveActionsToDisk();
     
     return crashId;
@@ -298,7 +284,6 @@ QString UserActionTracker::generateErrorReport(qint64 errorId,
     QMutex* mutex = getMutex();
     QMutexLocker locker(mutex);
     
-    // Найти действие с ошибкой
     const ActionRecord* errorAction = nullptr;
     for (const auto &action : m_actions) {
         if (action.id == errorId) {
@@ -322,7 +307,6 @@ QString UserActionTracker::generateErrorReport(qint64 errorId,
     actionsForReport.append(*errorAction);
     
     if (includeActions) {
-        // Добавить последние действия перед ошибкой
         int errorIndex = -1;
         for (int i = 0; i < m_actions.size(); ++i) {
             if (m_actions[i].id == errorId) {
@@ -354,7 +338,6 @@ QString UserActionTracker::generateFullReport(int actionCount) const
     metadata["platform"] = QSysInfo::prettyProductName();
     metadata["totalActions"] = m_actions.size();
     
-    // Получить последние действия напрямую из m_actions
     QList<ActionRecord> actionsForReport;
     int startIndex = qMax(0, m_actions.size() - actionCount);
     for (int i = startIndex; i < m_actions.size(); ++i) {

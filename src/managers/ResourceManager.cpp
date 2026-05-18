@@ -31,7 +31,6 @@ ResourceManager::ResourceManager(QObject *parent)
     , m_periodicUnloadTimer(new QTimer(this))
     , m_threadPool(new QThreadPool(this))
 {
-    // Настроить пул потоков
     // Количество потоков = количество ядер CPU, но не менее MIN_THREAD_COUNT и не более MAX_THREAD_COUNT
     int idealThreadCount = qBound(Constants::MIN_THREAD_COUNT, QThread::idealThreadCount(), Constants::MAX_THREAD_COUNT);
     m_threadPool->setMaxThreadCount(idealThreadCount);
@@ -151,7 +150,6 @@ void ResourceManager::requestFullCleanup()
 {
     QMutexLocker locker(getMutex());
     
-    // Очистить кэш через CacheManager (если доступен) или ImageManager асинхронно
     if (m_cacheManager) {
         locker.unlock();
         m_cacheManager->clearAllCacheAsync();
@@ -162,7 +160,6 @@ void ResourceManager::requestFullCleanup()
         locker.relock();
     }
     
-    // Очистить кэш ImageProvider (через публичный API если есть)
     // ImageProvider очищается автоматически через QCache
     
     // Дисковый кэш не очищается автоматически - только при закрытии приложения или ручной очистке
@@ -211,7 +208,6 @@ void ResourceManager::onMonitorTimer()
     updateMemoryUsage();
     updateCpuUsage();
     
-    // Обновить размер кэша
     {
         QMutexLocker locker(getMutex());
         if (m_imageManager) {
@@ -317,7 +313,6 @@ void ResourceManager::updateCpuUsage()
         // FILETIME в 100-наносекундных интервалах, конвертируем в миллисекунды
         currentCpuTime = (kernel.QuadPart + user.QuadPart) / Constants::FILETIME_TO_MS_DIVISOR;
     } else {
-        // Если не удалось получить время, пропускаем обновление
         return;
     }
 #elif defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
@@ -345,7 +340,6 @@ void ResourceManager::updateCpuUsage()
         qint64 wallDelta = currentWallTime - lastWallTime;
         qint64 cpuDelta = currentCpuTime - lastCpuTime;
         
-        // Если прошло слишком много времени (более 5 секунд), очищаем историю
         // Это означает, что приложение было в фоне или неактивно
         QMutexLocker locker(getMutex());
         if (wallDelta > Constants::CPU_MAX_INTERVAL_MS) {
@@ -363,7 +357,6 @@ void ResourceManager::updateCpuUsage()
             // Вычисляем процент использования CPU процессом
             // cpuDelta - время CPU, использованное процессом (все потоки) за wallDelta миллисекунд
             // GetProcessTimes возвращает суммарное время CPU для всех потоков процесса
-            // Если процесс использует 100% одного ядра, cpuDelta = wallDelta для этого ядра
             // Для многоядерной системы: если процесс использует 100% всех ядер,
             // то cpuDelta = wallDelta * cpuCoreCount
             // Поэтому процент = (cpuDelta / wallDelta) / cpuCoreCount * PERCENT_MULTIPLIER
@@ -373,7 +366,6 @@ void ResourceManager::updateCpuUsage()
         }
     }
     
-    // Обновить значения для следующего вызова только если прошло достаточно времени
     // Это предотвращает накопление ошибок при частых вызовах
     if (lastWallTime == 0 || (currentWallTime - lastWallTime) >= Constants::CPU_MIN_INTERVAL_MS) {
         lastWallTime = currentWallTime;
@@ -402,7 +394,6 @@ void ResourceManager::updateCpuUsage()
         if (validCount > 0) {
             avgCpu /= validCount;
         } else {
-            // Если все значения нулевые, используем простое среднее
             for (double value : m_cpuHistory) {
                 avgCpu += value;
             }
@@ -476,14 +467,12 @@ void ResourceManager::performMemoryCleanup()
         return;
     }
     
-    // Сохранить значения для использования вне мьютекса
     bool aggressiveMode = m_aggressiveMode;
     double memoryUsageMB = m_memoryUsageMB;
     double memoryLimitMB = m_memoryLimitMB;
     
     locker.unlock();
     
-    // Очистить кэш (частично, не полностью)
     // Полная очистка только в критических случаях
     double cacheSizeBefore = 0.0;
     if (m_imageManager) {
@@ -492,7 +481,6 @@ void ResourceManager::performMemoryCleanup()
         cacheSizeBefore = m_cacheManager->diskCacheSizeMB();
     }
     
-    // Очистить только кэш в памяти асинхронно, не трогая дисковый кэш
     // Дисковый кэш очищается только при закрытии приложения или ручной очистке
     if (m_cacheManager) {
         m_cacheManager->clearMemoryCacheAsync();
@@ -523,7 +511,6 @@ void ResourceManager::performMemoryCleanup()
                 .arg(cacheSizeAfter, 0, 'f', 2));
     }
     
-    // Обновить статистику
     updateMemoryUsage();
     
     locker.relock();
@@ -535,10 +522,8 @@ void ResourceManager::performMemoryCleanup()
         locker.relock();
     }
     
-    // Обновить значения после updateMemoryUsage()
     memoryUsageMB = m_memoryUsageMB;
     
-    // Если в агрессивном режиме, применить дополнительные меры
     if (aggressiveMode && memoryUsageMB > memoryLimitMB * Constants::AGGRESSIVE_MODE_DISABLE_THRESHOLD) {
         locker.unlock();
         enforceMemoryLimits();
@@ -553,7 +538,6 @@ void ResourceManager::performCpuThrottling()
         return;
     }
     
-    // Сохранить значение для использования вне мьютекса
     double cpuUsage = m_cpuUsagePercent;
     
     locker.unlock();
@@ -575,7 +559,6 @@ void ResourceManager::enforceMemoryLimits()
     
     locker.unlock();
     
-    // Очистить только кэш в памяти асинхронно, не трогая дисковый кэш
     // Дисковый кэш очищается только при закрытии приложения или ручной очистке
     if (m_cacheManager) {
         m_cacheManager->clearMemoryCacheAsync();
@@ -583,13 +566,11 @@ void ResourceManager::enforceMemoryLimits()
         m_imageManager->clearMemoryCache();
     }
     
-    // Очистить кэш на диске
     QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     QDir dir(cacheDir + "/images");
     if (dir.exists()) {
         QFileInfoList files = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, 
                                                 QDir::Time | QDir::Reversed);
-        // Удалить половину самых старых файлов
         int filesToRemove = files.size() / 2;
         for (int i = 0; i < filesToRemove && i < files.size(); ++i) {
             QFile::remove(files.at(i).absoluteFilePath());
@@ -614,7 +595,7 @@ void ResourceManager::performPeriodicMemoryUnload()
     
     // Выполнять принудительную выгрузку только если память используется
     // Это предотвращает постоянное накопление памяти даже при низком использовании
-    if (m_memoryUsageMB > 50.0) {  // Если используется больше 50 МБ
+    if (m_memoryUsageMB > 50.0) {
         locker.unlock();
         forceMemoryUnload();
     }
@@ -631,7 +612,6 @@ void ResourceManager::forceMemoryUnload()
         return;
     }
     
-    // Сохранить текущее использование памяти
     double memoryBefore = m_memoryUsageMB;
     
     locker.unlock();
@@ -658,7 +638,6 @@ void ResourceManager::forceMemoryUnload()
     // Периодическая выгрузка ОЗУ выполнена
     // Освобождено памяти: freedMB МБ
     
-    // Обновить размер кэша
     if (m_imageManager) {
         locker.unlock();
         double cacheSizeMB = m_imageManager->getCacheSizeMB();
@@ -683,7 +662,6 @@ void ResourceManager::runInBackground(std::function<void()> task)
             task();
         });
     } else {
-        // Fallback на глобальный пул потоков, если наш пул не инициализирован
         QThreadPool::globalInstance()->start([task]() {
             task();
         });

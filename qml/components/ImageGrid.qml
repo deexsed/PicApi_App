@@ -10,7 +10,6 @@ Item {
     property bool showNsfwImages: false  // Whether to show NSFW without blur
     property bool isLoading: false  // Whether more images are being loaded
     
-    // Calculate cell size based on image size setting
     readonly property int targetCellSize: {
         var size = settingsManager.imageSize
         if (size === "small") return themeRef.imageSizeSmall
@@ -18,7 +17,6 @@ Item {
         return themeRef.imageSizeNormal
     }
     
-    // Calculate columns based on available width and target cell size
     readonly property int columns: {
         if (width <= 0) return 1
         var spacing = themeRef.spacingMd
@@ -26,24 +24,19 @@ Item {
         return Math.max(1, Math.floor(width / (targetSize + spacing)))
     }
     
-    // Calculate cell size
     readonly property int cellSize: {
         if (columns <= 0) return targetCellSize
         var spacing = themeRef.spacingMd
         return Math.floor((width - spacing * (columns + 1)) / columns)
     }
     
-    // Дебаунс таймер для оптимизации частых вызовов checkLoadMore
-    // Увеличена задержка для снижения нагрузки на CPU
     Timer {
         id: loadMoreDebounce
         interval: 300  // 300ms задержка (увеличено с 200ms)
         onTriggered: checkLoadMore()
     }
     
-    // Check for more content when layout changes (с дебаунсом)
     onColumnsChanged: {
-        // Сбросить флаг загрузки при изменении количества колонок
         root._loadRequestPending = false
         loadMoreDebounce.restart()
     }
@@ -52,11 +45,9 @@ Item {
         loadMoreDebounce.restart()
     }
     
-    // Сбросить флаг загрузки при изменении размера изображений
     Connections {
         target: settingsManager
         function onImageSizeChanged() {
-            // Сбросить флаг и пересчитать необходимое количество изображений
             root._loadRequestPending = false
             Qt.callLater(function() {
                 loadMoreDebounce.restart()
@@ -67,40 +58,32 @@ Item {
     signal imageClicked(string imageId, int index)
     signal loadMoreRequested()  // Emitted when user scrolls near the end
     
-    // Prevent multiple simultaneous load requests
     property bool _loadRequestPending: false
     
-    // Function to check if more content should be loaded
     function checkLoadMore() {
         if (root._loadRequestPending || root.isLoading || !gridView.model) {
             return
         }
         
-        // Проверить, сколько строк заполнено
         var cellHeight = root.cellSize + themeRef.spacingMd
         if (cellHeight <= 0) return
         
         var totalRows = Math.ceil(gridView.count / root.columns)
         var filledRows = Math.floor(gridView.contentHeight / cellHeight)
         
-        // Если контент не заполняет viewport или последняя строка не заполнена полностью
         var needsMoreContent = false
         
         if (gridView.contentHeight <= gridView.height) {
-            // Контент не заполняет viewport - загрузить минимум 2-3 экрана
             var minRowsNeeded = Math.ceil(gridView.height / cellHeight) + root.columns * 2
             if (totalRows < minRowsNeeded) {
                 needsMoreContent = true
             }
         } else {
-            // Проверить, заполнена ли последняя строка полностью
             var itemsInLastRow = gridView.count % root.columns
             if (itemsInLastRow !== 0 && itemsInLastRow < root.columns) {
-                // Последняя строка не заполнена - загрузить больше
                 needsMoreContent = true
             }
             
-            // Также проверяем расстояние до конца при скролле
             var distanceFromEnd = gridView.contentHeight - (gridView.contentY + gridView.height)
             if (distanceFromEnd < gridView.height * 2 && distanceFromEnd >= 0) {
                 needsMoreContent = true
@@ -113,20 +96,15 @@ Item {
         }
     }
     
-    // Reset load request flag when loading finishes
     onIsLoadingChanged: {
         if (!isLoading) {
-            // Reset flag after a short delay to allow content to render
             Qt.callLater(function() {
                 root._loadRequestPending = false
-                // Check again after loading completes in case we need more content
-                // Используем дебаунс для оптимизации
                 loadMoreDebounce.restart()
             })
         }
     }
     
-    // Check on component completion (с дебаунсом)
     Component.onCompleted: {
         loadMoreDebounce.restart()
     }
@@ -138,10 +116,8 @@ Item {
         cellWidth: root.cellSize + themeRef.spacingMd
         cellHeight: root.cellSize + themeRef.spacingMd
         clip: true
-        // Оптимизированный cacheBuffer: кэшируем 2 экрана вперед и назад для плавной прокрутки
         cacheBuffer: {
             var cellHeight = root.cellSize + themeRef.spacingMd
-            // Кэшируем примерно 2 экрана (высота viewport * 2)
             var buffer = Math.max(cellHeight * 2, height * 2)
             return Math.max(0, buffer)
         }
@@ -150,19 +126,14 @@ Item {
         maximumFlickVelocity: themeRef.flickVelocityMax
         preferredHighlightBegin: 0
         preferredHighlightEnd: 0
-        // Оптимизация производительности
         displayMarginBeginning: 0
         displayMarginEnd: 0
-        // Улучшенная виртуализация
         reuseItems: true
         
-        // Централизованный таймер для проверки видимости всех делегатов
-        // Заменяет индивидуальные Timer и Connections в каждом делегате
         Timer {
             id: visibilityCheckTimer
             interval: 150  // 150ms задержка для оптимизации
             onTriggered: {
-                // Проверить видимость всех видимых делегатов
                 for (var i = 0; i < gridView.count; i++) {
                     var item = gridView.itemAtIndex(i)
                     if (item && typeof item.checkVisibility === "function") {
@@ -172,18 +143,15 @@ Item {
             }
         }
         
-        // Infinite scroll: detect when user is near the end (с дебаунсом)
         onContentYChanged: {
             loadMoreDebounce.restart()
             visibilityCheckTimer.restart()  // Проверка видимости при скролле
         }
         
-        // Check when content height changes (new images loaded) (с дебаунсом)
         onContentHeightChanged: {
             loadMoreDebounce.restart()
         }
         
-        // Middle mouse button scrolling
         property bool middleMouseScrolling: false
         property point middleMouseStartPos: Qt.point(0, 0)
         property real middleMouseStartContentY: 0
@@ -216,7 +184,6 @@ Item {
                 }
             }
             
-            // Visual indicator for middle mouse scrolling
             Rectangle {
                 anchors.centerIn: parent
                 width: themeRef.iconXxl
@@ -262,10 +229,8 @@ Item {
             width: root.cellSize
             height: root.cellSize
             
-            // Видимость вычисляется централизованно через visibilityCheckTimer
             property bool isVisible: false
             
-            // Проверка видимости - вызывается централизованно
             function checkVisibility() {
                 if (!gridView.visible) {
                     isVisible = false
@@ -279,7 +244,6 @@ Item {
                 var visible = (itemY + itemHeight >= viewportTop - buffer && itemY <= viewportBottom + buffer)
                 if (isVisible !== visible) {
                     isVisible = visible
-                    // Уведомить ImageManager о изменении видимости
                     if (imageManager && model.imageId) {
                         if (visible) {
                             imageManager.markImageVisible(model.imageId)
@@ -291,7 +255,6 @@ Item {
             }
             
             Component.onCompleted: {
-                // Проверить видимость при создании
                 Qt.callLater(checkVisibility)
             }
             
@@ -315,7 +278,6 @@ Item {
                 
                 onClicked: root.imageClicked(model.imageId, index)
                 onFavoriteClicked: {
-                    // Логировать клик по избранному в сетке
                     if (userActionTracker) {
                         var isFavorite = favoriteManager.isFavorite(model.imageId)
                         userActionTracker.recordUserAction("Favorite toggled in grid", {
@@ -331,12 +293,10 @@ Item {
             }
         }
         
-        // Check for more content when model changes (с дебаунсом)
         onModelChanged: {
             loadMoreDebounce.restart()
         }
         
-        // Also check when count changes (new items added)
         Connections {
             target: gridView.model
             function onCountChanged() {
@@ -346,7 +306,6 @@ Item {
             }
         }
         
-        // Modern loading indicator footer
         footer: Item {
             width: gridView.width
             height: root.isLoading ? 100 : 0
@@ -368,13 +327,11 @@ Item {
                     spacing: themeRef.spacingLg
                 visible: root.isLoading
                 
-                    // Modern progress indicator
                     Item {
                         width: themeRef.iconLg
                         height: width
                         anchors.verticalCenter: parent.verticalCenter
                         
-                        // Круговой прогресс-бар
                         Canvas {
                             id: footerProgressCanvas
                             anchors.fill: parent
@@ -394,7 +351,6 @@ Item {
                                 var startAngle = (rotationAngle * Math.PI / 180) - Math.PI / 2
                                 var endAngle = startAngle + (arcLength * 2 * Math.PI)
                                 
-                                // Фоновый круг
                                 ctx.beginPath()
                                 ctx.arc(centerX, centerY, radius, 0, 2 * Math.PI)
                                 ctx.strokeStyle = Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.2)
@@ -402,7 +358,6 @@ Item {
                                 ctx.lineCap = "round"
                                 ctx.stroke()
                                 
-                                // Прогресс круг
                                 ctx.beginPath()
                                 ctx.arc(centerX, centerY, radius, startAngle, endAngle)
                                 ctx.strokeStyle = themeRef.accent

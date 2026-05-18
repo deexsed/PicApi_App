@@ -29,7 +29,6 @@ void ImageDownloader::setCacheManager(CacheManager *cacheManager)
 void ImageDownloader::setLockManager(LockManager *lockManager)
 {
     m_lockManager = lockManager;
-    // Сбросить кэш мьютексов при изменении LockManager
     m_cachedMutex = nullptr;
     m_cachedStateMutex = nullptr;
 }
@@ -41,7 +40,6 @@ void ImageDownloader::setResourceManager(ResourceManager *resourceManager)
 
 QMutex* ImageDownloader::getMutex() const
 {
-    // Кэшируем мьютекс для оптимизации (избегаем частых вызовов LockManager)
     if (m_cachedMutex) {
         return m_cachedMutex;
     }
@@ -56,7 +54,6 @@ QMutex* ImageDownloader::getMutex() const
 
 QMutex* ImageDownloader::getStateMutex() const
 {
-    // Кэшируем мьютекс для оптимизации (избегаем частых вызовов LockManager)
     if (m_cachedStateMutex) {
         return m_cachedStateMutex;
     }
@@ -79,7 +76,6 @@ void ImageDownloader::downloadImage(const QString &imageId, const QString &url, 
     // Проверить, не загружается ли уже
     {
         QMutexLocker locker(getMutex());
-        // Проверить активные загрузки (только не временные)
         int activeDownloads = 0;
         for (const auto &info : m_pendingDownloads.values()) {
             if (info.imageId == imageId && !info.isTemporary) {
@@ -90,7 +86,6 @@ void ImageDownloader::downloadImage(const QString &imageId, const QString &url, 
             }
         }
         
-        // Если достигнут лимит одновременных загрузок, не начинать новую
         if (activeDownloads >= Constants::MAX_CONCURRENT_DOWNLOADS) {
             return;  // Достигнут лимит, очередь управляется в ImageManager
         }
@@ -135,11 +130,9 @@ void ImageDownloader::downloadToTemporaryCache(const QString &imageId, const QSt
     // Проверить, не загружается ли уже (включая временные загрузки)
     {
         QMutexLocker locker(getMutex());
-        // Проверить активные загрузки по imageId
         if (m_activeDownloads.contains(imageId)) {
             return;  // Уже загружается
         }
-        // Проверить очередь
         for (const auto &queuedInfo : m_temporaryQueue) {
             if (queuedInfo.imageId == imageId) {
                 return;  // Уже в очереди
@@ -147,11 +140,9 @@ void ImageDownloader::downloadToTemporaryCache(const QString &imageId, const QSt
         }
     }
     
-    // Если уже есть в постоянном кэше, скопировать во временный
     if (m_cacheManager && m_cacheManager->isCached(imageId)) {
         QByteArray cachedData = m_cacheManager->loadFromCache(imageId);
         if (!cachedData.isEmpty()) {
-            // Сохранить во временный кэш асинхронно
             m_cacheManager->saveToTemporaryCacheAsync(imageId, cachedData, isGif);
             return;
         }
@@ -163,7 +154,6 @@ void ImageDownloader::downloadToTemporaryCache(const QString &imageId, const QSt
     info.isGif = isGif;
     info.isTemporary = true;
     
-    // Добавить в очередь и запустить обработку
     {
         QMutexLocker locker(getMutex());
         m_temporaryQueue.append(info);
@@ -180,7 +170,6 @@ void ImageDownloader::prioritizeDownload(const QString &imageId)
     
     QMutexLocker locker(getMutex());
     
-    // Найти в очереди и переместить в начало
     for (int i = 1; i < m_temporaryQueue.size(); ++i) {
         if (m_temporaryQueue.at(i).imageId == imageId) {
             DownloadInfo info = m_temporaryQueue.takeAt(i);
@@ -197,17 +186,14 @@ void ImageDownloader::processTemporaryQueue()
     {
         QMutexLocker locker(getMutex());
         
-        // Проверить количество активных временных загрузок
         int activeTemporary = m_temporaryDownloads.size();
         
-        // Запустить загрузки до лимита
         while (!m_temporaryQueue.isEmpty() && activeTemporary < MAX_CONCURRENT_TEMPORARY_DOWNLOADS) {
             toStart.append(m_temporaryQueue.takeFirst());
             ++activeTemporary;
         }
     }
     
-    // Запустить загрузки вне мьютекса
     for (const DownloadInfo &info : toStart) {
         startTemporaryDownload(info);
     }
@@ -215,13 +201,11 @@ void ImageDownloader::processTemporaryQueue()
 
 void ImageDownloader::startTemporaryDownload(const DownloadInfo &downloadInfo)
 {
-    // Загрузить из сети
     QNetworkRequest request(downloadInfo.url);
     request.setRawHeader("User-Agent", "PicAPI/1.0");
     
     QNetworkReply *reply = m_networkManager->get(request);
     
-    // Копируем данные для захвата лямбдой
     QString imageId = downloadInfo.imageId;
     bool isGif = downloadInfo.isGif;
     
@@ -232,7 +216,6 @@ void ImageDownloader::startTemporaryDownload(const DownloadInfo &downloadInfo)
         m_activeDownloads.insert(downloadInfo.imageId);  // Отметить как активную загрузку
     }
     
-    // Обработчик завершения загрузки для временного кэша
     connect(reply, &QNetworkReply::finished, this, [this, imageId, reply, isGif]() {
         if (!reply) {
             return;
@@ -250,18 +233,16 @@ void ImageDownloader::startTemporaryDownload(const DownloadInfo &downloadInfo)
                 if (it != m_pendingDownloads.end()) {
                     info = it.value();
                     m_pendingDownloads.erase(it);
-                    m_activeDownloads.remove(info.imageId);  // Удалить из активных загрузок
+                    m_activeDownloads.remove(info.imageId);
                 }
             }
         }
         
         if (!isTemporary) {
-            // Это не временная загрузка, пусть обработает onDownloadFinished
             reply->deleteLater();
             return;
         }
         
-        // Сохранить данные и ошибку до deleteLater (критично для безопасности)
         QNetworkReply::NetworkError error = reply->error();
         QByteArray data;
         if (error == QNetworkReply::NoError) {
@@ -270,46 +251,35 @@ void ImageDownloader::startTemporaryDownload(const DownloadInfo &downloadInfo)
         reply->deleteLater();
         
         if (error != QNetworkReply::NoError) {
-            // Ошибка загрузки - не критично для временного кэша
-            // Запустить следующую загрузку из очереди
             QTimer::singleShot(0, this, [this]() { processTemporaryQueue(); });
             return;
         }
         
         if (data.isEmpty()) {
-            // Запустить следующую загрузку из очереди
             QTimer::singleShot(0, this, [this]() { processTemporaryQueue(); });
             return;
         }
         
-        // Валидация и сохранение в фоновом потоке
         if (m_resourceManager) {
-            // Оптимизация: используем std::move для избежания лишних копий
             QByteArray dataCopy = data;
             m_resourceManager->runInBackground([this, imageId, data = std::move(dataCopy), isGif]() mutable {
-                // Валидация изображения (для GIF и обычных изображений)
                 bool isValid = validateImageData(data, isGif);
                 
                 if (isValid && m_cacheManager) {
-                    // Сохранить во временный кэш с учетом типа изображения
                     m_cacheManager->saveToTemporaryCache(imageId, data, isGif);
-                    // Эмитировать сигнал для уведомления (move data в лямбду)
                     QTimer::singleShot(0, this, [this, imageId, data = std::move(data)]() mutable {
                         emit temporaryCacheDownloaded(imageId, data);
                     });
                 }
-                // Запустить следующую загрузку из очереди (в главном потоке)
                 QTimer::singleShot(0, this, [this]() { processTemporaryQueue(); });
             });
         } else {
-            // Fallback на синхронную валидацию
             bool isValid = validateImageData(data, isGif);
             
             if (isValid && m_cacheManager) {
                 m_cacheManager->saveToTemporaryCacheAsync(imageId, data, isGif);
                 emit temporaryCacheDownloaded(imageId, data);
             }
-            // Запустить следующую загрузку из очереди
             processTemporaryQueue();
         }
     }, Qt::QueuedConnection);
@@ -325,7 +295,6 @@ void ImageDownloader::saveImageToFile(const QString &imageId, const QString &url
         return;
     }
     
-    // Загрузить полноразмерное изображение из сети
     QNetworkRequest request(url);
     request.setRawHeader("User-Agent", "PicAPI/1.0");
     
@@ -348,7 +317,6 @@ void ImageDownloader::saveImageToFile(const QString &imageId, const QString &url
             return;
         }
         
-        // Сохранить данные и ошибку до deleteLater (критично для безопасности)
         QNetworkReply::NetworkError error = reply->error();
         QString errorString = reply->errorString();
         QByteArray data;
@@ -375,14 +343,12 @@ void ImageDownloader::saveImageToFile(const QString &imageId, const QString &url
             return;
         }
         
-        // Валидация изображения
         if (!validateImageData(data)) {
             LOG_WARNING(Logger::CATEGORY_IMAGE, QString("Invalid image data when saving %1").arg(imageId));
             emit downloadError(imageId, "Invalid image data");
             return;
         }
         
-        // Сохранить файл в фоновом потоке
         if (m_resourceManager) {
             m_resourceManager->runInBackground([this, imageId, filePath, data]() {
                 PROFILE_OPERATION(QString("Write file: %1").arg(filePath), Logger::CATEGORY_IMAGE);
@@ -415,7 +381,6 @@ void ImageDownloader::saveImageToFile(const QString &imageId, const QString &url
                 });
             });
         } else {
-            // Fallback на синхронное сохранение
             QFile file(filePath);
             if (file.open(QIODevice::WriteOnly)) {
                 file.write(data);
@@ -447,7 +412,6 @@ void ImageDownloader::cancelAllDownloads()
 {
     QMutexLocker locker(getMutex());
     
-    // Отменить все активные загрузки
     for (auto it = m_pendingDownloads.begin(); it != m_pendingDownloads.end(); ++it) {
         QNetworkReply *reply = it.key();
         if (reply) {
@@ -458,7 +422,7 @@ void ImageDownloader::cancelAllDownloads()
     
     m_pendingDownloads.clear();
     m_temporaryDownloads.clear();
-    m_activeDownloads.clear();  // Очистить активные загрузки
+    m_activeDownloads.clear();
     
     {
         QMutexLocker stateLocker(getStateMutex());
@@ -493,7 +457,6 @@ void ImageDownloader::onDownloadFinished(QNetworkReply *reply)
         return;
     }
     
-    // Сохранить данные и ошибку до deleteLater (критично для безопасности)
     QNetworkReply::NetworkError error = reply->error();
     QString errorString = reply->errorString();
     QByteArray data;
@@ -501,14 +464,12 @@ void ImageDownloader::onDownloadFinished(QNetworkReply *reply)
         data = reply->readAll();
     }
     
-    // Удалить reply после сохранения всех необходимых данных
     reply->deleteLater();
     
     DownloadInfo info = it.value();
     m_pendingDownloads.erase(it);
-    m_activeDownloads.remove(info.imageId);  // Удалить из активных загрузок
+    m_activeDownloads.remove(info.imageId);
     
-    // Обновить счетчик завершенных загрузок (только для не временных)
     if (!info.isTemporary) {
         QMutexLocker stateLocker(getStateMutex());
         ++m_completedDownloads;
@@ -518,7 +479,6 @@ void ImageDownloader::onDownloadFinished(QNetworkReply *reply)
         LOG_ERROR(Logger::CATEGORY_IMAGE, QString("Download error for image %1: %2").arg(info.imageId, errorString));
         emit downloadError(info.imageId, errorString);
         
-        // Обновить прогресс (только для не временных загрузок)
         if (!info.isTemporary) {
             QMutexLocker stateLocker(getStateMutex());
             if (m_totalDownloads > 0) {
@@ -547,7 +507,6 @@ void ImageDownloader::onDownloadFinished(QNetworkReply *reply)
         LOG_WARNING(Logger::CATEGORY_IMAGE, QString("Empty response for image %1").arg(info.imageId));
         emit downloadError(info.imageId, "Empty response");
         
-        // Обновить прогресс (только для не временных загрузок)
         if (!info.isTemporary) {
             QMutexLocker stateLocker(getStateMutex());
             if (m_totalDownloads > 0) {
@@ -572,10 +531,8 @@ void ImageDownloader::onDownloadFinished(QNetworkReply *reply)
         return;
     }
     
-    // Обработать загруженное изображение
     processDownloadedImage(info, data);
     
-    // Обновить прогресс (только для не временных загрузок)
     if (!info.isTemporary) {
         QMutexLocker stateLocker(getStateMutex());
         if (m_totalDownloads > 0) {
@@ -630,7 +587,6 @@ void ImageDownloader::processDownloadedImage(const DownloadInfo &info, const QBy
 {
     // Обработка изображения в фоновом потоке
     if (m_resourceManager) {
-        // Оптимизация: используем std::move для избежания лишних копий
         QByteArray dataCopy = data;
         m_resourceManager->runInBackground([this, info, imageData = std::move(dataCopy)]() mutable {
             PROFILE_OPERATION_INFO(QString("Image processing: %1").arg(info.imageId), Logger::CATEGORY_IMAGE);
@@ -654,11 +610,9 @@ void ImageDownloader::processDownloadedImage(const DownloadInfo &info, const QBy
                 height = imageSize.height();
             }
             
-            // Сохранить в кэш асинхронно (уже в фоновом потоке)
             if (m_cacheManager && !info.isTemporary) {
                 {
                     PROFILE_OPERATION(QString("Save image to cache: %1").arg(info.imageId), Logger::CATEGORY_CACHE);
-                    // Сохранить изображение
                     m_cacheManager->saveToCache(info.imageId, imageData);
                 }
             }
@@ -666,15 +620,13 @@ void ImageDownloader::processDownloadedImage(const DownloadInfo &info, const QBy
             // Вернуться в главный поток для эмиссии сигналов (используем std::move)
             int dataSize = imageData.size();
             QTimer::singleShot(0, this, [this, info, width, height, dataSize, data = std::move(imageData)]() mutable {
-                // Эмитировать сигналы
                 LOG_INFO(Logger::CATEGORY_IMAGE, 
                     QString("Image successfully downloaded: %1 (%2x%3, %4 bytes)").arg(info.imageId).arg(width).arg(height).arg(dataSize));
                 emit imageDownloaded(info.imageId, data, width, height);
             });
         });
     } else {
-        // Fallback на синхронную обработку (если ResourceManager не установлен)
-        QByteArray dataCopy = data;  // Создать неконстантную копию для QBuffer
+        QByteArray dataCopy = data;
         QBuffer buffer(&dataCopy);
         buffer.open(QIODevice::ReadOnly);
         QImageReader reader(&buffer);
@@ -689,12 +641,10 @@ void ImageDownloader::processDownloadedImage(const DownloadInfo &info, const QBy
                 height = imageSize.height();
             }
             
-            // Сохранить в кэш асинхронно, чтобы не блокировать UI
             if (m_cacheManager && !info.isTemporary) {
                 m_cacheManager->saveToCacheAsync(info.imageId, data);
             }
             
-            // Эмитировать сигналы
             emit imageDownloaded(info.imageId, data, width, height);
         } else {
             emit downloadError(info.imageId, "Invalid image data");
@@ -709,7 +659,6 @@ bool ImageDownloader::validateImageData(const QByteArray &data, bool isGif) cons
     }
     
     if (isGif) {
-        // Для GIF проверяем заголовок файла
         return (data.size() > Constants::GIF_HEADER_SIZE && (data.startsWith("GIF87a") || data.startsWith("GIF89a")));
     } else {
         // Валидация обычного изображения через QImageReader

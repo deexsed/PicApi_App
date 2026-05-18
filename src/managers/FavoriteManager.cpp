@@ -11,7 +11,6 @@ FavoriteManager::FavoriteManager(QObject *parent)
 {
     loadFavorites();
     
-    // Настроить debounce таймер для отложенного сохранения
     m_saveTimer->setSingleShot(true);
     m_saveTimer->setInterval(1000);  // 1 секунда задержка
     connect(m_saveTimer, &QTimer::timeout, this, &FavoriteManager::saveFavorites);
@@ -20,7 +19,7 @@ FavoriteManager::FavoriteManager(QObject *parent)
 void FavoriteManager::setLockManager(LockManager *lockManager)
 {
     m_lockManager = lockManager;
-    m_cachedMutex = nullptr;  // Сбросить кэш при изменении
+    m_cachedMutex = nullptr;
 }
 
 void FavoriteManager::setResourceManager(ResourceManager *resourceManager)
@@ -57,7 +56,6 @@ void FavoriteManager::toggleFavorite(const QString &imageId)
     }
     locker.unlock();
     
-    // Логирование операции
     LOG_DEBUG(Logger::CATEGORY_GENERAL, 
         QString("Favorite %1: %2").arg(nowFavorite ? "added" : "removed", imageId));
     
@@ -101,7 +99,6 @@ void FavoriteManager::saveFavorites()
     QSet<QString> favoritesCopy = m_favorites;
     locker.unlock();
     
-    // Сохранить в фоновом потоке для избежания блокировки UI
     if (m_resourceManager) {
         m_resourceManager->runInBackground([favoritesCopy]() {
             QSettings settings;

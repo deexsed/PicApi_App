@@ -41,18 +41,14 @@ int main(int argc, char *argv[])
     
     QQuickStyle::setStyle("Basic");
     
-    // Cache directory will be created automatically by CacheManager
     
-    // Initialize Logger first for logging
     Logger logger;
     Logger::setInstance(&logger);
     
-    // Set minimum log level (can be configured through settings)
     logger.setMinimumLevel(Logger::Debug);  // In production can be set to Warning or Error
     
-    // Настроить запись логов в файл (в директории данных приложения)
     QString logDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir().mkpath(logDir);  // Создать директорию, если не существует
+    QDir().mkpath(logDir);
     QString logFilePath = QDir(logDir).filePath("picapi.log");
     if (logger.setLogFile(logFilePath)) {
         qInfo() << "Logging to file:" << logFilePath;
@@ -60,13 +56,10 @@ int main(int argc, char *argv[])
         qWarning() << "Failed to open log file:" << logFilePath;
     }
     
-    // Initialize managers
     SettingsManager settingsManager;
     
-    // Setup translations
     QTranslator *translator = new QTranslator(&app);
     
-    // Function to load translation (reusable)
     auto loadTranslation = [&app, translator](const QString &lang) -> bool {
         app.removeTranslator(translator);
         
@@ -94,14 +87,11 @@ int main(int argc, char *argv[])
         return false;
     };
     
-    // Load saved language or default
     QString savedLang = settingsManager.language();
     loadTranslation(savedLang);
     
-    // Создать Service Locator для управления зависимостями
     ServiceLocator serviceLocator;
     
-    // Создать все менеджеры (SettingsManager уже создан выше)
     LockManager lockManager;
     ProgressManager progressManager;
     NotificationManager notificationManager;
@@ -113,7 +103,6 @@ int main(int argc, char *argv[])
     ImageDownloader imageDownloader;
     ImageManager imageManager;
     
-    // Зарегистрировать все менеджеры в Service Locator
     serviceLocator.registerSettingsManager(&settingsManager);
     serviceLocator.registerLockManager(&lockManager);
     serviceLocator.registerProgressManager(&progressManager);
@@ -126,42 +115,32 @@ int main(int argc, char *argv[])
     serviceLocator.registerImageDownloader(&imageDownloader);
     serviceLocator.registerImageManager(&imageManager);
     
-    // Инициализировать все зависимости через Service Locator
     serviceLocator.initializeDependencies();
     
-    // Initialize models
     ApiModel apiModel;
     ImageModel imageModel;
     TagModel tagModel;
     
-    // Connect managers and models
     apiModel.setSettingsManager(serviceLocator.settingsManager());
     imageModel.setImageManager(serviceLocator.imageManager());
     imageModel.setFavoriteManager(serviceLocator.favoriteManager());
     tagModel.setApiManager(serviceLocator.apiManager());
     
-    // Connect ApiManager to ImageManager (используем Qt::QueuedConnection для асинхронности)
     QObject::connect(serviceLocator.apiManager(), &ApiManager::imageReceived,
                      serviceLocator.imageManager(), &ImageManager::addImage, Qt::QueuedConnection);
     QObject::connect(serviceLocator.apiManager(), &ApiManager::tagsReceived,
                      &tagModel, &TagModel::updateTags, Qt::QueuedConnection);
     
-    // Connect ImageManager to ImageModel (используем Qt::QueuedConnection для асинхронности)
     QObject::connect(serviceLocator.imageManager(), &ImageManager::imageAdded,
                      &imageModel, &ImageModel::addImage, Qt::QueuedConnection);
     QObject::connect(serviceLocator.imageManager(), &ImageManager::imagesCleared,
                      &imageModel, &ImageModel::clear, Qt::QueuedConnection);
     
-    // Connect ImageManager to TagModel for collecting tags from loaded images
-    // This only adds tags to the model, does NOT trigger API requests
-    // Используем Qt::QueuedConnection для асинхронности
     QObject::connect(serviceLocator.imageManager(), &ImageManager::imageAdded,
                      &tagModel, [&tagModel](const ImageInfo &info) {
-        // Add primary tag if exists
         if (!info.tag.isEmpty()) {
             tagModel.addTagFromImage(info.tag, info.sourceApi);
         }
-        // Add all tags from tags array
         for (const QString &tag : info.tags) {
             if (!tag.isEmpty() && tag != info.tag) {
                 tagModel.addTagFromImage(tag, info.sourceApi);
@@ -171,28 +150,22 @@ int main(int argc, char *argv[])
     QObject::connect(serviceLocator.imageManager(), &ImageManager::imagesCleared,
                      &tagModel, &TagModel::clearTags, Qt::QueuedConnection);
     
-    // Create QML engine
     QQmlApplicationEngine engine;
     
-    // Set custom network access manager factory for User-Agent headers
     // QQmlApplicationEngine takes ownership of the factory
     auto *factory = new NetworkAccessManagerFactory();
     engine.setNetworkAccessManagerFactory(factory);
     
-    // Register WindowHelper for QML
     qmlRegisterType<WindowHelper>("picapiApp", 1, 0, "WindowHelper");
     
-    // Register image provider
     ImageProvider *imageProvider = new ImageProvider(serviceLocator.imageManager());
     imageProvider->setLockManager(serviceLocator.lockManager());
     engine.addImageProvider("cached", imageProvider);
     
-    // Установить ImageProvider в ImageManager для очистки кэша
     if (serviceLocator.imageManager()) {
         serviceLocator.imageManager()->setImageProvider(imageProvider);
     }
     
-    // Register components with ResourceManager
     if (serviceLocator.resourceManager()) {
         serviceLocator.resourceManager()->registerImageManager(serviceLocator.imageManager());
         serviceLocator.resourceManager()->registerImageProvider(imageProvider);

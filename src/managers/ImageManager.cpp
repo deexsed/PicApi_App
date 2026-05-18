@@ -39,11 +39,9 @@ ImageManager::ImageManager(QObject *parent)
     , m_queueManager(new ImageQueueManager(this))
     , m_cleanupTimer(new QTimer(this))
 {
-    // Подключить сигналы компонентов
     connect(m_collection, &ImageCollection::countChanged, this, &ImageManager::totalCountChanged);
     connect(m_visibilityTracker, &ImageVisibilityTracker::imageShouldUnload, 
             this, [this](const QString &imageId) {
-        // Обработка выгрузки изображения из ОЗУ (не из временного кэша БД)
         if (m_cacheManager) {
             m_cacheManager->removeFromMemoryCache(imageId);
         }
@@ -52,7 +50,6 @@ ImageManager::ImageManager(QObject *parent)
         }
     });
     
-    // Настроить таймер для периодической очистки старых изображений
     m_cleanupTimer->setInterval(Constants::IMAGE_CLEANUP_INTERVAL_MS);
     m_cleanupTimer->setSingleShot(false);
     connect(m_cleanupTimer, &QTimer::timeout, this, [this]() {
@@ -61,7 +58,6 @@ ImageManager::ImageManager(QObject *parent)
     });
     m_cleanupTimer->start();
     
-    // loadCachedImages() будет вызван после установки CacheManager через setCacheManager
 }
 
 void ImageManager::addImage(const ImageInfo &info)
@@ -70,22 +66,17 @@ void ImageManager::addImage(const ImageInfo &info)
         return;
     }
     
-    // Добавить в коллекцию (проверка дубликатов внутри)
     ImageInfo infoWithHash = info;
     if (!m_collection->addImage(infoWithHash)) {
         return;  // Дубликат
     }
     
-    // Ограничить количество изображений в памяти
     performCleanupIfNeeded();
     
     emit imageAdded(infoWithHash);
     
-    // НЕ загружать автоматически во временный кэш - загрузка будет происходить только при видимости
-    // Это оптимизирует использование памяти, загружая только видимые изображения
 }
 
-// isDuplicate удален - теперь используется через ImageCollection
 
 void ImageManager::downloadImage(const QString &imageId)
 {
@@ -94,37 +85,30 @@ void ImageManager::downloadImage(const QString &imageId)
         return;
     }
     
-    // Найти информацию об изображении
     const ImageInfo *info = m_collection->findImage(imageId);
     if (!info || info->url.isEmpty()) {
         return;
     }
     
-    // Проверить, не закэшировано ли уже
     if (isImageCached(imageId)) {
         emit imageCached(imageId);
         return;
     }
     
-    // Проверить, не в очереди ли уже
     if (m_queueManager && m_queueManager->contains(imageId)) {
         return;
     }
     
-    // Проверить лимит одновременных загрузок
     if (m_imageDownloader->isDownloading() && 
         m_imageDownloader->downloadProgress() < 1.0) {
-        // Добавить в очередь
         if (m_queueManager) {
             m_queueManager->enqueue(imageId);
         }
         return;
     }
     
-    // Начать загрузку через ImageDownloader
     m_imageDownloader->downloadImage(imageId, info->url, info->isGif);
     
-    // Обработать очередь, если есть место
     processDownloadQueue();
 }
 
@@ -135,10 +119,8 @@ void ImageManager::downloadAllPending()
         return;
     }
     
-    // Очистить очередь
     m_queueManager->clear();
     
-    // Добавить все некэшированные изображения в очередь
     QList<ImageInfo> allImages = m_collection->getAllImages();
     for (const auto &img : allImages) {
         if (!isImageCached(img.id)) {
@@ -146,7 +128,6 @@ void ImageManager::downloadAllPending()
         }
     }
     
-    // Запустить загрузки до лимита
     processDownloadQueue();
 }
 
@@ -158,7 +139,6 @@ void ImageManager::setCacheManager(CacheManager *cacheManager)
         m_visibilityTracker->setCacheManager(cacheManager);
     }
     
-    // Загрузить метаданные кэшированных изображений после установки CacheManager
     if (m_cacheManager && m_metadataPersistence) {
         loadCachedImages();
     }
@@ -168,7 +148,6 @@ void ImageManager::setLockManager(LockManager *lockManager)
 {
     m_lockManager = lockManager;
     
-    // Установить LockManager во все компоненты
     if (m_collection) {
         m_collection->setLockManager(lockManager);
     }
@@ -222,7 +201,6 @@ void ImageManager::setImageDownloader(ImageDownloader *downloader)
         return;
     }
     
-    // Отключить старые сигналы
     if (m_imageDownloader) {
         disconnect(m_imageDownloader, &ImageDownloader::imageDownloaded, this, nullptr);
         disconnect(m_imageDownloader, &ImageDownloader::downloadError, this, nullptr);
@@ -238,7 +216,6 @@ void ImageManager::setImageDownloader(ImageDownloader *downloader)
         m_queueManager->setImageDownloader(downloader);
     }
     
-    // Подключить новые сигналы
     if (m_imageDownloader) {
         connect(m_imageDownloader, &ImageDownloader::imageDownloaded,
                 this, &ImageManager::onImageDownloaded, Qt::QueuedConnection);
@@ -255,16 +232,12 @@ void ImageManager::setImageDownloader(ImageDownloader *downloader)
     }
 }
 
-// getMutex и getStateMutex удалены - теперь используются через компоненты
-
 void ImageManager::clearCache()
 {
     if (m_cacheManager) {
-        // Очистить постоянный кэш асинхронно (временный кэш очищается только при закрытии приложения)
         m_cacheManager->clearAllCacheAsync();
     }
     
-    // Очистить метаданные кэшированных изображений
     QSettings settings;
     settings.remove("cachedImagesMeta");
     
@@ -273,7 +246,6 @@ void ImageManager::clearCache()
 
 void ImageManager::clearMemoryCache()
 {
-    // Очистить только кэш в памяти асинхронно, не трогая диск
     if (m_cacheManager) {
         m_cacheManager->clearMemoryCacheAsync();
     }
@@ -283,7 +255,6 @@ void ImageManager::clearMemoryCache()
 
 void ImageManager::clearTemporaryCache()
 {
-    // Очистить временный кэш галереи асинхронно
     if (m_cacheManager) {
         m_cacheManager->clearTemporaryCacheAsync();
     }
@@ -307,7 +278,6 @@ void ImageManager::clearAllImages()
         m_cacheManager->clearAllCacheAsync();
     }
     
-    // Очистить метаданные кэшированных изображений
     if (m_metadataPersistence) {
         m_metadataPersistence->clearMetadata();
     }
@@ -363,7 +333,6 @@ QString ImageManager::getTemporaryLocalPath(const QString &imageId) const
         return QString();
     }
     
-    // Получить информацию об изображении для определения типа
     bool isGif = false;
     if (m_collection) {
         const ImageInfo *info = m_collection->findImage(imageId);
@@ -372,35 +341,28 @@ QString ImageManager::getTemporaryLocalPath(const QString &imageId) const
         }
     }
     
-    // Для GIF нужно создать временный файл из данных БД, так как AnimatedImage не поддерживает провайдеры
-    // Проверяем оба варианта (GIF и не-GIF) на случай если метаданные недоступны
-    // Оптимизация: кэшируем путь к временной директории
+    // AnimatedImage не поддерживает image:// — для GIF нужен временный файл на диске
     static QString cachedTempDir;
     if (cachedTempDir.isEmpty()) {
         cachedTempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
     }
     QString tempDir = cachedTempDir;
     
-    // Оптимизация: используем более эффективный способ создания безопасного ID
     QByteArray hashBytes = QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5);
-    QString safeId = QString::fromLatin1(hashBytes.toHex());  // toHex() возвращает ASCII, можно использовать fromLatin1
+    QString safeId = QString::fromLatin1(hashBytes.toHex());
     QString tempFile = QString("%1/picapi_%2.gif").arg(tempDir, safeId);
     
-    // Проверить, существует ли уже файл
     QFile file(tempFile);
     if (file.exists() && file.size() > 0) {
         return tempFile;
     }
     
-    // Попробовать загрузить из временного кэша (сначала по известному типу, потом альтернативный)
     QByteArray data = m_cacheManager->loadFromTemporaryCache(imageId, isGif);
     if (data.isEmpty()) {
-        // Попробовать альтернативный вариант
         data = m_cacheManager->loadFromTemporaryCache(imageId, !isGif);
     }
     
     if (!data.isEmpty()) {
-        // Создать или обновить временный файл
         if (file.open(QIODevice::WriteOnly)) {
             file.write(data);
             file.close();
@@ -408,8 +370,6 @@ QString ImageManager::getTemporaryLocalPath(const QString &imageId) const
         }
     }
     
-    // Для не-GIF или если нет в кэше, вернуть пустую строку
-    // (обычные изображения используют image:// провайдер)
     return QString();
 }
 
@@ -456,7 +416,6 @@ QByteArray ImageManager::getImageData(const QString &imageId) const
         return QByteArray();
     }
     
-    // Получить информацию об изображении для определения типа
     bool isGif = false;
     if (m_collection) {
         const ImageInfo *info = m_collection->findImage(imageId);
@@ -465,25 +424,20 @@ QByteArray ImageManager::getImageData(const QString &imageId) const
         }
     }
     
-    // Приоритет 1: временный кэш (для галереи)
-    // Сначала проверяем по известному типу, потом альтернативный вариант
     QByteArray tempCached = m_cacheManager->loadFromTemporaryCache(imageId, isGif);
     if (!tempCached.isEmpty()) {
         return tempCached;
     }
-    // Если не нашли - проверить альтернативный тип (на случай если метаданные недоступны)
     tempCached = m_cacheManager->loadFromTemporaryCache(imageId, !isGif);
     if (!tempCached.isEmpty()) {
         return tempCached;
     }
     
-    // Приоритет 2: кэш в памяти
     QByteArray cached = m_cacheManager->loadFromMemoryCache(imageId);
     if (!cached.isEmpty()) {
         return cached;
     }
     
-    // Приоритет 3: полное изображение на диске (fallback)
     return m_cacheManager->loadFromCache(imageId);
 }
 
@@ -512,31 +466,23 @@ void ImageManager::updateImageTimestamp(const QString &imageId)
     m_collection->updateTimestamp(imageId, timestamp);
 }
 
-// validateImageData и getImageSize удалены - теперь используются в ImageDownloader
-
-// Обработчики сигналов от ImageDownloader
 
 void ImageManager::onImageDownloaded(const QString &imageId, const QByteArray &data, int width, int height)
 {
     Q_UNUSED(data)
-    // Обновить размеры в ImageInfo
     if (width > 0 && height > 0 && m_collection) {
         m_collection->updateDimensions(imageId, width, height);
         m_collection->updateTimestamp(imageId, QDateTime::currentMSecsSinceEpoch());
     }
     
-    // Эмитировать сигналы
     LOG_INFO(Logger::CATEGORY_IMAGE, 
         QString("Image successfully cached: %1 (%2x%3, %4 bytes)").arg(imageId).arg(width).arg(height).arg(data.size()));
     emit cachedCountChanged();
     emit imageCached(imageId);
     
-    // Сохраняем метаданные после успешного кэширования в фоновом потоке
-    // Оптимизация: сериализуем данные ДО передачи в фоновый поток (избегаем копирования ImageInfo)
     if (m_resourceManager && m_collection) {
         QJsonArray array;
         
-        // Итерируем по ссылке, не создавая копию
         const QList<ImageInfo>& allImages = m_collection->getAllImagesRef();
         for (const auto &img : allImages) {
             if (isImageCached(img.id)) {
@@ -555,7 +501,6 @@ void ImageManager::onImageDownloaded(const QString &imageId, const QByteArray &d
             }
         }
         
-        // Передаём только сериализованную строку (~КБ вместо ~сотен КБ)
         QByteArray serializedData = QJsonDocument(array).toJson(QJsonDocument::Compact);
         
         m_resourceManager->runInBackground([serializedData]() {
@@ -566,7 +511,6 @@ void ImageManager::onImageDownloaded(const QString &imageId, const QByteArray &d
         saveCachedImagesMeta();
     }
     
-    // Обработать очередь загрузок
     processDownloadQueue();
 }
 
@@ -575,7 +519,6 @@ void ImageManager::onDownloadError(const QString &imageId, const QString &error)
     LOG_ERROR(Logger::CATEGORY_IMAGE, QString("Download error for image %1: %2").arg(imageId, error));
     emit downloadError(imageId, error);
     
-    // Обработать очередь загрузок
     processDownloadQueue();
 }
 
@@ -589,8 +532,6 @@ void ImageManager::onImageSaved(const QString &imageId, const QString &filePath)
 void ImageManager::onTemporaryCacheDownloaded(const QString &imageId, const QByteArray &data)
 {
     Q_UNUSED(data)
-    // Временный кэш загружен - эмитируем сигнал для обновления UI
-    // Это позволит переключиться с оригинального URL на кэш
     LOG_DEBUG(Logger::CATEGORY_CACHE, QString("Temporary cache downloaded for image %1").arg(imageId));
     emit imageCached(imageId);  // Эмитируем сигнал для обновления UI
 }
@@ -601,11 +542,9 @@ void ImageManager::processDownloadQueue()
         return;
     }
     
-    // Обработать очередь через ImageQueueManager
     m_queueManager->processQueue([this](const QString &imageId, const QString &url, bool isGif) {
         Q_UNUSED(url)
         Q_UNUSED(isGif)
-        // Получить информацию об изображении из коллекции
         const ImageInfo *info = m_collection->findImage(imageId);
         if (info && m_imageDownloader) {
             m_imageDownloader->downloadImage(imageId, info->url, info->isGif);
@@ -618,7 +557,6 @@ int ImageManager::cachedCount() const
     if (!m_cacheManager) {
         return 0;
     }
-    // Возвращаем количество изображений в постоянном кэше (БД)
     return m_cacheManager->diskCacheCount();
 }
 
@@ -646,10 +584,6 @@ double ImageManager::downloadProgress() const
     return m_imageDownloader->downloadProgress();
 }
 
-// Методы избранного и истории удалены - теперь используются FavoriteManager и HistoryManager
-// Старые методы удалены для соблюдения принципа Single Responsibility
-
-// Save image to file
 void ImageManager::saveImageToFile(const QString &imageId, const QString &filePath)
 {
     if (!m_imageDownloader) {
@@ -658,7 +592,6 @@ void ImageManager::saveImageToFile(const QString &imageId, const QString &filePa
         return;
     }
     
-    // Для сохранения используем исходный URL для получения полноразмерного изображения
     if (!m_collection) {
         LOG_ERROR(Logger::CATEGORY_IMAGE, QString("ImageCollection not set"));
         emit downloadError(imageId, "ImageCollection not set");
@@ -672,18 +605,15 @@ void ImageManager::saveImageToFile(const QString &imageId, const QString &filePa
         return;
     }
     
-    // Делегировать сохранение ImageDownloader
     m_imageDownloader->saveImageToFile(imageId, info->url, filePath);
 }
 
-// Cached images metadata persistence
 void ImageManager::saveCachedImagesMeta()
 {
     if (!m_metadataPersistence || !m_collection) {
         return;
     }
     
-    // Получить все изображения и отфильтровать только кэшированные
     QList<ImageInfo> allImages = m_collection->getAllImages();
     QList<ImageInfo> cachedImages;
     for (const auto &img : allImages) {
@@ -701,13 +631,10 @@ void ImageManager::loadCachedImages()
         return;
     }
     
-    // Загрузить метаданные
     QList<ImageInfo> images = m_metadataPersistence->loadMetadata();
     
-    // Добавить только те изображения, которые есть в кэше
     for (const auto &info : images) {
         if (m_cacheManager->isCached(info.id)) {
-            // Установить isFavorite из FavoriteManager
             ImageInfo infoWithFavorite = info;
             infoWithFavorite.isFavorite = m_favoriteManager ? m_favoriteManager->isFavorite(info.id) : false;
             
@@ -730,7 +657,6 @@ void ImageManager::ensureTemporaryCached(const QString &imageId)
         return;
     }
     
-    // Получить информацию об изображении
     if (!m_collection) {
         return;
     }
@@ -740,18 +666,15 @@ void ImageManager::ensureTemporaryCached(const QString &imageId)
         return;  // Изображение не найдено
     }
     
-    // Проверить, есть ли уже во временном кэше (проверяем оба варианта)
     if (m_cacheManager && (m_cacheManager->isTemporaryCached(imageId, info->isGif) || 
                            m_cacheManager->isTemporaryCached(imageId, !info->isGif))) {
         return;
     }
     
-    // Проверить, не загружается ли уже
     if (m_queueManager && m_queueManager->contains(imageId)) {
-        return;  // Уже в очереди
+        return;
     }
     
-    // Запустить загрузку во временный кэш
     downloadToTemporaryCache(imageId);
 }
 
@@ -761,30 +684,24 @@ void ImageManager::downloadToTemporaryCache(const QString &imageId)
         return;
     }
     
-    // Найти информацию об изображении
     const ImageInfo *info = m_collection->findImage(imageId);
     if (!info || info->url.isEmpty()) {
         return;
     }
     
-    // Если уже есть в постоянном кэше (не во временном), скопировать во временный
-    // Проверяем напрямую постоянный кэш, а не isCached (который включает временный)
     if (!m_cacheManager) {
         return;
     }
     
     QByteArray cachedData;
-    // Проверить полное изображение в постоянном кэше
     if (m_cacheManager->isCached(imageId)) {
         cachedData = m_cacheManager->loadFromCache(imageId);
     }
     if (!cachedData.isEmpty()) {
-        // Сохранить во временный кэш асинхронно с учетом типа изображения
         m_cacheManager->saveToTemporaryCacheAsync(imageId, cachedData, info->isGif);
         return;
     }
     
-    // Делегировать загрузку ImageDownloader
     m_imageDownloader->downloadToTemporaryCache(imageId, info->url, info->isGif);
 }
 
@@ -799,17 +716,15 @@ void ImageManager::cleanupOldImages()
         return;
     }
     
-    // Найти изображения для удаления (с проверкой возраста)
     qint64 maxAge = Constants::MAX_IMAGE_AGE_MS;
     QList<int> indicesToRemove = m_cleanupStrategy->findImagesToRemove(
         allImages,
-        allImages.size(),  // Удалить все подходящие (но ограничено maxCheck)
+        allImages.size(),
         true,  // checkAge
         maxAge,
         Constants::MAX_CHECK_PER_CLEANUP
     );
     
-    // Удалить старые изображения из кэша и коллекции
     if (m_cacheManager && !indicesToRemove.isEmpty()) {
         for (int idx : indicesToRemove) {
             if (idx >= 0 && idx < allImages.size()) {
@@ -828,9 +743,6 @@ void ImageManager::cleanupOldImages()
     }
 }
 
-// Вспомогательные методы удалены - теперь используются через компоненты
-// shouldRemoveImage, findImagesToRemove, removeImagesByIndices - в ImageCleanupStrategy
-
 void ImageManager::performCleanupIfNeeded()
 {
     if (!m_collection || !m_cleanupStrategy) {
@@ -848,7 +760,6 @@ void ImageManager::performCleanupIfNeeded()
             QList<ImageInfo> allImages = m_collection->getAllImages();
             QList<int> indicesToRemove = m_cleanupStrategy->findImagesToRemove(allImages, removeCount);
             
-            // Удалить изображения из коллекции и кэша
             for (int idx : indicesToRemove) {
                 if (idx >= 0 && idx < allImages.size()) {
                     QString imageId = allImages.at(idx).id;
@@ -880,12 +791,10 @@ void ImageManager::markImageVisible(const QString &imageId)
         m_visibilityTracker->markVisible(imageId);
     }
     
-    // Приоритезировать загрузку видимого изображения (переместить в начало очереди)
     if (m_imageDownloader) {
         m_imageDownloader->prioritizeDownload(imageId);
     }
     
-    // Автоматически обеспечить наличие во временном кэше для видимых изображений
     if (m_cacheManager) {
         ensureTemporaryCached(imageId);
     }
@@ -897,18 +806,9 @@ void ImageManager::markImageInvisible(const QString &imageId)
         m_visibilityTracker->markInvisible(imageId);
     }
     
-    // Отменить загрузку во временный кэш для невидимых изображений
-    // (если загрузка еще не началась или находится в очереди)
     if (m_queueManager && m_queueManager->contains(imageId)) {
         m_queueManager->remove(imageId);
     }
-    
-    // Отменить активную загрузку через ImageDownloader
-    // (ImageDownloader сам проверит видимость через m_activeDownloads)
 }
 
-// Вспомогательные методы удалены - теперь используются через компоненты
-// calculateUrlHash - в ImageCollection
-// canUnloadImage - логика в ImageVisibilityTracker
-// findImageInfo - в ImageCollection
 

@@ -401,7 +401,6 @@ QVariantMap SettingsManager::getCustomApi(const QString &id) const
 
 QVariantMap SettingsManager::getApi(const QString &id) const
 {
-    // Сначала проверяем встроенные провайдеры
     const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(id);
     if (provider) {
         QVariantMap info;
@@ -490,11 +489,9 @@ void SettingsManager::setEnabledCategories(const QString &apiId, const QStringLi
 bool SettingsManager::isCategoryEnabled(const QString &apiId, const QString &category) const
 {
     QStringList enabled = getEnabledCategories(apiId);
-    // Если список пуст - все категории включены
     if (enabled.isEmpty()) {
         return true;
     }
-    // Если содержит маркер "ничего не выбрано" - все отключены
     if (enabled.contains("__none__")) {
         return false;
     }
@@ -512,7 +509,6 @@ void SettingsManager::setCategoryEnabled(const QString &apiId, const QString &ca
     // Удаляем специальный маркер если есть
     enabledCategories.removeAll("__none__");
     
-    // Если список пуст и мы отключаем категорию - инициализируем всеми кроме этой
     if (enabledCategories.isEmpty() && !enabled) {
         enabledCategories = allCategories;
         enabledCategories.removeAll(category);
@@ -520,13 +516,11 @@ void SettingsManager::setCategoryEnabled(const QString &apiId, const QString &ca
         if (!enabledCategories.contains(category)) {
             enabledCategories.append(category);
         }
-        // Если все категории включены - очищаем список (= все включены)
         if (enabledCategories.size() >= allCategories.size()) {
             enabledCategories.clear();
         }
     } else {
         enabledCategories.removeAll(category);
-        // Если все отключили - добавляем маркер
         if (enabledCategories.isEmpty()) {
             enabledCategories.append("__none__");
         }
@@ -719,7 +713,6 @@ void SettingsManager::migrateSettings()
     // Здесь можно добавить будущие миграции
     // if (currentVersion == 1) { ... currentVersion = 2; }
     
-    // Сохранить текущую версию
     m_settings->setValue(SETTINGS_VERSION_KEY, CURRENT_VERSION);
     m_settings->sync();
     

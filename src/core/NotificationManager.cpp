@@ -43,10 +43,8 @@ QString NotificationManager::showNotification(NotificationType type, const QStri
     notification.duration = durationMs;
     notification.isRead = false;
     
-    // Добавить уведомление в начало списка
     m_notifications.prepend(notification);
     
-    // Ограничить количество уведомлений
     if (m_notifications.size() > MAX_NOTIFICATIONS) {
         m_notifications = m_notifications.mid(0, MAX_NOTIFICATIONS);
     }

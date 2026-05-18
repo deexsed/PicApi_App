@@ -92,7 +92,6 @@ void LockManager::lock(const QString &resourceName)
         // Атомарное увеличение счетчика
         it->second.lockCount.ref();
         
-        // Обновить метаданные под защитой m_managerMutex
         it->second.lastLockedBy = QString("thread_%1").arg(reinterpret_cast<quintptr>(QThread::currentThread()));
         it->second.lastLockTime = QDateTime::currentMSecsSinceEpoch();
         
@@ -119,7 +118,6 @@ bool LockManager::lock(const QString &resourceName, int timeoutMs)
             // Атомарное увеличение счетчика
             it->second.lockCount.ref();
             
-            // Обновить метаданные под защитой m_managerMutex
             it->second.lastLockedBy = QString("thread_%1").arg(reinterpret_cast<quintptr>(QThread::currentThread()));
             it->second.lastLockTime = QDateTime::currentMSecsSinceEpoch();
             
@@ -150,7 +148,6 @@ void LockManager::unlock(const QString &resourceName)
         if (it != m_locks.end()) {
             // Атомарное уменьшение счетчика
             it->second.lockCount.deref();
-            // Получить новое значение для проверки
             int newCount = it->second.lockCount.loadAcquire();
             if (newCount <= 0) {
                 it->second.lastLockedBy.clear();
@@ -311,7 +308,6 @@ void LockManager::readUnlock(const QString &resourceName)
         if (it != m_locks.end()) {
             // Атомарное уменьшение счетчика
             it->second.readLockCount.deref();
-            // Получить новое значение для проверки
             int newReadCount = it->second.readLockCount.loadAcquire();
             if (newReadCount <= 0 && it->second.writeLockCount.loadAcquire() == 0) {
                 it->second.lastLockedBy.clear();
@@ -337,7 +333,6 @@ void LockManager::writeUnlock(const QString &resourceName)
         if (it != m_locks.end()) {
             // Атомарное уменьшение счетчика
             it->second.writeLockCount.deref();
-            // Получить новое значение для проверки
             int newWriteCount = it->second.writeLockCount.loadAcquire();
             if (it->second.readLockCount.loadAcquire() == 0 && newWriteCount <= 0) {
                 it->second.lastLockedBy.clear();
@@ -356,7 +351,6 @@ int LockManager::activeLocks() const
     int count = 0;
     for (const auto &pair : m_locks) {
         const LockInfo &lockInfo = pair.second;
-        // Использовать атомарное чтение счетчиков
         count += lockInfo.lockCount.loadAcquire();
         count += lockInfo.readLockCount.loadAcquire();
         count += lockInfo.writeLockCount.loadAcquire();
@@ -396,7 +390,6 @@ QVariantMap LockManager::getLockStats() const
         const QString &name = it->first;
         const LockInfo &info = it->second;
         
-        // Использовать атомарное чтение счетчиков
         int lockCount = info.lockCount.loadAcquire();
         int readLockCount = info.readLockCount.loadAcquire();
         int writeLockCount = info.writeLockCount.loadAcquire();
@@ -455,7 +448,6 @@ void LockManager::checkDeadlock(const QString &resourceName)
         }
     }
     
-    // Проверить общее количество блокировок
     int totalLocks = activeLocks();
     if (totalLocks > Constants::MAX_LOCK_COUNT) {
         QString msg = QString("Too many active locks: %1 (max: %2)")
@@ -468,7 +460,6 @@ void LockManager::checkDeadlock(const QString &resourceName)
 
 int LockManager::getResourcePriority(const QString &resourceName) const
 {
-    // Определить приоритет ресурса для упорядочивания блокировок
     // Меньше значение = выше приоритет
     
     if (resourceName.contains("cache", Qt::CaseInsensitive)) {
@@ -489,7 +480,6 @@ int LockManager::getResourcePriority(const QString &resourceName) const
 
 QStringList LockManager::getLockOrder() const
 {
-    // Вернуть список ресурсов в порядке приоритета
     QList<QPair<int, QString>> sorted;
     
     for (auto it = m_locks.begin(); it != m_locks.end(); ++it) {

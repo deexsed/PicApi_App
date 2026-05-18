@@ -29,12 +29,10 @@ CrashHandler::CrashHandler(QObject *parent)
 {
     s_instance = this;
     
-    // Настроить таймер обнаружения зависаний
     m_hangDetectionTimer->setSingleShot(false);
     m_hangDetectionTimer->setInterval(m_hangDetectionInterval);
     connect(m_hangDetectionTimer, &QTimer::timeout, this, &CrashHandler::onHangDetectionTimer);
     
-    // Настроить watchdog таймер (проверка каждые 5 секунд)
     m_watchdogTimer->setSingleShot(false);
     m_watchdogTimer->setInterval(5000);
     connect(m_watchdogTimer, &QTimer::timeout, this, &CrashHandler::onWatchdogTimer);
@@ -62,11 +60,9 @@ void CrashHandler::setLogger(ILogger *logger)
 bool CrashHandler::initialize()
 {
 #ifdef Q_OS_WIN
-    // Установить обработчик необработанных исключений для Windows
     SetUnhandledExceptionFilter([](EXCEPTION_POINTERS* ExceptionInfo) -> LONG {
         if (CrashHandler::s_instance) {
             QStringList stackTrace;
-            // Получить стек вызовов через StackWalk64
             // Упрощенная версия - в production можно использовать более полную реализацию
             stackTrace.append("Windows exception occurred");
             
@@ -78,7 +74,6 @@ bool CrashHandler::initialize()
         return EXCEPTION_EXECUTE_HANDLER;
     });
 #elif defined(Q_OS_LINUX)
-    // Установить обработчики сигналов для Linux
     signal(SIGSEGV, CrashHandler::crashSignalHandler);
     signal(SIGABRT, CrashHandler::crashSignalHandler);
     signal(SIGFPE, CrashHandler::crashSignalHandler);

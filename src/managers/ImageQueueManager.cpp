@@ -13,7 +13,7 @@ ImageQueueManager::ImageQueueManager(QObject *parent)
 void ImageQueueManager::setLockManager(LockManager *lockManager)
 {
     m_lockManager = lockManager;
-    m_cachedMutex = nullptr;  // Сбросить кэш при изменении
+    m_cachedMutex = nullptr;
 }
 
 void ImageQueueManager::setImageDownloader(ImageDownloader *downloader)
@@ -80,7 +80,6 @@ void ImageQueueManager::enqueuePriority(const QString &imageId)
         m_queue.takeLast();
     }
     
-    // Добавить в начало очереди
     m_queue.prepend(imageId);
     int size = m_queue.size();
     locker.unlock();
@@ -153,7 +152,6 @@ void ImageQueueManager::processQueue(std::function<void(const QString&, const QS
     QStringList nextIds;
     {
         QMutexLocker locker(getMutex());
-        // Запустить загрузки до лимита
         while (!m_queue.isEmpty() && 
                (!m_imageDownloader->isDownloading() || 
                 m_imageDownloader->downloadProgress() < 1.0)) {
@@ -161,9 +159,7 @@ void ImageQueueManager::processQueue(std::function<void(const QString&, const QS
         }
     }
     
-    // Запустить загрузки вне мьютекса
     for (const QString &imageId : nextIds) {
-        // Вызвать callback для получения информации об изображении и запуска загрузки
         // Callback должен вызвать downloadCallback с полной информацией
         downloadCallback(imageId, QString(), false);  // Будет обновлено в ImageManager
     }

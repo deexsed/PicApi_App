@@ -28,7 +28,6 @@ Logger::Logger(QObject *parent)
     , m_minimumLevel(Debug)  // По умолчанию логируем все
     , m_logFile(nullptr)
 {
-    // Установить формат сообщений по умолчанию
     setMessagePattern("[%{time yyyy-MM-dd hh:mm:ss.zzz}] [%{category}] %{message}");
 }
 
@@ -68,7 +67,6 @@ QLoggingCategory* Logger::getOrCreateCategory(const QString &category)
         return it.value();
     }
     
-    // Создать новую категорию (QLoggingCategory требует статическую строку)
     // Используем QByteArray для хранения данных категории
     QByteArray categoryData = category.toLocal8Bit();
     QLoggingCategory *cat = new QLoggingCategory(categoryData.constData());
@@ -243,7 +241,6 @@ bool Logger::setLogFile(const QString &filePath)
         return true;
     }
     
-    // Создать директорию, если не существует
     QFileInfo fileInfo(filePath);
     QDir dir = fileInfo.absoluteDir();
     if (!dir.exists()) {

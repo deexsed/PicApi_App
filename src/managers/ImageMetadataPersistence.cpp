@@ -82,7 +82,6 @@ void ImageMetadataPersistence::saveMetadata(const QList<ImageInfo> &images, bool
     QByteArray data = serializeMetadata(images);
     
     if (async && m_resourceManager) {
-        // Сохранить в фоновом потоке
         m_resourceManager->runInBackground([data]() {
             QSettings settings;
             settings.setValue(SETTINGS_KEY, data);

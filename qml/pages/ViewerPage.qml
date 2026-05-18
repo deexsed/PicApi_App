@@ -12,38 +12,29 @@ Item {
     property string imageId: ""
     property int imageIndex: -1
     
-    // Кэшированное значение imageInfo для оптимизации производительности
     property var _cachedImageInfo: null
     property int _imageInfoUpdateCounter: 0
     
-    // Оптимизированное вычисляемое свойство imageInfo
     readonly property var imageInfo: {
-        // Явные зависимости для правильного отслеживания изменений
         var _id = imageId
         var _idx = imageIndex
         var _count = imageModel.count
         var _counter = _imageInfoUpdateCounter
         
-        // Использовать imageId для поиска правильного индекса, если индекс неверный
         if (_id.length > 0 && imageModel) {
             var actualIndex = _idx
             
-            // Проверить правильность индекса - если изображение по индексу не совпадает с imageId, найти правильный индекс
             if (_idx >= 0 && _idx < imageModel.count) {
                 var imgAtIdx = imageModel.getImage(_idx)
                 if (!imgAtIdx || imgAtIdx.id !== _id) {
-                    // Индекс неправильный - найти правильный индекс по imageId
                     actualIndex = imageModel.indexOf(_id)
                 }
             } else {
-                // Индекс невалидный - найти по imageId
                 actualIndex = imageModel.indexOf(_id)
             }
             
-            // Если нашли правильный индекс, получить изображение
             if (actualIndex >= 0 && actualIndex < imageModel.count) {
                 var newInfo = imageModel.getImage(actualIndex)
-                // Дополнительная проверка что это правильное изображение
                 if (newInfo && newInfo.id === _id) {
                     if (newInfo !== _cachedImageInfo) {
                         _cachedImageInfo = newInfo
@@ -52,7 +43,6 @@ Item {
                 }
             }
             
-            // Если не нашли в imageModel, попробовать получить через imageManager напрямую
             if (imageManager) {
                 var infoFromManager = imageManager.getImageInfo(_id)
                 if (infoFromManager && infoFromManager.url) {
@@ -67,7 +57,6 @@ Item {
         return null
     }
     
-    // Кэшированные свойства для оптимизации производительности
     readonly property bool hasImageInfo: imageInfo !== null
     readonly property var imageTags: {
         if (!hasImageInfo) return []
@@ -95,7 +84,6 @@ Item {
     signal navigateImage(int newIndex)
     signal loadMoreRequested(bool nsfw)  // Сигнал для подгрузки новых изображений
     
-    // Background with subtle gradient
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
@@ -104,7 +92,6 @@ Item {
         }
     }
     
-    // Keyboard navigation
     focus: true
     Keys.onLeftPressed: {
         if (userActionTracker) {
@@ -156,7 +143,6 @@ Item {
     }
     
     function navigatePrev() {
-        // Найти текущий индекс по imageId для правильной навигации
         var currentIdx = imageIndex
         if (imageId && imageModel) {
             var foundIdx = imageModel.indexOf(imageId)
@@ -169,14 +155,12 @@ Item {
         if (currentIdx > 0) {
             newIndex = currentIdx - 1
         } else {
-            // Бесконечный скроллинг - переход к последнему изображению
             newIndex = imageModel.count - 1
         }
         navigateImage(newIndex)
     }
     
     function navigateNext() {
-        // Найти текущий индекс по imageId для правильной навигации
         var currentIdx = imageIndex
         if (imageId && imageModel) {
             var foundIdx = imageModel.indexOf(imageId)
@@ -189,24 +173,18 @@ Item {
         if (currentIdx < imageModel.count - 1) {
             newIndex = currentIdx + 1
             
-            // Предзагрузка: если осталось 3 или меньше изображений до конца
             if (currentIdx + 1 >= imageModel.count - 3 && !apiManager.isLoading) {
                 var nsfwEnabled = settingsManager.nsfwEnabled || false
                 root.loadMoreRequested(nsfwEnabled)
             }
         } else {
-            // Бесконечный скроллинг - подгрузка новых изображений
-            // Используем настройки NSFW из settingsManager
             var nsfwEnabled = settingsManager.nsfwEnabled || false
             root.loadMoreRequested(nsfwEnabled)
-            // После загрузки новых изображений автоматически перейдем к следующему
-            // (это произойдет через Connections в Main.qml)
             return
         }
         navigateImage(newIndex)
     }
     
-    // Slideshow timer
     Timer {
         id: slideshowTimer
         interval: settingsManager.slideshowInterval * 1000
@@ -216,14 +194,11 @@ Item {
     }
     
     onImageIdChanged: {
-        // Обновить imageInfo при смене imageId
         _imageInfoUpdateCounter++
         
-        // Также обновить индекс если imageId изменился
         if (imageId && imageModel) {
             var foundIdx = imageModel.indexOf(imageId)
             if (foundIdx >= 0 && foundIdx !== imageIndex) {
-                // Обновить индекс если он не совпадает
                 Qt.callLater(function() {
                     if (root.imageId === imageId) {
                         root.imageIndex = foundIdx
@@ -238,7 +213,6 @@ Item {
             slideshowTimer.restart()
         }
         
-        // Сброс масштаба изображения при смене
         if (mainImage) {
             mainImage.scale = 1.0
         }
@@ -246,20 +220,16 @@ Item {
             animatedMainImage.scale = 1.0
         }
         
-        // Сброс позиции прокрутки
         if (flickable) {
             flickable.contentX = 0
             flickable.contentY = 0
         }
         
-        // Обновить imageInfo при смене индекса
         _imageInfoUpdateCounter++
         
-        // Проверить что индекс соответствует imageId
         if (imageId && imageModel && imageIndex >= 0) {
             var img = imageModel.getImage(imageIndex)
             if (img && img.id !== imageId) {
-                // Индекс не соответствует imageId - найти правильный индекс
                 var correctIdx = imageModel.indexOf(imageId)
                 if (correctIdx >= 0 && correctIdx !== imageIndex) {
                     Qt.callLater(function() {
@@ -272,12 +242,9 @@ Item {
         }
     }
     
-    // Оптимизированные Connections для обновления imageInfo
-    // Объединены в один блок для лучшей производительности
     Connections {
         target: imageModel
         function onDataChanged(topLeft, bottomRight, roles) {
-            // Проверить, относится ли изменение к текущему изображению
             if (root.imageIndex >= topLeft.row && root.imageIndex <= bottomRight.row) {
                 root._imageInfoUpdateCounter++
             }
@@ -302,7 +269,6 @@ Item {
         }
     }
     
-    // File dialog for saving
     FolderDialog {
         id: saveDialog
         title: qsTr("Select folder to save image")
@@ -311,7 +277,6 @@ Item {
             var ext = root.imageIsGif ? ".gif" : ".png"
             var filename = root.imageId + ext
             var fullPath = folder + "/" + filename
-            // Логировать сохранение изображения
             if (userActionTracker) {
                 userActionTracker.recordUserAction("Image saved to file", {
                     "imageId": root.imageId,
@@ -330,7 +295,6 @@ Item {
         anchors.fill: parent
         spacing: themeRef.spacingNone
         
-        // Modern header bar with glass effect
         Rectangle {
             id: headerBar
             Layout.fillWidth: true
@@ -339,7 +303,6 @@ Item {
             border.width: themeRef.borderWidthThin
             border.color: themeRef.glassBorder
             
-            // Subtle gradient overlay
             Rectangle {
                 anchors.fill: parent
                 gradient: Gradient {
@@ -351,7 +314,6 @@ Item {
                 opacity: themeRef.opacityLow
             }
             
-            // Bottom accent line
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -371,7 +333,6 @@ Item {
                 anchors.rightMargin: themeRef.pageMargin
                 spacing: themeRef.spacingMd
                 
-                // Close button with hover animation
                 Rectangle {
                     id: closeButton
                     Layout.preferredWidth: themeRef.buttonHeightMd
@@ -384,7 +345,6 @@ Item {
                     HoverHandler { id: closeHover }
                     TapHandler { 
                         onTapped: {
-                            // Логировать закрытие просмотрщика
                             if (userActionTracker) {
                                 userActionTracker.recordUserAction("Viewer closed", {
                                     "imageId": root.imageId,
@@ -424,7 +384,6 @@ Item {
                     opacity: themeRef.opacityMuted
                 }
                 
-                // Image source and tags
                 Column {
                     Layout.fillWidth: true
                     Layout.maximumWidth: parent.width
@@ -475,7 +434,6 @@ Item {
                     }
                 }
                 
-                // Image counter badge
                 Rectangle {
                     Layout.preferredWidth: counterRow.implicitWidth + themeRef.spacingMd
                     Layout.preferredHeight: themeRef.buttonHeightSm
@@ -513,11 +471,9 @@ Item {
                     opacity: themeRef.opacityMuted
                 }
                 
-                // Action buttons row
                 Row {
                     spacing: themeRef.spacingXs
                     
-                    // Favorite button
                     Rectangle {
                         id: favoriteButton
                         width: themeRef.buttonHeightMd
@@ -533,7 +489,6 @@ Item {
                             onTapped: {
                                 var isFavorite = root.imageIsFavorite
                                 favoriteManager.toggleFavorite(root.imageId)
-                                // Логировать изменение избранного
                                 if (userActionTracker) {
                                     userActionTracker.recordUserAction("Favorite toggled in viewer", {
                                         "imageId": root.imageId,
@@ -567,7 +522,6 @@ Item {
                         }
                     }
                     
-                    // Save button
                     Rectangle {
                         id: saveButton
                         width: themeRef.buttonHeightMd
@@ -580,7 +534,6 @@ Item {
                         HoverHandler { id: downloadViewHover }
                         TapHandler { 
                             onTapped: {
-                                // Логировать попытку сохранения
                                 if (userActionTracker) {
                                     userActionTracker.recordUserAction("Save image dialog opened", {
                                         "imageId": root.imageId,
@@ -616,7 +569,6 @@ Item {
                         }
                     }
                     
-                    // Open in browser button
                     Rectangle {
                         id: openButton
                         width: themeRef.buttonHeightMd
@@ -630,7 +582,6 @@ Item {
                         TapHandler { 
                             onTapped: {
                                 if (root.imageUrl) {
-                                    // Логировать открытие в браузере
                                     if (userActionTracker) {
                                         userActionTracker.recordUserAction("Image opened in browser", {
                                             "imageId": root.imageId,
@@ -667,7 +618,6 @@ Item {
                         }
                     }
                     
-                    // Slideshow button
                     Rectangle {
                         id: slideshowButton
                         width: themeRef.buttonHeightMd
@@ -714,18 +664,15 @@ Item {
             }
         }
         
-        // Main content area
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: themeRef.spacingNone
             
-            // Image viewer area
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 
-                // Navigation areas with smooth animations
                 Rectangle {
                     id: prevNavArea
                     anchors.left: parent.left
@@ -824,7 +771,6 @@ Item {
                     }
                 }
             
-                // Main image container with smooth transitions
                 Flickable {
                     id: flickable
                     anchors.fill: parent
@@ -841,7 +787,6 @@ Item {
                         property bool isGif: root.imageIsGif
                         property Item currentImage: isGif ? animatedMainImage : mainImage
                         
-                        // Static Image
                         Image {
                             id: mainImage
                             anchors.centerIn: parent
@@ -894,7 +839,6 @@ Item {
                             }
                         }
                         
-                        // Animated GIF
                         AnimatedImage {
                             id: animatedMainImage
                             anchors.centerIn: parent
@@ -977,7 +921,6 @@ Item {
                     }
                 }
                 
-                // Status indicators at bottom with glass effect
                 Row {
                     anchors.bottom: parent.bottom
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -985,7 +928,6 @@ Item {
                     spacing: themeRef.spacingMd
                     z: themeRef.zSticky
                     
-                    // GIF Play/Pause indicator
                     Rectangle {
                         width: playPauseRow.width + themeRef.spacingLg
                         height: themeRef.inputHeightSm
@@ -1030,7 +972,6 @@ Item {
                         }
                     }
                     
-                    // Slideshow indicator
                     Rectangle {
                         width: slideshowRow.width + themeRef.spacingLg
                         height: themeRef.inputHeightSm
@@ -1071,7 +1012,6 @@ Item {
                     }
                 }
                 
-                // Loading indicator
                 LoadingIndicator {
                     anchors.centerIn: parent
                     size: themeRef.iconXxl
@@ -1082,7 +1022,6 @@ Item {
                     themeRef: root.themeRef
                 }
                 
-                // Error state
                 Column {
                     anchors.centerIn: parent
                     spacing: themeRef.spacingMd
@@ -1115,7 +1054,6 @@ Item {
                 }
             }
             
-            // Info panel separator with gradient
             Rectangle {
                 Layout.preferredWidth: themeRef.separatorWidth
                 Layout.fillHeight: true
@@ -1128,7 +1066,6 @@ Item {
                 opacity: themeRef.opacityMuted
             }
             
-            // Modern info panel with glass effect
             Rectangle {
                 Layout.preferredWidth: themeRef.viewerInfoPanelWidth
                 Layout.maximumWidth: parent.width * 0.4
@@ -1169,7 +1106,6 @@ Item {
                         width: parent.width
                         spacing: themeRef.spacingXl
                         
-                        // Title section
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingSm
@@ -1194,7 +1130,6 @@ Item {
                             }
                         }
                         
-                        // Separator
                         Rectangle {
                             Layout.fillWidth: true
                             height: themeRef.separatorWidth
@@ -1207,7 +1142,6 @@ Item {
                             opacity: themeRef.opacityDisabled
                         }
                         
-                        // Basic info section with cards
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingMd
@@ -1252,7 +1186,6 @@ Item {
                             }
                         }
                         
-                        // Status section with animated badges
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingMd
@@ -1269,7 +1202,6 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: themeRef.spacingSm
                                 
-                                // Cached status badge
                                 StatusBadge {
                                     text: root.imageIsCached ? qsTr("Cached") : qsTr("Not cached")
                                     color: root.imageIsCached ? themeRef.success : themeRef.warning
@@ -1277,7 +1209,6 @@ Item {
                                     themeRef: root.themeRef
                                 }
                                 
-                                // Favorite badge
                                 StatusBadge {
                                     visible: root.imageIsFavorite
                                     text: qsTr("Favorite")
@@ -1287,7 +1218,6 @@ Item {
                                     themeRef: root.themeRef
                                 }
                                 
-                                // NSFW badge
                                 StatusBadge {
                                     visible: root.imageIsNsfw
                                     text: "18+"
@@ -1296,7 +1226,6 @@ Item {
                                     themeRef: root.themeRef
                                 }
                                 
-                                // GIF badge
                                 StatusBadge {
                                     visible: root.imageIsGif
                                     text: "GIF"
@@ -1307,7 +1236,6 @@ Item {
                             }
                         }
                         
-                        // Tags section
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingXs
@@ -1359,7 +1287,6 @@ Item {
                             }
                         }
                         
-                        // Timestamp section
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingXs
@@ -1398,7 +1325,6 @@ Item {
                             }
                         }
                         
-                        // URL section with copy button
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: themeRef.spacingXs
@@ -1417,7 +1343,6 @@ Item {
                                 
                                 Item { Layout.fillWidth: true }
                                 
-                                // Copy URL button
                                 Rectangle {
                                     Layout.preferredWidth: themeRef.buttonIconSizeXs
                                     Layout.preferredHeight: themeRef.buttonIconSizeXs
@@ -1491,7 +1416,6 @@ Item {
         }
     }
     
-    // Info card component with glass effect
     component InfoCard: Rectangle {
         id: infoCard
         Layout.preferredHeight: infoCardContent.implicitHeight + themeRef.spacingMd * 2
@@ -1533,7 +1457,6 @@ Item {
         }
     }
     
-    // Status badge component with animations
     component StatusBadge: Rectangle {
         id: statusBadge
         height: themeRef.buttonHeightXxs

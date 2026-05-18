@@ -19,7 +19,6 @@ HistoryManager::HistoryManager(QObject *parent)
 {
     loadHistory();
     
-    // Настроить таймер для отложенного сохранения метаданных
     m_saveMetaTimer->setSingleShot(true);
     m_saveMetaTimer->setInterval(Constants::HISTORY_SAVE_META_INTERVAL_MS);
     connect(m_saveMetaTimer, &QTimer::timeout, this, &HistoryManager::saveHistoryMeta);
@@ -28,7 +27,7 @@ HistoryManager::HistoryManager(QObject *parent)
 void HistoryManager::setLockManager(LockManager *lockManager)
 {
     m_lockManager = lockManager;
-    m_cachedMutex = nullptr;  // Сбросить кэш при изменении
+    m_cachedMutex = nullptr;
 }
 
 void HistoryManager::setResourceManager(ResourceManager *resourceManager)
@@ -64,18 +63,14 @@ void HistoryManager::addToHistory(const QString &imageId)
         return;
     }
     
-    // Защита от повторных вызовов - проверяем, не находится ли изображение уже в начале списка
     // Это предотвращает бесконечную рекурсию при множественных вызовах
     {
         QMutexLocker locker(getMutex());
         if (!m_history.isEmpty() && m_history.first() == imageId) {
-            // Изображение уже в начале - не нужно ничего делать
             return;
         }
     }
     
-    // Убедиться что изображение есть в ImageManager
-    // Если нет - попробовать загрузить из метаданных истории
     if (m_imageManager) {
         const ImageInfo *existingInfo = m_imageManager->getImageInfoById(imageId);
         if (!existingInfo) {
@@ -90,7 +85,6 @@ void HistoryManager::addToHistory(const QString &imageId)
                 if (parseError.error == QJsonParseError::NoError && doc.isArray()) {
                     QJsonArray array = doc.array();
                     
-                    // Найти изображение в метаданных
                     for (const QJsonValue &value : array) {
                         if (!value.isObject()) {
                             continue;
@@ -98,14 +92,12 @@ void HistoryManager::addToHistory(const QString &imageId)
                         
                         QJsonObject obj = value.toObject();
                         if (obj["id"].toString() == imageId) {
-                            // Создать ImageInfo из метаданных
                             ImageInfo info;
                             info.id = imageId;
                             info.url = obj["url"].toString();
                             info.sourceApi = obj["sourceApi"].toString();
                             info.tag = obj["tag"].toString();
                             
-                            // Загрузить tags из JSON массива
                             if (obj.contains("tags") && obj["tags"].isArray()) {
                                 QJsonArray tagsArray = obj["tags"].toArray();
                                 for (const QJsonValue &tagValue : tagsArray) {
@@ -121,7 +113,6 @@ void HistoryManager::addToHistory(const QString &imageId)
                             info.height = obj["height"].toInt();
                             info.timestamp = obj["timestamp"].toVariant().toLongLong();
                             
-                            // Добавить изображение в ImageManager
                             m_imageManager->addImage(info);
                             LOG_DEBUG(Logger::CATEGORY_GENERAL, 
                                 QString("Restored image %1 from history metadata").arg(imageId));
@@ -132,7 +123,6 @@ void HistoryManager::addToHistory(const QString &imageId)
             }
         }
         
-        // Обновить timestamp изображения в ImageManager
         m_imageManager->updateImageTimestamp(imageId);
     }
     
@@ -140,24 +130,19 @@ void HistoryManager::addToHistory(const QString &imageId)
     
     // Проверить, не находится ли изображение уже в начале списка
     if (!m_history.isEmpty() && m_history.first() == imageId) {
-        // Изображение уже в начале - не нужно ничего делать
         locker.unlock();
         return;
     }
     
-    // Remove if already exists (to move to front)
     m_history.removeAll(imageId);
     
-    // Add to front
     m_history.prepend(imageId);
     
-    // Limit history size
     while (m_history.size() > Constants::MAX_HISTORY_SIZE) {
         m_history.removeLast();
     }
     locker.unlock();
     
-    // Логирование операции
     LOG_DEBUG(Logger::CATEGORY_GENERAL, 
         QString("Image added to history: %1 (history size: %2)").arg(imageId).arg(m_history.size()));
     
@@ -188,11 +173,9 @@ void HistoryManager::clearHistory()
     m_history.clear();
     locker.unlock();
     
-    // Логирование операции
     LOG_INFO(Logger::CATEGORY_GENERAL, 
         QString("History cleared: %1 items removed").arg(count));
     
-    // Сохранить в фоновом потоке
     if (m_resourceManager) {
         m_resourceManager->runInBackground([]() {
             QSettings settings;
@@ -245,7 +228,6 @@ void HistoryManager::loadHistoryMeta()
         return;  // Нет сохраненных метаданных
     }
     
-    // Распарсить JSON с метаданными
     QJsonParseError parseError;
     QJsonDocument doc = QJsonDocument::fromJson(metaData, &parseError);
     
@@ -263,7 +245,6 @@ void HistoryManager::loadHistoryMeta()
     QJsonArray array = doc.array();
     int loadedCount = 0;
     
-    // Добавить изображения из метаданных в ImageManager
     for (const QJsonValue &value : array) {
         if (!value.isObject()) {
             continue;
@@ -277,19 +258,16 @@ void HistoryManager::loadHistoryMeta()
             continue;
         }
         
-        // Если изображение уже есть в ImageManager, пропустить
         if (m_imageManager->getImageInfoById(imageId)) {
             continue;
         }
         
-        // Создать ImageInfo из метаданных
         ImageInfo info;
         info.id = imageId;
         info.url = obj["url"].toString();
         info.sourceApi = obj["sourceApi"].toString();
         info.tag = obj["tag"].toString();
         
-        // Загрузить tags из JSON массива
         if (obj.contains("tags") && obj["tags"].isArray()) {
             QJsonArray tagsArray = obj["tags"].toArray();
             for (const QJsonValue &tagValue : tagsArray) {
@@ -305,7 +283,6 @@ void HistoryManager::loadHistoryMeta()
         info.height = obj["height"].toInt();
         info.timestamp = obj["timestamp"].toVariant().toLongLong();
         
-        // Добавить изображение в ImageManager
         m_imageManager->addImage(info);
         loadedCount++;
     }
@@ -322,7 +299,6 @@ void HistoryManager::saveHistoryMeta()
         return;
     }
     
-    // Получить список ID истории
     QStringList historyIds;
     {
         QMutexLocker locker(getMutex());
@@ -330,7 +306,6 @@ void HistoryManager::saveHistoryMeta()
     }
     
     if (historyIds.isEmpty()) {
-        // Очистить метаданные, если история пуста
         if (m_resourceManager) {
             m_resourceManager->runInBackground([]() {
                 QSettings settings;
@@ -343,12 +318,10 @@ void HistoryManager::saveHistoryMeta()
         return;
     }
     
-    // Оптимизация: сериализовать данные ДО передачи в фоновый поток
     // Это позволяет избежать копирования всех ImageInfo в лямбду
     QJsonArray array;
     
     for (const QString &id : historyIds) {
-        // Получить ImageInfo по ID напрямую (без копирования всего списка)
         const ImageInfo *img = m_imageManager->getImageInfoById(id);
         if (img) {
             QJsonObject obj;
@@ -366,10 +339,8 @@ void HistoryManager::saveHistoryMeta()
         }
     }
     
-    // Передаём только сериализованную строку, а не копии ImageInfo
     QByteArray serializedData = QJsonDocument(array).toJson(QJsonDocument::Compact);
     
-    // Сохранить в фоновом потоке (передаём только QByteArray ~несколько КБ вместо ~сотен КБ)
     if (m_resourceManager) {
         m_resourceManager->runInBackground([serializedData]() {
             QSettings settings;

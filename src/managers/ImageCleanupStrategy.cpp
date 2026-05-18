@@ -35,7 +35,6 @@ bool ImageCleanupStrategy::shouldRemoveImage(const ImageInfo &img,
         return false;
     }
     
-    // Проверить возраст изображения, если требуется
     if (checkAge && maxAge > 0 && currentTime > 0) {
         if (currentTime - img.timestamp <= maxAge) {
             return false;  // Слишком новое для удаления
@@ -58,7 +57,6 @@ QList<int> ImageCleanupStrategy::findImagesToRemove(const QList<ImageInfo> &imag
     int checked = 0;
     int checkLimit = (maxCheck > 0) ? maxCheck : images.size();
     
-    // Сначала пытаемся удалить изображения, которые не важны
     for (int i = 0; i < images.size() && indicesToRemove.size() < removeCount && checked < checkLimit; ++i) {
         const ImageInfo &img = images.at(i);
         ++checked;
@@ -70,7 +68,6 @@ QList<int> ImageCleanupStrategy::findImagesToRemove(const QList<ImageInfo> &imag
         }
     }
     
-    // Если не набрали достаточно и не проверяем возраст, удаляем самые старые (первые в списке)
     if (!checkAge && indicesToRemove.size() < removeCount) {
         for (int i = 0; i < images.size() && indicesToRemove.size() < removeCount; ++i) {
             if (!indicesToRemoveSet.contains(i)) {

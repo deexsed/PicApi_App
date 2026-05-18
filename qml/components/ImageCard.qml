@@ -19,13 +19,11 @@ Item {
     property int imageIndex: 0
     property bool isVisible: true  // Видимость элемента в GridView (устанавливается из делегата)
     
-    // Should we blur this image?
     readonly property bool shouldBlur: isNsfw && !showNsfw
     
     signal clicked()
     signal favoriteClicked()
     
-    // Image states
     readonly property bool imageReady: root.isGif && settingsManager.autoplayGif ? 
                               animatedImage.status === AnimatedImage.Ready : 
                               staticImage.status === Image.Ready
@@ -36,10 +34,8 @@ Item {
                               animatedImage.status === AnimatedImage.Error : 
                               staticImage.status === Image.Error
     
-    // Track hover state for entire card
     property bool isHovered: cardHoverHandler.hovered
     
-    // Outer card frame with border
     Rectangle {
         id: cardFrame
         anchors.fill: parent
@@ -47,7 +43,6 @@ Item {
         radius: themeRef.radiusLg
         color: themeRef.backgroundCard
         
-        // Border - always visible, thicker on hover
         border.width: root.isHovered ? themeRef.borderWidthNormal : themeRef.borderWidthThin
         border.color: {
             if (root.isHovered) return themeRef.accent
@@ -58,13 +53,11 @@ Item {
         Behavior on border.width { NumberAnimation { duration: themeRef.animFast } }
         Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
         
-        // Scale on hover
         scale: root.isHovered ? themeRef.scaleHoverStrong : 1.0
         Behavior on scale {
             NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic }
         }
     
-        // Shadow on hover - более мягкая тень
         layer.enabled: root.isHovered
         layer.effect: MultiEffect {
             shadowEnabled: true
@@ -75,12 +68,10 @@ Item {
             shadowHorizontalOffset: themeRef.shadowOffsetX
         }
     
-        // Hover handler for entire card (doesn't block clicks)
     HoverHandler {
             id: cardHoverHandler
         }
         
-        // Click area for opening image (covers entire card, behind UI elements)
         MouseArea {
             id: cardClickArea
             anchors.fill: parent
@@ -88,16 +79,13 @@ Item {
             onClicked: root.clicked()
     }
     
-        // Inner content area (clipped to rounded corners, inside border)
         Item {
             id: contentArea
             anchors.fill: parent
             
-            // Динамический отступ по ширине border
             property real borderInset: Math.max(cardFrame.border.width, themeRef.borderWidthNormal)
             anchors.margins: borderInset
             
-            // Clip mask for rounded corners - более сильное скругление
             layer.enabled: true
             layer.effect: MultiEffect {
                 maskEnabled: true
@@ -112,27 +100,18 @@ Item {
                 }
             }
             
-            // Static Image
     Image {
         id: staticImage
         anchors.fill: parent
-                // Используем кэшированный провайдер для оптимизации
-                // Если изображение в кэше, используем image://cached/ для загрузки из кэша
-                // Если кэш недоступен или загрузка из кэша не удалась, используем оригинальный URL
                 source: {
                     if (root.isGif && settingsManager.autoplayGif) {
                         return ""
                     }
-                    // Приоритет: временный кэш БД -> оригинальный URL
-                    // Проверяем временный кэш БД (для быстрой загрузки при возврате)
                     if (root.imageId && imageManager) {
-                        // Проверяем временный кэш через isImageCached (который включает временный)
                         if (imageManager.isImageCached(root.imageId)) {
                             return "image://cached/" + root.imageId
                         }
                     }
-                    // Если нет в кэше - используем оригинальный URL
-                    // Загрузка во временный кэш запускается параллельно через markImageVisible
                     return root.imageUrl
                 }
         fillMode: Image.PreserveAspectCrop
@@ -140,22 +119,18 @@ Item {
         cache: false  // Отключен для экономии памяти - используем свой кэш через ImageProvider
         visible: !root.isGif || !settingsManager.autoplayGif
                 
-                // High quality interpolation
                 smooth: true
                 mipmap: true
         
         opacity: status === Image.Ready ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
                 
-                // Если загрузка из кэша не удалась, переключиться на оригинальный URL
                 onStatusChanged: {
                     if (status === Image.Error && source.toString().startsWith("image://cached/")) {
-                        // Если загрузка из кэша не удалась, используем оригинальный URL
                         source = root.imageUrl
                     }
                 }
         
-        // NSFW blur effect
         layer.enabled: root.shouldBlur
         layer.effect: MultiEffect {
             blurEnabled: true
@@ -165,11 +140,9 @@ Item {
         }
     }
     
-    // Animated GIF
     AnimatedImage {
         id: animatedImage
         anchors.fill: parent
-        // Для GIF используем локальный путь из временного кэша, если есть, иначе оригинальный URL
         // AnimatedImage не поддерживает image:// провайдеры, но поддерживает локальные файлы
         property string _cachedLocalPath: ""
         
@@ -181,10 +154,8 @@ Item {
                 return
             }
             
-            // Получить локальный путь из временного кэша
             var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
             
-            // Определить целевой URL
             var targetUrl = ""
             if (localPath && localPath.length > 0) {
                 var cleanPath = localPath.replace(/\\/g, "/")
@@ -193,7 +164,6 @@ Item {
                 targetUrl = root.imageUrl
             }
             
-            // Обновить source только если он изменился или пустой
             if (animatedImage.source !== targetUrl) {
                 _cachedLocalPath = localPath || ""
                 animatedImage.source = targetUrl
@@ -208,7 +178,6 @@ Item {
             if (!root.isGif || !settingsManager.autoplayGif) {
                 return ""
             }
-            // Сначала пробуем локальный путь из временного кэша
             var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
             if (localPath && localPath.length > 0) {
                 var cleanPath = localPath.replace(/\\/g, "/")
@@ -217,15 +186,11 @@ Item {
                 }
                 return "file:///" + cleanPath
             }
-            // Если нет локального пути, используем оригинальный URL
             return root.imageUrl
         }
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: false  // Отключен для экономии памяти - используем свой кэш
-        // Пауза когда карточка не видна или изображение не готово
-        // Оптимизация: останавливаем GIF при выходе за пределы видимости
-        // Используем root.isVisible (из делегата) вместо root.visible для точного определения видимости в GridView
         playing: {
             if (!root.isGif || !settingsManager.autoplayGif) {
                 return false
@@ -236,49 +201,38 @@ Item {
             if (status !== AnimatedImage.Ready) {
                 return false
             }
-            // Всегда возвращать true для видимых готовых GIF (AnimatedImage сам управляет зацикливанием)
             return true
         }
         visible: root.isGif && settingsManager.autoplayGif
                 
-        // High quality interpolation
         smooth: true
         
         opacity: status === AnimatedImage.Ready ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
         
-        // Обработка изменения статуса для корректного воспроизведения и зацикливания
         onStatusChanged: {
             if (status === AnimatedImage.Ready) {
-                // Когда GIF готов и видим, принудительно запустить воспроизведение
                 if (root.isGif && settingsManager.autoplayGif && root.isVisible && root.visible) {
-                    // Используем Qt.callLater для гарантии что все bindings обновятся
                     Qt.callLater(function() {
                         if (animatedImage.status === AnimatedImage.Ready && 
                             root.isGif && settingsManager.autoplayGif && 
                             root.isVisible && root.visible) {
-                            // Принудительно установить playing = true для гарантии воспроизведения
                             animatedImage.playing = true
                         }
                     })
                 }
             } else if (status === AnimatedImage.Error) {
-                // При ошибке попробовать обновить source
                 Qt.callLater(function() {
                     animatedImage.updateSource()
                 })
             } else if (status === AnimatedImage.Loading) {
-                // При начале загрузки убедиться что playing = false
                 if (playing) {
                     animatedImage.playing = false
                 }
             }
         }
         
-        // Отслеживать завершение анимации для принудительного перезапуска (если нужно)
-        // AnimatedImage должен автоматически зацикливать, но на всякий случай
         onFrameChanged: {
-            // Если анимация дошла до конца и остановилась, перезапустить
             if (frameCount > 0 && currentFrame === frameCount - 1 && !playing && root.isVisible && root.visible) {
                 Qt.callLater(function() {
                     if (animatedImage.status === AnimatedImage.Ready && 
@@ -290,18 +244,15 @@ Item {
             }
         }
         
-        // Обновить source когда файл будет готов (для GIF и статичных изображений)
         Connections {
             target: imageManager
             function onImageCached(imageId) {
                 if (imageId === root.imageId) {
                     if (root.isGif && settingsManager.autoplayGif) {
-                        // Для GIF - обновить source для пересоздания файла из кэша
                         Qt.callLater(function() {
                             animatedImage.updateSource()
                         })
                     } else {
-                        // Для статичных изображений - переключиться на кэш
                         if (staticImage.source.toString() !== ("image://cached/" + root.imageId)) {
                             staticImage.source = "image://cached/" + root.imageId
                         }
@@ -310,7 +261,6 @@ Item {
             }
         }
         
-        // Обновить source при изменении видимости (для пересоздания файла при возврате)
         onVisibleChanged: {
             if (visible && root.isGif && settingsManager.autoplayGif) {
                 Qt.callLater(function() {
@@ -319,16 +269,13 @@ Item {
             }
         }
         
-        // Обновить source при изменении isVisible (видимость в GridView)
         Connections {
             target: root
             function onIsVisibleChanged() {
                 if (root.isGif && settingsManager.autoplayGif) {
                     if (root.isVisible) {
-                        // Элемент стал видимым - обновить source для корректного воспроизведения
                         Qt.callLater(function() {
                             animatedImage.updateSource()
-                            // Принудительно запустить воспроизведение когда элемент стал видимым
                             if (animatedImage.status === AnimatedImage.Ready && 
                                 root.isVisible && root.visible &&
                                 root.isGif && settingsManager.autoplayGif) {
@@ -336,7 +283,6 @@ Item {
                             }
                         })
                     } else {
-                        // Элемент стал невидимым - остановить воспроизведение
                         if (animatedImage.playing) {
                             animatedImage.playing = false
                         }
@@ -345,7 +291,6 @@ Item {
             }
         }
         
-        // Обновить source при изменении imageId (при прокрутке и возврате)
         Connections {
             target: root
             function onImageIdChanged() {
@@ -358,7 +303,6 @@ Item {
             }
         }
         
-        // NSFW blur effect
         layer.enabled: root.shouldBlur
         layer.effect: MultiEffect {
             blurEnabled: true
@@ -368,7 +312,6 @@ Item {
         }
     }
     
-            // Loading state with modern progress indicator
             ImageLoadingOverlay {
                 anchors.fill: parent
                 themeRef: root.themeRef
@@ -381,7 +324,6 @@ Item {
                 }
             }
             
-            // Error state
     Rectangle {
         anchors.fill: parent
                 color: themeRef.surface
@@ -408,7 +350,6 @@ Item {
         }
     }
     
-            // Bottom gradient overlay - улучшенный градиент
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -424,7 +365,6 @@ Item {
                 }
             }
             
-            // Top gradient (on hover) - более мягкий
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -443,9 +383,7 @@ Item {
             }
         }
         
-        // === UI OVERLAY ELEMENTS (on top of content) ===
         
-        // Source badge (top-left, on hover)
         Rectangle {
             anchors.top: parent.top
             anchors.left: parent.left
@@ -472,8 +410,6 @@ Item {
             }
         }
         
-        // GIF badge (top-right corner) - всегда видим для GIF, белый текст
-        // При наведении сдвигается влево, чтобы не загораживать кнопку избранного
         Rectangle {
             id: gifBadge
             anchors.top: parent.top
@@ -485,15 +421,12 @@ Item {
             visible: root.isGif
             z: 5  // Выше контента, но ниже favButton
             
-            // Темный фон с градиентом для лучшей читаемости белого текста
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0.0; color: themeRef.badgeBackgroundDark }
                 GradientStop { position: 1.0; color: themeRef.badgeBackgroundDarker }
             }
             
-            // При наведении съезжает влево (правее), чтобы не перекрывать кнопку избранного
-            // Сдвигаем на ширину favButton + отступы, когда favButton видим
             anchors.rightMargin: {
                 if (root.isHovered && favButton.visible) {
                     return favButton.width + themeRef.spacingSm + themeRef.spacingXs
@@ -512,7 +445,6 @@ Item {
             }
         }
         
-        // NSFW badge (top-right area, слева от GIF или Favorite) - always visible for NSFW
         Rectangle {
             id: nsfwBadge
             anchors.top: parent.top
@@ -540,7 +472,6 @@ Item {
             }
         }
         
-        // Favorite button (top-right) - visible on hover or if favorited
         Rectangle {
             id: favButton
             anchors.top: parent.top
@@ -587,7 +518,6 @@ Item {
             }
         }
         
-        // Tags (bottom) - улучшенный дизайн
         Flow {
             anchors.bottom: parent.bottom
             anchors.left: parent.left

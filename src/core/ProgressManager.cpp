@@ -36,7 +36,6 @@ void ProgressManager::startOperation(const QString &operationId, const QString &
     
     m_operations[operationId] = info;
     
-    // Если это первая активная операция, сделать её текущей
     if (m_currentOperationId.isEmpty()) {
         m_currentOperationId = operationId;
         m_currentProgress = 0.0;
@@ -73,19 +72,15 @@ void ProgressManager::updateProgress(const QString &operationId, int currentStep
     OperationInfo &info = m_operations[operationId];
     info.currentStep = currentStep;
     
-    // Вычислить прогресс в процентах
     if (info.totalSteps > 0) {
         info.progressPercent = (static_cast<double>(currentStep) / static_cast<double>(info.totalSteps)) * 100.0;
         info.progressPercent = qBound(0.0, info.progressPercent, 100.0);
-    } else {
-        // Неопределенный прогресс - не обновляем процент
     }
     
     if (!statusText.isEmpty()) {
         info.statusText = statusText;
     }
     
-    // Если это текущая операция, обновить публичные свойства
     if (operationId == m_currentOperationId) {
         m_currentProgress = info.progressPercent;
         m_statusText = info.statusText;
@@ -114,7 +109,6 @@ void ProgressManager::updateProgressPercent(const QString &operationId, double p
         info.statusText = statusText;
     }
     
-    // Если это текущая операция, обновить публичные свойства
     if (operationId == m_currentOperationId) {
         m_currentProgress = info.progressPercent;
         m_statusText = info.statusText;
@@ -139,11 +133,9 @@ void ProgressManager::finishOperation(const QString &operationId, bool success, 
     OperationInfo &info = m_operations[operationId];
     info.isActive = false;
     
-    // Если это текущая операция, завершить её
     bool wasCurrent = (operationId == m_currentOperationId);
     
     if (wasCurrent) {
-        // Завершить текущую операцию
         info.progressPercent = success ? 100.0 : 0.0;
         m_currentProgress = info.progressPercent;
         if (!message.isEmpty()) {
@@ -158,7 +150,6 @@ void ProgressManager::finishOperation(const QString &operationId, bool success, 
         emit statusTextChanged();
         emit operationFinished(operationId, success, message);
         
-        // Найти следующую активную операцию
         locker.relock();
         updateCurrentOperation();
         locker.unlock();
@@ -170,7 +161,7 @@ void ProgressManager::finishOperation(const QString &operationId, bool success, 
         emit operationFinished(operationId, success, message);
     }
     
-    // Удалить операцию из списка через небольшую задержку (чтобы UI успел обновиться)
+    // Задержка, чтобы UI успел отобразить завершение
     QTimer::singleShot(1000, this, [this, operationId]() {
         QMutexLocker locker(getMutex());
         m_operations.remove(operationId);
@@ -224,7 +215,6 @@ QMutex* ProgressManager::getMutex() const
 
 void ProgressManager::updateCurrentOperation()
 {
-    // Найти первую активную операцию
     QString nextOperationId;
     for (auto it = m_operations.begin(); it != m_operations.end(); ++it) {
         if (it.value().isActive) {
@@ -237,22 +227,18 @@ void ProgressManager::updateCurrentOperation()
         m_currentOperationId = nextOperationId;
         
         if (m_currentOperationId.isEmpty()) {
-            // Нет активных операций
             m_currentProgress = 0.0;
             m_isActive = false;
             m_statusText = QString();
         } else {
-            // Обновить данные текущей операции
             const OperationInfo &info = m_operations[m_currentOperationId];
             m_currentProgress = info.progressPercent;
             m_isActive = true;
             m_statusText = info.statusText;
         }
     } else if (m_currentOperationId.isEmpty()) {
-        // Нет активных операций
         m_currentProgress = 0.0;
         m_isActive = false;
         m_statusText = QString();
     }
 }
-

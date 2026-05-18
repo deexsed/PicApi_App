@@ -91,7 +91,7 @@ void ApiManager::cancelAllRequests()
         it.key()->abort();
     }
     m_pendingRequests.clear();
-    m_requestQueue.clear();  // Очистить очередь запросов
+    m_requestQueue.clear();
     m_activeRequests = 0;
     setIsLoading(false);
 }
@@ -124,7 +124,6 @@ QVariantList ApiManager::getAvailableProviders() const
 
 QStringList ApiManager::getCategories(const QString &apiId) const
 {
-    // Сначала проверяем кастомные теги (загруженные с API)
     QSettings settings;
     QString key = QString("api/%1/customTags").arg(apiId);
     if (settings.contains(key)) {
@@ -176,7 +175,6 @@ void ApiManager::fetchTags(const QString &apiId)
         return;
     }
     
-    // Выполнить запрос тегов сразу
     executeTagsRequest(apiId);
 }
 
@@ -310,7 +308,6 @@ QVariantMap ApiManager::getProviderInfo(const QString &apiId) const
 
 void ApiManager::fetchFromProvider(const QString &apiId, const QString &category, bool nsfw)
 {
-    // Если достигнут лимит параллельных запросов, добавить в очередь
     if (m_activeRequests >= Constants::MAX_CONCURRENT_REQUESTS) {
         QueuedRequest queued;
         queued.apiId = apiId;
@@ -398,8 +395,6 @@ void ApiManager::executeRequest(const QString &apiId, const QString &category, b
     // Фильтруем категории
     QStringList availableCategories = provider->categories;
     
-    // Если список пуст - все включены
-    // Если содержит "__none__" - используем все (нет выбора = все)
     if (!enabledCategories.isEmpty() && !enabledCategories.contains("__none__")) {
         availableCategories.clear();
         for (const QString &cat : provider->categories) {
@@ -407,13 +402,11 @@ void ApiManager::executeRequest(const QString &apiId, const QString &category, b
                 availableCategories.append(cat);
             }
         }
-        // Если после фильтрации нет категорий - используем все
         if (availableCategories.isEmpty()) {
             availableCategories = provider->categories;
         }
     }
     
-    // Если категория не указана и endpoint требует категорию - выбираем случайную из включенных
     QString actualCategory = category;
     if (actualCategory.isEmpty() && !availableCategories.isEmpty()) {
         // Проверяем, требует ли endpoint категорию
@@ -457,7 +450,6 @@ void ApiManager::processRequestQueue()
     }
     m_processingQueue = true;
     
-    // Обработать очередь запросов, пока есть место и запросы в очереди
     // Ограничиваем количество обрабатываемых запросов за один вызов, чтобы не блокировать поток
     int processed = 0;
     // Используем константу из Constants.h
@@ -474,12 +466,10 @@ void ApiManager::processRequestQueue()
     
     m_processingQueue = false;
     
-    // Если очередь пуста и нет активных запросов, сбросить флаг загрузки
     if (m_activeRequests == 0 && m_requestQueue.isEmpty()) {
         setIsLoading(false);
     }
     
-    // Если в очереди еще есть запросы, запланировать следующую обработку через QTimer::singleShot
     // Это предотвратит блокировку потока и рекурсивные вызовы
     if (!m_requestQueue.isEmpty() && m_activeRequests < Constants::MAX_CONCURRENT_REQUESTS) {
         QTimer::singleShot(Constants::API_DEFERRED_EXECUTION_MS, this, [this]() {
@@ -514,7 +504,6 @@ void ApiManager::executeTagsRequest(const QString &apiId)
         return;
     }
     
-    // Выполнить запрос тегов
     QUrl url(provider->baseUrl + provider->tagsEndpoint);
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader, "PicAPI/1.0");
@@ -545,7 +534,6 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
         return;
     }
     
-    // Сохранить данные и ошибку до deleteLater (критично для безопасности)
     QNetworkReply::NetworkError error = reply->error();
     QString errorString = reply->errorString();
     QByteArray data = reply->readAll();
@@ -615,7 +603,6 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
                 });
             });
         } else {
-            // Fallback на синхронный парсинг
             QJsonParseError parseError;
             QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
             
@@ -740,7 +727,6 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
             });
         });
     } else {
-        // Fallback на синхронный парсинг (если ResourceManager не установлен)
         QJsonParseError parseError;
         QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
         
@@ -989,7 +975,6 @@ bool ApiManager::isValidImageUrl(const QString &url)
         return true;
     }
     
-    // Если нет пути и нет query - вероятно невалидный URL для изображения
     return false;
 }
 

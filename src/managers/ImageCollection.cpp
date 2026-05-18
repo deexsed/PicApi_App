@@ -14,7 +14,7 @@ ImageCollection::ImageCollection(QObject *parent)
 void ImageCollection::setLockManager(LockManager *lockManager)
 {
     m_lockManager = lockManager;
-    m_cachedMutex = nullptr;  // Сбросить кэш при изменении
+    m_cachedMutex = nullptr;
 }
 
 QMutex* ImageCollection::getMutex() const
@@ -33,7 +33,6 @@ QMutex* ImageCollection::getMutex() const
 
 QString ImageCollection::calculateUrlHash(const QString &url) const
 {
-    // Оптимизация: toHex() возвращает ASCII, можно использовать fromLatin1 вместо fromUtf8
     QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256);
     return QString::fromLatin1(hash.toHex());
 }
@@ -42,15 +41,12 @@ bool ImageCollection::addImage(const ImageInfo &info)
 {
     QMutexLocker locker(getMutex());
     
-    // Вычислить хэш URL (всегда, без кэширования для экономии памяти)
     QString hashStr = calculateUrlHash(info.url);
     
-    // Проверить дубликаты
     if (m_urlHashes.contains(hashStr)) {
         return false;  // Дубликат
     }
     
-    // Добавить в коллекцию
     int newIndex = m_images.size();
     m_images.append(info);
     m_imageIndexMap[info.id] = newIndex;
@@ -79,12 +75,10 @@ bool ImageCollection::removeImage(const QString &imageId)
     const ImageInfo &img = m_images.at(index);
     QString hashStr = calculateUrlHash(img.url);
     
-    // Удалить из коллекции
     m_urlHashes.remove(hashStr);
     m_imageIndexMap.remove(imageId);
     m_images.removeAt(index);
     
-    // Обновить индексы для элементов после удаленного
     for (int i = index; i < m_images.size(); ++i) {
         m_imageIndexMap[m_images.at(i).id] = i;
     }
@@ -200,8 +194,6 @@ int ImageCollection::enforceMaxSize(int maxSize)
         return 0;  // Лимит не превышен
     }
     
-    // Сортируем по timestamp (старые изображения в начале)
-    // Создаем список индексов для сортировки
     QVector<int> indices(m_images.size());
     std::iota(indices.begin(), indices.end(), 0);
     
@@ -209,11 +201,9 @@ int ImageCollection::enforceMaxSize(int maxSize)
         return m_images[a].timestamp < m_images[b].timestamp;
     });
     
-    // Удаляем самые старые изображения
     int toRemove = m_images.size() - maxSize;
     int removed = 0;
     
-    // Собираем ID для удаления
     QStringList idsToRemove;
     for (int i = 0; i < toRemove && i < indices.size(); ++i) {
         int idx = indices[i];
@@ -224,7 +214,6 @@ int ImageCollection::enforceMaxSize(int maxSize)
     
     locker.unlock();
     
-    // Удаляем изображения (removeImage сам блокирует мьютекс)
     for (const QString &id : idsToRemove) {
         if (removeImage(id)) {
             m_lastRemovedIds.append(id);
