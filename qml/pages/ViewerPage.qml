@@ -11,52 +11,20 @@ Item {
     required property QtObject themeRef
     property string imageId: ""
     property int imageIndex: -1
-    
-    property var _cachedImageInfo: null
-    property int _imageInfoUpdateCounter: 0
-    
-    readonly property var imageInfo: {
-        var _id = imageId
-        var _idx = imageIndex
-        var _count = imageModel.count
-        var _counter = _imageInfoUpdateCounter
-        
-        if (_id.length > 0 && imageModel) {
-            var actualIndex = _idx
-            
-            if (_idx >= 0 && _idx < imageModel.count) {
-                var imgAtIdx = imageModel.getImage(_idx)
-                if (!imgAtIdx || imgAtIdx.id !== _id) {
-                    actualIndex = imageModel.indexOf(_id)
-                }
-            } else {
-                actualIndex = imageModel.indexOf(_id)
-            }
-            
-            if (actualIndex >= 0 && actualIndex < imageModel.count) {
-                var newInfo = imageModel.getImage(actualIndex)
-                if (newInfo && newInfo.id === _id) {
-                    if (newInfo !== _cachedImageInfo) {
-                        _cachedImageInfo = newInfo
-                    }
-                    return _cachedImageInfo
-                }
-            }
-            
-            if (imageManager) {
-                var infoFromManager = imageManager.getImageInfo(_id)
-                if (infoFromManager && infoFromManager.url) {
-                    if (infoFromManager !== _cachedImageInfo) {
-                        _cachedImageInfo = infoFromManager
-                    }
-                    return _cachedImageInfo
-                }
-            }
+    property var imageInfo: null
+
+    function updateImageInfo() {
+        if (!visible || !imageId) {
+            imageIndex = -1
+            imageInfo = null
+            return
         }
-        _cachedImageInfo = null
-        return null
+        imageIndex = imageModel.indexOf(imageId)
+        const info = imageIndex >= 0 ? imageModel.getImage(imageIndex)
+                                    : imageManager.getImageInfo(imageId)
+        imageInfo = info && info.url ? info : null
     }
-    
+
     readonly property bool hasImageInfo: imageInfo !== null
     readonly property var imageTags: {
         if (!hasImageInfo) return []
@@ -143,13 +111,7 @@ Item {
     }
     
     function navigatePrev() {
-        var currentIdx = imageIndex
-        if (imageId && imageModel) {
-            var foundIdx = imageModel.indexOf(imageId)
-            if (foundIdx >= 0) {
-                currentIdx = foundIdx
-            }
-        }
+        const currentIdx = imageIndex
         
         var newIndex
         if (currentIdx > 0) {
@@ -161,13 +123,7 @@ Item {
     }
     
     function navigateNext() {
-        var currentIdx = imageIndex
-        if (imageId && imageModel) {
-            var foundIdx = imageModel.indexOf(imageId)
-            if (foundIdx >= 0) {
-                currentIdx = foundIdx
-            }
-        }
+        const currentIdx = imageIndex
         
         var newIndex
         if (currentIdx < imageModel.count - 1) {
@@ -188,87 +144,58 @@ Item {
     Timer {
         id: slideshowTimer
         interval: settingsManager.slideshowInterval * 1000
-        running: settingsManager.slideshowEnabled && root.imageIndex >= 0
+        running: root.visible && settingsManager.slideshowEnabled && root.imageIndex >= 0
         repeat: true
         onTriggered: root.navigateNext()
     }
     
     onImageIdChanged: {
-        _imageInfoUpdateCounter++
-        
-        if (imageId && imageModel) {
-            var foundIdx = imageModel.indexOf(imageId)
-            if (foundIdx >= 0 && foundIdx !== imageIndex) {
-                Qt.callLater(function() {
-                    if (root.imageId === imageId) {
-                        root.imageIndex = foundIdx
-                    }
-                })
-            }
-        }
+        updateImageInfo()
+        resetView()
     }
-    
-    onImageIndexChanged: {
-        if (slideshowTimer.running) {
+
+    onVisibleChanged: updateImageInfo()
+    Component.onCompleted: updateImageInfo()
+
+    function resetView() {
+        if (slideshowTimer && slideshowTimer.running)
             slideshowTimer.restart()
-        }
-        
-        if (mainImage) {
-            mainImage.scale = 1.0
-        }
-        if (animatedMainImage) {
-            animatedMainImage.scale = 1.0
-        }
-        
+        if (mainImage) mainImage.scale = 1.0
+        if (animatedMainImage) animatedMainImage.scale = 1.0
         if (flickable) {
             flickable.contentX = 0
             flickable.contentY = 0
         }
-        
-        _imageInfoUpdateCounter++
-        
-        if (imageId && imageModel && imageIndex >= 0) {
-            var img = imageModel.getImage(imageIndex)
-            if (img && img.id !== imageId) {
-                var correctIdx = imageModel.indexOf(imageId)
-                if (correctIdx >= 0 && correctIdx !== imageIndex) {
-                    Qt.callLater(function() {
-                        if (root.imageId === imageId) {
-                            root.imageIndex = correctIdx
-                        }
-                    })
-                }
-            }
-        }
     }
-    
+
     Connections {
         target: imageModel
+
+        function onCountChanged() { root.updateImageInfo() }
+        function onModelReset() { root.updateImageInfo() }
         function onDataChanged(topLeft, bottomRight, roles) {
-            if (root.imageIndex >= topLeft.row && root.imageIndex <= bottomRight.row) {
-                root._imageInfoUpdateCounter++
-            }
+            if (root.imageIndex >= topLeft.row && root.imageIndex <= bottomRight.row)
+                root.updateImageInfo()
         }
     }
-    
+
+    Connections {
+        target: favoriteManager
+
+        function onFavoriteToggled(imageId, isFavorite) {
+            if (imageId === root.imageId && root.imageIndex < 0)
+                root.updateImageInfo()
+        }
+    }
+
     Connections {
         target: imageManager
         function onImageCached(imageId) {
-            if (imageId === root.imageId) {
-                root._imageInfoUpdateCounter++
-            }
+            if (imageId === root.imageId)
+                root.updateImageInfo()
         }
     }
-    
-    Connections {
-        target: favoriteManager
-        function onFavoriteToggled(imageId, isFavorite) {
-            if (imageId === root.imageId) {
-                root._imageInfoUpdateCounter++
-            }
-        }
-    }
-    
+
     FolderDialog {
         id: saveDialog
         title: qsTr("Select folder to save image")

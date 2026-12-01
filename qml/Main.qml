@@ -561,7 +561,6 @@ ApplicationWindow {
                     id: viewerPage
                     themeRef: theme
                     imageId: root.selectedImageId
-                    imageIndex: root.selectedImageIndex
                     onCloseRequested: root.closeViewer()
                     onNavigateImage: function(newIndex) {
                         if (newIndex >= 0 && newIndex < imageModel.count) {

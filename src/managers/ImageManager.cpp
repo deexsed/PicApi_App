@@ -387,6 +387,9 @@ QVariantMap ImageManager::getImageInfo(const QString &imageId) const
         result["url"] = img->url;
         result["sourceApi"] = img->sourceApi;
         result["tag"] = img->tag;
+        result["tags"] = img->tags;
+        result["timestamp"] = img->timestamp;
+        result["isFavorite"] = m_favoriteManager && m_favoriteManager->isFavorite(imageId);
         result["isGif"] = img->isGif;
         result["isNsfw"] = img->isNsfw;
         result["width"] = img->width;
