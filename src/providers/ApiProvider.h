@@ -37,12 +37,12 @@ struct AuthConfig {
     // Для ApiKeyQuery
     QString queryParamName;         // Имя query параметра (например "api_key", "token")
     
-    // Значение ключа/токена (хранится в настройках)
-    QString settingsKey;            // Ключ в QSettings для хранения значения
+    // Идентификатор ключа/токена в системном хранилище
+    QString settingsKey;            // Также используется для миграции из QSettings
     
     // Для BasicAuth
     QString usernameSettingsKey;    // Ключ в QSettings для username
-    QString passwordSettingsKey;    // Ключ в QSettings для password
+    QString passwordSettingsKey;    // Идентификатор пароля в системном хранилище
     
     // Дополнительные заголовки (всегда отправляются)
     QMap<QString, QString> extraHeaders;  // Например {"Accept": "application/json"}

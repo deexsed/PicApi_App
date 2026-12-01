@@ -13,6 +13,7 @@ qt_standard_project_setup(REQUIRES 6.8)
 # Source files
 set(SOURCES
     src/main.cpp
+    src/core/CredentialStore.cpp
     src/core/JsonTranslator.cpp
     src/core/ServiceLocator.cpp
     src/core/Logger.cpp
@@ -43,6 +44,7 @@ set(SOURCES
 )
 
 set(HEADERS
+    src/core/CredentialStore.h
     src/core/JsonTranslator.h
     src/core/ServiceLocator.h
     src/core/Constants.h
@@ -217,7 +219,22 @@ target_link_libraries(picapiApp PRIVATE
 
 # Windows-specific libraries for Aero Snap support and resource monitoring
 if(WIN32)
-    target_link_libraries(picapiApp PRIVATE dwmapi psapi)
+    target_link_libraries(picapiApp PRIVATE dwmapi psapi advapi32)
+elseif(APPLE)
+    find_library(SECURITY_FRAMEWORK Security)
+    find_library(COREFOUNDATION_FRAMEWORK CoreFoundation)
+    target_link_libraries(picapiApp PRIVATE ${SECURITY_FRAMEWORK} ${COREFOUNDATION_FRAMEWORK})
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(LIBSECRET QUIET IMPORTED_TARGET libsecret-1)
+    endif()
+    if(TARGET PkgConfig::LIBSECRET)
+        target_link_libraries(picapiApp PRIVATE PkgConfig::LIBSECRET)
+        target_compile_definitions(picapiApp PRIVATE PICAPI_HAVE_LIBSECRET)
+    else()
+        message(STATUS "libsecret-1 unavailable. API credential storage will be disabled.")
+    endif()
 endif()
 
 # Bundled JSON language packs. Adding a section or language reconfigures the target.

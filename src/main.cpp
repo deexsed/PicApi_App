@@ -97,6 +97,11 @@ int main(int argc, char *argv[])
     imageModel.setFavoriteManager(serviceLocator.favoriteManager());
     tagModel.setApiManager(serviceLocator.apiManager());
     
+    QObject::connect(&apiManager, &ApiManager::credentialStorageError, &notificationManager,
+                     [&notificationManager](const QString &message) {
+        notificationManager.showError(QCoreApplication::translate("ApiManager", "API credentials"), message);
+    }, Qt::QueuedConnection);
+
     QObject::connect(serviceLocator.apiManager(), &ApiManager::imageReceived,
                      serviceLocator.imageManager(), &ImageManager::addImage, Qt::QueuedConnection);
     QObject::connect(serviceLocator.apiManager(), &ApiManager::tagsReceived,

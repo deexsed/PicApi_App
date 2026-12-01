@@ -105,6 +105,11 @@
       "Built-in API configuration is read-only. You can only set authentication credentials.": "Конфигурация встроенного API доступна только для чтения. Вы можете изменить только данные аутентификации.",
       "Cancel": "Отмена",
       "Save": "Сохранить"
+    },
+    "ApiManager": {
+      "API credentials": "Учётные данные API",
+      "Could not migrate an API credential to the system credential store.": "Не удалось перенести учётные данные API в системное хранилище.",
+      "Could not update the system credential store.": "Не удалось обновить системное хранилище учётных данных."
     }
   }
 }

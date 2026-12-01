@@ -1,6 +1,7 @@
 #include "ApiManager.h"
 #include "ResourceManager.h"
 #include "../core/Logger.h"
+#include "../core/CredentialStore.h"
 #include "../core/Profiler.h"
 #include <QCryptographicHash>
 #include <QRegularExpression>
@@ -943,22 +944,18 @@ QString ApiManager::getApiKey(const QString &apiId) const
     const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
     if (!provider) return QString();
     
-    QSettings settings;
-    return settings.value(provider->getApiKeySettingsKey()).toString();
+    return readCredential(provider->getApiKeySettingsKey());
 }
 
-void ApiManager::setApiKey(const QString &apiId, const QString &apiKey)
+bool ApiManager::setApiKey(const QString &apiId, const QString &apiKey)
 {
     const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider) return;
-    
-    QSettings settings;
-    if (apiKey.isEmpty()) {
-        settings.remove(provider->getApiKeySettingsKey());
-    } else {
-        settings.setValue(provider->getApiKeySettingsKey(), apiKey);
+    if (!provider || !writeCredential(provider->getApiKeySettingsKey(), apiKey)) {
+        return false;
     }
+
     emit apiKeyChanged(apiId);
+    return true;
 }
 
 QString ApiManager::getUsername(const QString &apiId) const
@@ -984,83 +981,60 @@ QString ApiManager::getPassword(const QString &apiId) const
     const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
     if (!provider || provider->auth.passwordSettingsKey.isEmpty()) return QString();
     
-    QSettings settings;
-    QByteArray encrypted = settings.value(provider->auth.passwordSettingsKey).toByteArray();
-    
-    if (encrypted.isEmpty()) {
-        return QString();
-    }
-    
-    return decryptPassword(encrypted);
+    return readCredential(provider->auth.passwordSettingsKey, true);
 }
 
-void ApiManager::setPassword(const QString &apiId, const QString &password)
+bool ApiManager::setPassword(const QString &apiId, const QString &password)
 {
     const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider || provider->auth.passwordSettingsKey.isEmpty()) return;
-    
-    QSettings settings;
-    if (password.isEmpty()) {
-        settings.remove(provider->auth.passwordSettingsKey);
-    } else {
-        QByteArray encrypted = encryptPassword(password);
-        settings.setValue(provider->auth.passwordSettingsKey, encrypted);
-    }
+    return provider && !provider->auth.passwordSettingsKey.isEmpty()
+        && writeCredential(provider->auth.passwordSettingsKey, password);
 }
 
-QByteArray ApiManager::encryptPassword(const QString &password) const
+QString ApiManager::readCredential(const QString &key, bool legacyPassword) const
 {
-    // Улучшенное шифрование с использованием системных данных для генерации ключа
-    // Используется комбинация системной информации и соли для более безопасного хранения
-    // Примечание: Для максимальной безопасности рекомендуется использовать QKeychain
-    // или системное хранилище ключей (Windows Credential Manager, macOS Keychain, Linux Secret Service)
-    
-    QByteArray data = password.toUtf8();
-    
-    // Генерация ключа на основе системных данных и уникального идентификатора приложения
-    // Это делает ключ уникальным для каждого пользователя и системы
-    QByteArray keyMaterial = QByteArray("PicAPI_App_Secret_2024");
-    keyMaterial.append(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation).toUtf8());
-    keyMaterial.append(QSysInfo::machineUniqueId());
-    keyMaterial.append(QSysInfo::prettyProductName().toUtf8());
-    
-    // Генерация соли для дополнительной защиты
-    QByteArray salt = QCryptographicHash::hash(
-        keyMaterial + QByteArray("_Salt_2024"),
-        QCryptographicHash::Sha256
-    );
-    
-    // Создание ключа шифрования
-    QByteArray key = QCryptographicHash::hash(
-        keyMaterial + salt,
-        QCryptographicHash::Sha256
-    );
-    
-    // Добавление соли к данным перед шифрованием
-    QByteArray dataWithSalt = salt.left(16) + data; // Используем первые 16 байт соли
-    
-    // XOR шифрование с циклическим ключом
-    QByteArray encrypted;
-    encrypted.resize(dataWithSalt.size());
-    
-    for (int i = 0; i < dataWithSalt.size(); ++i) {
-        encrypted[i] = dataWithSalt[i] ^ key[i % key.size()];
+    const auto stored = CredentialStore::read(key);
+    QSettings settings;
+    if (stored.status == CredentialStore::ReadStatus::Found) {
+        if (settings.contains(key)) {
+            settings.remove(key);
+            settings.sync();
+        }
+        return stored.secret;
     }
-    
-    // Дополнительное хеширование для защиты от простого анализа
-    QByteArray finalHash = QCryptographicHash::hash(
-        encrypted + keyMaterial,
-        QCryptographicHash::Sha256
-    );
-    
-    // Объединяем хеш и зашифрованные данные
-    QByteArray result = finalHash.left(16) + encrypted; // Первые 16 байт хеша как дополнительная проверка
-    
-    // Кодируем в Base64 для безопасного хранения
-    return result.toBase64();
+
+    const QVariant legacy = settings.value(key);
+    if (!legacy.isValid()) {
+        return {};
+    }
+    const QString secret = legacyPassword ? decodeLegacyPassword(legacy.toByteArray()) : legacy.toString();
+    if (secret.isEmpty() || stored.status != CredentialStore::ReadStatus::Missing
+        || !CredentialStore::write(key, secret)) {
+        emit credentialStorageError(tr("Could not migrate an API credential to the system credential store."));
+        return {};
+    }
+
+    settings.remove(key);
+    settings.sync();
+    return secret;
 }
 
-QString ApiManager::decryptPassword(const QByteArray &encrypted) const
+bool ApiManager::writeCredential(const QString &key, const QString &secret)
+{
+    if (!CredentialStore::write(key, secret)) {
+        emit credentialStorageError(tr("Could not update the system credential store."));
+        return false;
+    }
+
+    QSettings settings;
+    if (settings.contains(key)) {
+        settings.remove(key);
+        settings.sync();
+    }
+    return true;
+}
+
+QString ApiManager::decodeLegacyPassword(const QByteArray &encrypted)
 {
     // Декодируем из Base64
     QByteArray data = QByteArray::fromBase64(encrypted);

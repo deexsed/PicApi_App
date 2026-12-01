@@ -105,6 +105,11 @@
       "Built-in API configuration is read-only. You can only set authentication credentials.": "Built-in API configuration is read-only. You can only set authentication credentials.",
       "Cancel": "Cancel",
       "Save": "Save"
+    },
+    "ApiManager": {
+      "API credentials": "API credentials",
+      "Could not migrate an API credential to the system credential store.": "Could not migrate an API credential to the system credential store.",
+      "Could not update the system credential store.": "Could not update the system credential store."
     }
   }
 }

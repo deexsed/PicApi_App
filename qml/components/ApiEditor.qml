@@ -36,7 +36,9 @@ Rectangle {
             }
         }
         
-        apiKeyField.text = apiManager.getApiKey(apiId) || ""
+        const basicAuth = authTypeCombo.currentIndex === 4
+        apiKeyField.text = (basicAuth ? apiManager.getUsername(apiId) : apiManager.getApiKey(apiId)) || ""
+        passwordField.text = basicAuth ? (apiManager.getPassword(apiId) || "") : ""
     }
     
     function startAdding() {
@@ -54,6 +56,7 @@ Rectangle {
         supportsNsfwSwitch.checked = false
         authTypeCombo.currentIndex = 0
         apiKeyField.text = ""
+        passwordField.text = ""
         
         // Reset auto-detect state
         if (autoDetectBtn) {
@@ -802,13 +805,18 @@ Rectangle {
                         enabled: parent.canSave
                         onTapped: {
                             // Save API key if provided
-                            if (apiManager && apiKeyField.text.length > 0 && root.editingId.length > 0) {
-                                apiManager.setApiKey(root.editingId, apiKeyField.text)
+                            if (apiManager && authTypeCombo.currentIndex > 0 && authTypeCombo.currentIndex !== 4
+                                    && root.editingId.length > 0
+                                    && !apiManager.setApiKey(root.editingId, apiKeyField.text)) {
+                                return
                             }
                             
                             // For Basic Auth, save password too
                             if (apiManager && authTypeCombo.currentIndex === 4 && root.editingId.length > 0) {
-                                apiManager.setPassword(root.editingId, passwordField.text)
+                                if (!apiManager.setPassword(root.editingId, passwordField.text)) {
+                                    return
+                                }
+                                apiManager.setUsername(root.editingId, apiKeyField.text)
                             }
                             
                             // Build config for custom APIs

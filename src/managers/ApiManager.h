@@ -178,7 +178,7 @@ public:
      * @param apiId ID провайдера API
      * @param apiKey API ключ для установки
      */
-    Q_INVOKABLE void setApiKey(const QString &apiId, const QString &apiKey);
+    Q_INVOKABLE bool setApiKey(const QString &apiId, const QString &apiKey);
     
     /**
      * @brief Получить username для BasicAuth
@@ -206,7 +206,7 @@ public:
      * @param apiId ID провайдера API
      * @param password Password для установки
      */
-    Q_INVOKABLE void setPassword(const QString &apiId, const QString &password);
+    Q_INVOKABLE bool setPassword(const QString &apiId, const QString &password);
     
     /**
      * @brief Проверить, есть ли валидные credentials для API
@@ -228,6 +228,7 @@ signals:
     void requestStarted();
     void requestFinished();
     void requestError(const QString &error);
+    void credentialStorageError(const QString &message) const;
     void apiKeyChanged(const QString &apiId);
     
 private slots:
@@ -237,16 +238,10 @@ private:
     void setIsLoading(bool loading);
     void setErrorMessage(const QString &error);
     
-    /**
-     * Шифрование пароля для безопасного хранения
-     */
-    QByteArray encryptPassword(const QString &password) const;
-    
-    /**
-     * Дешифрование пароля
-     */
-    QString decryptPassword(const QByteArray &encrypted) const;
-    
+    QString readCredential(const QString &key, bool legacyPassword = false) const;
+    bool writeCredential(const QString &key, const QString &secret);
+    static QString decodeLegacyPassword(const QByteArray &encrypted);
+
     /**
      * Универсальный метод запроса к любому API
      * Добавляет запрос в очередь, если достигнут лимит параллельных запросов

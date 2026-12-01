@@ -1319,14 +1319,13 @@ Item {
                                                         hoverEnabled: true
                                                         cursorShape: Qt.PointingHandCursor
                                                         onClicked: {
-                                                            if (apiManager) {
+                                                            if (apiManager && apiManager.setApiKey(model.apiId, apiKeyInput.text)) {
                                                                 if (userActionTracker) {
                                                                     userActionTracker.recordUserAction("API key saved", {
                                                                         "apiId": model.apiId,
                                                                         "type": "SettingsChange"
                                                                     })
                                                                 }
-                                                                apiManager.setApiKey(model.apiId, apiKeyInput.text)
                                                             }
                                                         }
                                                     }
