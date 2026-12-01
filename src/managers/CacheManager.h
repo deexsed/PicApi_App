@@ -10,6 +10,8 @@
 #include <QString>
 #include <QImage>
 #include <QSqlDatabase>
+#include <QUrl>
+#include <optional>
 #include <QSqlQuery>
 #include <QPointer>
 #include <functional>
@@ -53,6 +55,9 @@ public:
     // Временный кэш для галереи (очищается при выходе)
     bool saveToTemporaryCache(const QString &imageId, const QByteArray &data, bool isGif = false) override;
     void saveToTemporaryCacheAsync(const QString &imageId, const QByteArray &data, bool isGif = false) override;
+    QByteArray loadPreviewData(const QString &imageId) const;
+    static QUrl temporaryGifUrl(const QString &imageId);
+    static bool writeTemporaryGif(const QString &imageId, const QByteArray &data);
     QByteArray loadFromTemporaryCache(const QString &imageId, bool isGif = false) const override;
     void loadFromTemporaryCacheAsync(const QString &imageId, bool isGif, std::function<void(const QByteArray&)> callback) const;  // Дополнительный метод
     bool isTemporaryCached(const QString &imageId, bool isGif = false) const override;
@@ -117,6 +122,7 @@ public:
     
 private:
     QMutex* getMutex() const;
+    QByteArray loadTemporaryData(const QString &imageId, std::optional<bool> isGif) const;
     bool ensureSchema(QSqlDatabase &database) const;
 
     // Работа с БД
@@ -152,8 +158,6 @@ signals:
     void cacheCleared();
     
 private:
-    void enforceMemoryLimits();
-    qint64 calculateDataSize(const QByteArray &data) const;
     
     // Вспомогательные методы для определения формата и оптимизации
     QString detectImageFormat(const QByteArray &data) const;
@@ -162,8 +166,6 @@ private:
     
     // Кэш в памяти
     QCache<QString, QByteArray> m_memoryCache;
-    QMap<QString, qint64> m_memoryCacheSizes;
-    qint64 m_totalMemoryCacheSize = 0;
     
     // Константы вынесены в Constants.h
     

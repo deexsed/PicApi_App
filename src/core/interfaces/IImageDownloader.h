@@ -30,13 +30,6 @@ public:
      */
     virtual void downloadImage(const QString &imageId, const QString &url, bool isGif = false) = 0;
     
-    /**
-     * @brief Загрузить изображение во временный кэш
-     * @param imageId ID изображения
-     * @param url URL изображения для загрузки
-     * @param isGif Флаг, является ли изображение GIF
-     */
-    virtual void downloadToTemporaryCache(const QString &imageId, const QString &url, bool isGif = false) = 0;
     
     /**
      * @brief Сохранить изображение в файл

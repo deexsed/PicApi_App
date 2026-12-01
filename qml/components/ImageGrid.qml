@@ -30,97 +30,42 @@ Item {
         return Math.floor((width - spacing * (columns + 1)) / columns)
     }
     
-    Timer {
-        id: loadMoreDebounce
-        interval: 300  // 300ms задержка (увеличено с 200ms)
-        onTriggered: checkLoadMore()
-    }
-    
-    onColumnsChanged: {
-        root._loadRequestPending = false
-        loadMoreDebounce.restart()
-    }
-    
-    onWidthChanged: {
-        loadMoreDebounce.restart()
-    }
-    
-    Connections {
-        target: settingsManager
-        function onImageSizeChanged() {
-            root._loadRequestPending = false
-            Qt.callLater(function() {
-                loadMoreDebounce.restart()
-            })
-        }
-    }
-    
     signal imageClicked(string imageId, int index)
-    signal loadMoreRequested()  // Emitted when user scrolls near the end
-    
-    property bool _loadRequestPending: false
-    
+    signal loadMoreRequested()
+
+    property int lastRequestedCount: -1
+
     function checkLoadMore() {
-        if (root._loadRequestPending || root.isLoading || !gridView.model) {
+        if (!visible || isLoading || !gridView.model || gridView.height <= 0
+                || gridView.count === lastRequestedCount)
             return
-        }
-        
-        var cellHeight = root.cellSize + themeRef.spacingMd
-        if (cellHeight <= 0) return
-        
-        var totalRows = Math.ceil(gridView.count / root.columns)
-        var filledRows = Math.floor(gridView.contentHeight / cellHeight)
-        
-        var needsMoreContent = false
-        
-        if (gridView.contentHeight <= gridView.height) {
-            var minRowsNeeded = Math.ceil(gridView.height / cellHeight) + root.columns * 2
-            if (totalRows < minRowsNeeded) {
-                needsMoreContent = true
-            }
-        } else {
-            var itemsInLastRow = gridView.count % root.columns
-            if (itemsInLastRow !== 0 && itemsInLastRow < root.columns) {
-                needsMoreContent = true
-            }
-            
-            var distanceFromEnd = gridView.contentHeight - (gridView.contentY + gridView.height)
-            if (distanceFromEnd < gridView.height * 2 && distanceFromEnd >= 0) {
-                needsMoreContent = true
-            }
-        }
-        
-        if (needsMoreContent) {
-            root._loadRequestPending = true
-            root.loadMoreRequested()
+
+        const viewportBottom = gridView.contentY + gridView.height
+        const reserve = Math.max(gridView.height, 2 * gridView.cellHeight)
+        if (gridView.contentHeight - viewportBottom <= reserve) {
+            lastRequestedCount = gridView.count
+            loadMoreRequested()
         }
     }
-    
+
+    onVisibleChanged: {
+        if (visible) {
+            lastRequestedCount = -1
+            Qt.callLater(checkLoadMore)
+        }
+    }
     onIsLoadingChanged: {
-        if (!isLoading) {
-            Qt.callLater(function() {
-                root._loadRequestPending = false
-                loadMoreDebounce.restart()
-            })
-        }
+        if (!isLoading)
+            Qt.callLater(checkLoadMore)
     }
-    
-    Component.onCompleted: {
-        loadMoreDebounce.restart()
-    }
-    
+
     GridView {
         id: gridView
         anchors.fill: parent
-        model: root.model
         cellWidth: root.cellSize + themeRef.spacingMd
         cellHeight: root.cellSize + themeRef.spacingMd
         clip: true
-        cacheBuffer: {
-            var cellHeight = root.cellSize + themeRef.spacingMd
-            var buffer = Math.max(cellHeight * 2, height * 2)
-            return Math.max(0, buffer)
-        }
+        cacheBuffer: cellHeight
         boundsBehavior: Flickable.StopAtBounds
         flickDeceleration: 2000  // Более плавное замедление
         maximumFlickVelocity: themeRef.flickVelocityMax
@@ -130,27 +75,9 @@ Item {
         displayMarginEnd: 0
         reuseItems: true
         
-        Timer {
-            id: visibilityCheckTimer
-            interval: 150  // 150ms задержка для оптимизации
-            onTriggered: {
-                for (var i = 0; i < gridView.count; i++) {
-                    var item = gridView.itemAtIndex(i)
-                    if (item && typeof item.checkVisibility === "function") {
-                        item.checkVisibility()
-                    }
-                }
-            }
-        }
-        
-        onContentYChanged: {
-            loadMoreDebounce.restart()
-            visibilityCheckTimer.restart()  // Проверка видимости при скролле
-        }
-        
-        onContentHeightChanged: {
-            loadMoreDebounce.restart()
-        }
+        onContentYChanged: Qt.callLater(root.checkLoadMore)
+        onContentHeightChanged: Qt.callLater(root.checkLoadMore)
+        onHeightChanged: Qt.callLater(root.checkLoadMore)
         
         property bool middleMouseScrolling: false
         property point middleMouseStartPos: Qt.point(0, 0)
@@ -229,52 +156,33 @@ Item {
             width: root.cellSize
             height: root.cellSize
             
-            property bool isVisible: false
-            
-            function checkVisibility() {
-                if (!gridView.visible) {
-                    isVisible = false
-                    return
-                }
-                var itemY = y
-                var itemHeight = height
-                var viewportTop = gridView.contentY
-                var viewportBottom = viewportTop + gridView.height
-                var buffer = root.cellSize * 0.5
-                var visible = (itemY + itemHeight >= viewportTop - buffer && itemY <= viewportBottom + buffer)
-                if (isVisible !== visible) {
-                    isVisible = visible
-                    if (imageManager && model.imageId) {
-                        if (visible) {
-                            imageManager.markImageVisible(model.imageId)
-                        } else {
-                            imageManager.markImageInvisible(model.imageId)
-                        }
-                    }
-                }
-            }
-            
-            Component.onCompleted: {
-                Qt.callLater(checkVisibility)
-            }
-            
+            property bool pooled: false
+            readonly property real viewportTop: gridView.contentY
+            readonly property real viewportBottom: viewportTop + gridView.height
+            readonly property bool inViewport: !pooled && gridView.visible
+                && y + height > viewportTop && y < viewportBottom
+            readonly property bool nearViewport: !pooled && gridView.visible && gridView.height > 0
+                && y + height > viewportTop - gridView.cellHeight
+                && y < viewportBottom + gridView.cellHeight
+
+            GridView.onPooled: pooled = true
+            GridView.onReused: pooled = false
+
             ImageCard {
                 id: imageCard
                 anchors.fill: parent
                 
                 themeRef: root.themeRef
                 imageId: model.imageId || ""
-                imageUrl: model.imageUrl || ""
                 sourceApi: model.sourceApi || ""
                 tag: model.tag || ""
                 tags: model.tags || []
-                isGif: model.isGif || false
-                isCached: model.isCached || false
                 isFavorite: model.isFavorite || false
                 isNsfw: model.isNsfw || false
                 showNsfw: root.showNsfwImages
                 imageIndex: index
-                isVisible: delegateItem.isVisible  // Передать видимость из делегата
+                loadMedia: delegateItem.nearViewport
+                inViewport: delegateItem.inViewport
                 
                 onClicked: root.imageClicked(model.imageId, index)
                 onFavoriteClicked: {
@@ -294,18 +202,19 @@ Item {
         }
         
         onModelChanged: {
-            loadMoreDebounce.restart()
+            root.lastRequestedCount = -1
+            Qt.callLater(root.checkLoadMore)
         }
-        
+
         Connections {
             target: gridView.model
-            function onCountChanged() {
-                Qt.callLater(function() {
-                    checkLoadMore()
-                })
+            function onModelReset() {
+                root.lastRequestedCount = -1
+                Qt.callLater(root.checkLoadMore)
             }
+            function onCountChanged() { Qt.callLater(root.checkLoadMore) }
         }
-        
+
         footer: Item {
             width: gridView.width
             height: root.isLoading ? 100 : 0

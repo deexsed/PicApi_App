@@ -8,6 +8,8 @@
 #include <QSet>
 #include <QMutex>
 #include <QTimer>
+#include <QUrl>
+#include <QHash>
 #include <QPointer>
 #include <memory>
 #include "ApiManager.h"
@@ -19,11 +21,9 @@ class LockManager;
 class ResourceManager;
 class FavoriteManager;
 class HistoryManager;
-class ImageProvider;
 class ImageDownloader;
 class ImageCollection;
 class ImageCleanupStrategy;
-class ImageVisibilityTracker;
 class ImageMetadataPersistence;
 class ImageQueueManager;
 
@@ -121,11 +121,6 @@ public:
      */
     void setHistoryManager(HistoryManager *historyManager);
     
-    /**
-     * @brief Установить провайдер изображений (для очистки кэша)
-     * @param provider Указатель на ImageProvider
-     */
-    void setImageProvider(ImageProvider *provider);
     
     /**
      * @brief Установить загрузчик изображений
@@ -159,24 +154,9 @@ public:
     // Add image from API response
     void addImage(const ImageInfo &info) override;
     
-    /**
-     * @brief Обеспечить наличие изображения во временном кэше (автоматически при отображении)
-     * @param imageId ID изображения
-     */
-    Q_INVOKABLE void ensureTemporaryCached(const QString &imageId) override;
-    
-    /**
-     * @brief Отметить изображение как видимое (для оптимизации памяти)
-     * @param imageId ID изображения
-     */
-    Q_INVOKABLE void markImageVisible(const QString &imageId);
-    
-    /**
-     * @brief Отметить изображение как невидимое (для оптимизации памяти)
-     * @param imageId ID изображения
-     */
-    Q_INVOKABLE void markImageInvisible(const QString &imageId);
-    
+    Q_INVOKABLE void retainPreview(const QString &imageId, bool highPriority = false);
+    Q_INVOKABLE void releasePreview(const QString &imageId);
+
 signals:
     void cachedCountChanged();
     void totalCountChanged();
@@ -184,6 +164,7 @@ signals:
     void downloadProgressChanged();
     void imageAdded(const ImageInfo &info);
     void imageCached(const QString &imageId);
+    void previewFinished(const QString &imageId, const QUrl &source, bool animated);
     void imagesCleared();
     void downloadError(const QString &imageId, const QString &error);
     void imageSaved(const QString &imageId, const QString &path);
@@ -204,11 +185,8 @@ private slots:
      */
     void onImageSaved(const QString &imageId, const QString &filePath);
     
-    /**
-     * @brief Обработчик загрузки во временный кэш
-     */
-    void onTemporaryCacheDownloaded(const QString &imageId, const QByteArray &data);
-    
+    void onPreviewFinished(const QString &imageId, const QUrl &source, bool animated);
+
 private:
     /**
      * @brief Очистить старые изображения из памяти
@@ -226,11 +204,6 @@ private:
     void saveCachedImagesMeta();
     
     /**
-     * @brief Загрузить изображение во временный кэш (делегируется ImageDownloader)
-     */
-    void downloadToTemporaryCache(const QString &imageId);
-    
-    /**
      * @brief Обработать очередь загрузок
      */
     void processDownloadQueue();
@@ -243,7 +216,6 @@ private:
     // Компоненты для разделения ответственности (SOLID)
     ImageCollection *m_collection = nullptr;  // Управление коллекцией изображений
     ImageCleanupStrategy *m_cleanupStrategy = nullptr;  // Стратегия очистки изображений
-    ImageVisibilityTracker *m_visibilityTracker = nullptr;  // Отслеживание видимости
     ImageMetadataPersistence *m_metadataPersistence = nullptr;  // Сохранение метаданных
     ImageQueueManager *m_queueManager = nullptr;  // Управление очередью загрузок
     
@@ -253,9 +225,16 @@ private:
     QPointer<ResourceManager> m_resourceManager;
     QPointer<FavoriteManager> m_favoriteManager;
     QPointer<HistoryManager> m_historyManager;
-    ImageProvider *m_imageProvider = nullptr;
     QPointer<ImageDownloader> m_imageDownloader;
     
+    struct Preview {
+        int consumers = 0;
+        bool finished = false;
+        QUrl source;
+        bool animated = false;
+    };
+    QHash<QString, Preview> m_previews;
+
     // Таймеры
     QTimer *m_cleanupTimer;
     

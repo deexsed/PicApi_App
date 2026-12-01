@@ -7,33 +7,34 @@ Item {
     
     required property QtObject themeRef
     property string imageId: ""
-    property string imageUrl: ""
     property string sourceApi: ""
     property string tag: ""
     property var tags: []
-    property bool isGif: false
-    property bool isCached: false
     property bool isFavorite: false
     property bool isNsfw: false
     property bool showNsfw: false  // If true, don't blur NSFW
     property int imageIndex: 0
-    property bool isVisible: true  // Видимость элемента в GridView (устанавливается из делегата)
-    
+    required property bool loadMedia
+    required property bool inViewport
+
     readonly property bool shouldBlur: isNsfw && !showNsfw
-    
+    readonly property int previewSize: Math.max(128, Math.ceil(width * Screen.devicePixelRatio / 64) * 64)
+
     signal clicked()
     signal favoriteClicked()
-    
-    readonly property bool imageReady: root.isGif && settingsManager.autoplayGif ? 
-                              animatedImage.status === AnimatedImage.Ready : 
-                              staticImage.status === Image.Ready
-    readonly property bool imageLoading: root.isGif && settingsManager.autoplayGif ? 
-                                animatedImage.status === AnimatedImage.Loading : 
-                                staticImage.status === Image.Loading
-    readonly property bool imageError: root.isGif && settingsManager.autoplayGif ? 
-                              animatedImage.status === AnimatedImage.Error : 
-                              staticImage.status === Image.Error
-    
+
+    MediaSource {
+        id: media
+        imageId: root.imageId
+        active: root.loadMedia
+        highPriority: root.inViewport
+    }
+
+    readonly property bool imageReady: media.animated ? animation.status === AnimatedImage.Ready
+                                                     : photo.status === Image.Ready
+    readonly property bool imageError: media.failed || (media.animated ? animation.status === AnimatedImage.Error
+                                                                       : photo.status === Image.Error)
+
     property bool isHovered: cardHoverHandler.hovered
     
     Rectangle {
@@ -86,7 +87,7 @@ Item {
             property real borderInset: Math.max(cardFrame.border.width, themeRef.borderWidthNormal)
             anchors.margins: borderInset
             
-            layer.enabled: true
+            layer.enabled: root.imageReady || root.imageError
             layer.effect: MultiEffect {
                 maskEnabled: true
                 maskThresholdMin: 0.5
@@ -100,230 +101,46 @@ Item {
                 }
             }
             
-    Image {
-        id: staticImage
-        anchors.fill: parent
-                source: {
-                    if (root.isGif && settingsManager.autoplayGif) {
-                        return ""
-                    }
-                    if (root.imageId && imageManager) {
-                        if (imageManager.isImageCached(root.imageId)) {
-                            return "image://cached/" + root.imageId
-                        }
-                    }
-                    return root.imageUrl
-                }
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: false  // Отключен для экономии памяти - используем свой кэш через ImageProvider
-        visible: !root.isGif || !settingsManager.autoplayGif
-                
-                smooth: true
-                mipmap: true
-        
-        opacity: status === Image.Ready ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
-                
-                onStatusChanged: {
-                    if (status === Image.Error && source.toString().startsWith("image://cached/")) {
-                        source = root.imageUrl
-                    }
-                }
-        
-        layer.enabled: root.shouldBlur
-        layer.effect: MultiEffect {
-            blurEnabled: true
-            blur: 1.0
-            blurMax: 64
-            blurMultiplier: 1.0
-        }
-    }
-    
-    AnimatedImage {
-        id: animatedImage
-        anchors.fill: parent
-        // AnimatedImage не поддерживает image:// провайдеры, но поддерживает локальные файлы
-        property string _cachedLocalPath: ""
-        
-        function updateSource() {
-            if (!root.isGif || !settingsManager.autoplayGif) {
-                if (animatedImage.source !== "") {
-                    animatedImage.source = ""
-                }
-                return
-            }
-            
-            var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
-            
-            var targetUrl = ""
-            if (localPath && localPath.length > 0) {
-                var cleanPath = localPath.replace(/\\/g, "/")
-                targetUrl = cleanPath.startsWith("/") ? ("file://" + cleanPath) : ("file:///" + cleanPath)
-            } else {
-                targetUrl = root.imageUrl
-            }
-            
-            if (animatedImage.source !== targetUrl) {
-                _cachedLocalPath = localPath || ""
-                animatedImage.source = targetUrl
-            }
-        }
-        
-        Component.onCompleted: {
-            updateSource()
-        }
-        
-        source: {
-            if (!root.isGif || !settingsManager.autoplayGif) {
-                return ""
-            }
-            var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
-            if (localPath && localPath.length > 0) {
-                var cleanPath = localPath.replace(/\\/g, "/")
-                if (cleanPath.startsWith("/")) {
-                    return "file://" + cleanPath
-                }
-                return "file:///" + cleanPath
-            }
-            return root.imageUrl
-        }
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: false  // Отключен для экономии памяти - используем свой кэш
-        playing: {
-            if (!root.isGif || !settingsManager.autoplayGif) {
-                return false
-            }
-            if (!root.isVisible || !root.visible) {
-                return false
-            }
-            if (status !== AnimatedImage.Ready) {
-                return false
-            }
-            return true
-        }
-        visible: root.isGif && settingsManager.autoplayGif
-                
-        smooth: true
-        
-        opacity: status === AnimatedImage.Ready ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
-        
-        onStatusChanged: {
-            if (status === AnimatedImage.Ready) {
-                if (root.isGif && settingsManager.autoplayGif && root.isVisible && root.visible) {
-                    Qt.callLater(function() {
-                        if (animatedImage.status === AnimatedImage.Ready && 
-                            root.isGif && settingsManager.autoplayGif && 
-                            root.isVisible && root.visible) {
-                            animatedImage.playing = true
-                        }
-                    })
-                }
-            } else if (status === AnimatedImage.Error) {
-                Qt.callLater(function() {
-                    animatedImage.updateSource()
-                })
-            } else if (status === AnimatedImage.Loading) {
-                if (playing) {
-                    animatedImage.playing = false
-                }
-            }
-        }
-        
-        onFrameChanged: {
-            if (frameCount > 0 && currentFrame === frameCount - 1 && !playing && root.isVisible && root.visible) {
-                Qt.callLater(function() {
-                    if (animatedImage.status === AnimatedImage.Ready && 
-                        root.isVisible && root.visible &&
-                        root.isGif && settingsManager.autoplayGif) {
-                        animatedImage.playing = true
-                    }
-                })
-            }
-        }
-        
-        Connections {
-            target: imageManager
-            function onImageCached(imageId) {
-                if (imageId === root.imageId) {
-                    if (root.isGif && settingsManager.autoplayGif) {
-                        Qt.callLater(function() {
-                            animatedImage.updateSource()
-                        })
-                    } else {
-                        if (staticImage.source.toString() !== ("image://cached/" + root.imageId)) {
-                            staticImage.source = "image://cached/" + root.imageId
-                        }
-                    }
-                }
-            }
-        }
-        
-        onVisibleChanged: {
-            if (visible && root.isGif && settingsManager.autoplayGif) {
-                Qt.callLater(function() {
-                    animatedImage.updateSource()
-                })
-            }
-        }
-        
-        Connections {
-            target: root
-            function onIsVisibleChanged() {
-                if (root.isGif && settingsManager.autoplayGif) {
-                    if (root.isVisible) {
-                        Qt.callLater(function() {
-                            animatedImage.updateSource()
-                            if (animatedImage.status === AnimatedImage.Ready && 
-                                root.isVisible && root.visible &&
-                                root.isGif && settingsManager.autoplayGif) {
-                                animatedImage.playing = true
-                            }
-                        })
-                    } else {
-                        if (animatedImage.playing) {
-                            animatedImage.playing = false
-                        }
-                    }
-                }
-            }
-        }
-        
-        Connections {
-            target: root
-            function onImageIdChanged() {
-                if (root.isGif && settingsManager.autoplayGif) {
-                    Qt.callLater(function() {
-                        animatedImage._cachedLocalPath = ""
-                        animatedImage.updateSource()
-                    })
-                }
-            }
-        }
-        
-        layer.enabled: root.shouldBlur
-        layer.effect: MultiEffect {
-            blurEnabled: true
-            blur: 1.0
-            blurMax: 64
-            blurMultiplier: 1.0
-        }
-    }
-    
-            ImageLoadingOverlay {
+            Item {
                 anchors.fill: parent
-                themeRef: root.themeRef
-                isLoading: root.imageLoading
-                progress: {
-                    if (root.isGif && settingsManager.autoplayGif) {
-                        return animatedImage.progress
-                    }
-                    return staticImage.progress
+                layer.enabled: root.shouldBlur && root.imageReady
+                layer.effect: MultiEffect {
+                    blurEnabled: true
+                    blur: 1.0
+                    blurMax: 64
+                }
+
+                Image {
+                    id: photo
+                    anchors.fill: parent
+                    source: media.ready && !media.animated ? media.source : ""
+                    sourceSize: Qt.size(root.previewSize, root.previewSize)
+                    asynchronous: true
+                    fillMode: Image.PreserveAspectCrop
+                    visible: status === Image.Ready
+                }
+
+                AnimatedImage {
+                    id: animation
+                    anchors.fill: parent
+                    source: media.ready && media.animated ? media.source : ""
+                    sourceSize: Qt.size(root.previewSize, root.previewSize)
+                    asynchronous: true
+                    cache: false
+                    playing: root.inViewport && settingsManager.autoplayGif
+                    fillMode: Image.PreserveAspectCrop
+                    visible: status === AnimatedImage.Ready
                 }
             }
-            
+
+            Icon {
+                anchors.centerIn: parent
+                size: themeRef.iconMd
+                source: "resources/icons/image.svg"
+                color: themeRef.textMuted
+                visible: root.loadMedia && !root.imageReady && !root.imageError
+            }
+
     Rectangle {
         anchors.fill: parent
                 color: themeRef.surface
@@ -418,7 +235,7 @@ Item {
             width: themeRef.badgeWidthMd
             height: themeRef.badgeHeight
             radius: themeRef.radiusSm
-            visible: root.isGif
+            visible: media.ready && media.animated
             z: 5  // Выше контента, но ниже favButton
             
             gradient: Gradient {

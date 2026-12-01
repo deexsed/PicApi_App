@@ -765,7 +765,7 @@ ImageInfo ApiManager::parseResponse(const QJsonDocument &doc, const ApiProvider 
     info.id = generateImageId(info.url);
     
     // Определяем GIF
-    info.isGif = info.url.toLower().endsWith(".gif");
+    info.isGif = QUrl(info.url).path().endsWith(QLatin1String(".gif"), Qt::CaseInsensitive);
     
     return info;
 }

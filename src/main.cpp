@@ -140,10 +140,6 @@ int main(int argc, char *argv[])
     imageProvider->setLockManager(serviceLocator.lockManager());
     engine.addImageProvider("cached", imageProvider);
     
-    if (serviceLocator.imageManager()) {
-        serviceLocator.imageManager()->setImageProvider(imageProvider);
-    }
-    
     if (serviceLocator.resourceManager()) {
         serviceLocator.resourceManager()->registerImageManager(serviceLocator.imageManager());
         serviceLocator.resourceManager()->registerImageProvider(imageProvider);

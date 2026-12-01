@@ -7,22 +7,12 @@
 #include "ImageDownloader.h"
 #include "ImageCollection.h"
 #include "ImageCleanupStrategy.h"
-#include "ImageVisibilityTracker.h"
 #include "ImageMetadataPersistence.h"
 #include "ImageQueueManager.h"
-#include "../providers/ImageProvider.h"
 #include "../core/Logger.h"
 #include "../core/Profiler.h"
-#include <QStandardPaths>
+#include <QFileInfo>
 #include <QTimer>
-#include <QDir>
-#include <QFile>
-#include <QCryptographicHash>
-#include <QMutexLocker>
-#include <QImageReader>
-#include <QImageWriter>
-#include <QBuffer>
-#include <QSize>
 #include <QSettings>
 #include <QDateTime>
 #include <QJsonDocument>
@@ -34,22 +24,11 @@ ImageManager::ImageManager(QObject *parent)
     : IImageManager(parent)
     , m_collection(new ImageCollection(this))
     , m_cleanupStrategy(new ImageCleanupStrategy(this))
-    , m_visibilityTracker(new ImageVisibilityTracker(this))
     , m_metadataPersistence(new ImageMetadataPersistence(this))
     , m_queueManager(new ImageQueueManager(this))
     , m_cleanupTimer(new QTimer(this))
 {
     connect(m_collection, &ImageCollection::countChanged, this, &ImageManager::totalCountChanged);
-    connect(m_visibilityTracker, &ImageVisibilityTracker::imageShouldUnload, 
-            this, [this](const QString &imageId) {
-        if (m_cacheManager) {
-            m_cacheManager->removeFromMemoryCache(imageId);
-        }
-        if (m_imageProvider) {
-            m_imageProvider->removeFromCache(imageId);
-        }
-    });
-    
     m_cleanupTimer->setInterval(Constants::IMAGE_CLEANUP_INTERVAL_MS);
     m_cleanupTimer->setSingleShot(false);
     connect(m_cleanupTimer, &QTimer::timeout, this, [this]() {
@@ -135,9 +114,6 @@ void ImageManager::setCacheManager(CacheManager *cacheManager)
 {
     m_cacheManager = cacheManager;
     
-    if (m_visibilityTracker) {
-        m_visibilityTracker->setCacheManager(cacheManager);
-    }
     
     if (m_cacheManager && m_metadataPersistence) {
         loadCachedImages();
@@ -150,9 +126,6 @@ void ImageManager::setLockManager(LockManager *lockManager)
     
     if (m_collection) {
         m_collection->setLockManager(lockManager);
-    }
-    if (m_visibilityTracker) {
-        m_visibilityTracker->setLockManager(lockManager);
     }
     if (m_queueManager) {
         m_queueManager->setLockManager(lockManager);
@@ -186,15 +159,6 @@ void ImageManager::setHistoryManager(HistoryManager *historyManager)
     }
 }
 
-void ImageManager::setImageProvider(ImageProvider *provider)
-{
-    m_imageProvider = provider;
-    
-    if (m_visibilityTracker) {
-        m_visibilityTracker->setImageProvider(provider);
-    }
-}
-
 void ImageManager::setImageDownloader(ImageDownloader *downloader)
 {
     if (m_imageDownloader == downloader) {
@@ -205,7 +169,7 @@ void ImageManager::setImageDownloader(ImageDownloader *downloader)
         disconnect(m_imageDownloader, &ImageDownloader::imageDownloaded, this, nullptr);
         disconnect(m_imageDownloader, &ImageDownloader::downloadError, this, nullptr);
         disconnect(m_imageDownloader, &ImageDownloader::imageSaved, this, nullptr);
-        disconnect(m_imageDownloader, &ImageDownloader::temporaryCacheDownloaded, this, nullptr);
+        disconnect(m_imageDownloader, &ImageDownloader::previewFinished, this, nullptr);
         disconnect(m_imageDownloader, &ImageDownloader::isDownloadingChanged, this, nullptr);
         disconnect(m_imageDownloader, &ImageDownloader::downloadProgressChanged, this, nullptr);
     }
@@ -223,8 +187,8 @@ void ImageManager::setImageDownloader(ImageDownloader *downloader)
                 this, &ImageManager::onDownloadError, Qt::QueuedConnection);
         connect(m_imageDownloader, &ImageDownloader::imageSaved,
                 this, &ImageManager::onImageSaved, Qt::QueuedConnection);
-        connect(m_imageDownloader, &ImageDownloader::temporaryCacheDownloaded,
-                this, &ImageManager::onTemporaryCacheDownloaded, Qt::QueuedConnection);
+        connect(m_imageDownloader, &ImageDownloader::previewFinished,
+                this, &ImageManager::onPreviewFinished);
         connect(m_imageDownloader, &ImageDownloader::isDownloadingChanged,
                 this, &ImageManager::isDownloadingChanged, Qt::QueuedConnection);
         connect(m_imageDownloader, &ImageDownloader::downloadProgressChanged,
@@ -266,9 +230,6 @@ void ImageManager::clearAllImages()
 {
     if (m_collection) {
         m_collection->clear();
-    }
-    if (m_visibilityTracker) {
-        m_visibilityTracker->clear();
     }
     if (m_queueManager) {
         m_queueManager->clear();
@@ -329,48 +290,8 @@ QString ImageManager::getLocalPath(const QString &imageId) const
 
 QString ImageManager::getTemporaryLocalPath(const QString &imageId) const
 {
-    if (!m_cacheManager) {
-        return QString();
-    }
-    
-    bool isGif = false;
-    if (m_collection) {
-        const ImageInfo *info = m_collection->findImage(imageId);
-        if (info) {
-            isGif = info->isGif;
-        }
-    }
-    
-    // AnimatedImage не поддерживает image:// — для GIF нужен временный файл на диске
-    static QString cachedTempDir;
-    if (cachedTempDir.isEmpty()) {
-        cachedTempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
-    }
-    QString tempDir = cachedTempDir;
-    
-    QByteArray hashBytes = QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5);
-    QString safeId = QString::fromLatin1(hashBytes.toHex());
-    QString tempFile = QString("%1/picapi_%2.gif").arg(tempDir, safeId);
-    
-    QFile file(tempFile);
-    if (file.exists() && file.size() > 0) {
-        return tempFile;
-    }
-    
-    QByteArray data = m_cacheManager->loadFromTemporaryCache(imageId, isGif);
-    if (data.isEmpty()) {
-        data = m_cacheManager->loadFromTemporaryCache(imageId, !isGif);
-    }
-    
-    if (!data.isEmpty()) {
-        if (file.open(QIODevice::WriteOnly)) {
-            file.write(data);
-            file.close();
-            return tempFile;
-        }
-    }
-    
-    return QString();
+    const auto path = CacheManager::temporaryGifUrl(imageId).toLocalFile();
+    return QFileInfo(path).size() > 0 ? path : QString{};
 }
 
 QVariantMap ImageManager::getImageInfo(const QString &imageId) const
@@ -419,29 +340,7 @@ QByteArray ImageManager::getImageData(const QString &imageId) const
         return QByteArray();
     }
     
-    bool isGif = false;
-    if (m_collection) {
-        const ImageInfo *info = m_collection->findImage(imageId);
-        if (info) {
-            isGif = info->isGif;
-        }
-    }
-    
-    QByteArray tempCached = m_cacheManager->loadFromTemporaryCache(imageId, isGif);
-    if (!tempCached.isEmpty()) {
-        return tempCached;
-    }
-    tempCached = m_cacheManager->loadFromTemporaryCache(imageId, !isGif);
-    if (!tempCached.isEmpty()) {
-        return tempCached;
-    }
-    
-    QByteArray cached = m_cacheManager->loadFromMemoryCache(imageId);
-    if (!cached.isEmpty()) {
-        return cached;
-    }
-    
-    return m_cacheManager->loadFromCache(imageId);
+    return m_cacheManager->loadPreviewData(imageId);
 }
 
 QList<ImageInfo> ImageManager::getAllImages() const
@@ -532,11 +431,16 @@ void ImageManager::onImageSaved(const QString &imageId, const QString &filePath)
     emit imageSaved(imageId, filePath);
 }
 
-void ImageManager::onTemporaryCacheDownloaded(const QString &imageId, const QByteArray &data)
+void ImageManager::onPreviewFinished(const QString &imageId, const QUrl &source, bool animated)
 {
-    Q_UNUSED(data)
-    LOG_DEBUG(Logger::CATEGORY_CACHE, QString("Temporary cache downloaded for image %1").arg(imageId));
-    emit imageCached(imageId);  // Эмитируем сигнал для обновления UI
+    auto preview = m_previews.find(imageId);
+    if (preview == m_previews.end()) {
+        return;
+    }
+    preview->finished = true;
+    preview->source = source;
+    preview->animated = animated;
+    emit previewFinished(imageId, source, animated);
 }
 
 void ImageManager::processDownloadQueue()
@@ -654,60 +558,6 @@ void ImageManager::loadCachedImages()
 }
 
 
-void ImageManager::ensureTemporaryCached(const QString &imageId)
-{
-    if (!m_cacheManager || !m_imageDownloader) {
-        return;
-    }
-    
-    if (!m_collection) {
-        return;
-    }
-    
-    const ImageInfo *info = m_collection->findImage(imageId);
-    if (!info) {
-        return;  // Изображение не найдено
-    }
-    
-    if (m_cacheManager && (m_cacheManager->isTemporaryCached(imageId, info->isGif) || 
-                           m_cacheManager->isTemporaryCached(imageId, !info->isGif))) {
-        return;
-    }
-    
-    if (m_queueManager && m_queueManager->contains(imageId)) {
-        return;
-    }
-    
-    downloadToTemporaryCache(imageId);
-}
-
-void ImageManager::downloadToTemporaryCache(const QString &imageId)
-{
-    if (!m_imageDownloader || !m_collection) {
-        return;
-    }
-    
-    const ImageInfo *info = m_collection->findImage(imageId);
-    if (!info || info->url.isEmpty()) {
-        return;
-    }
-    
-    if (!m_cacheManager) {
-        return;
-    }
-    
-    QByteArray cachedData;
-    if (m_cacheManager->isCached(imageId)) {
-        cachedData = m_cacheManager->loadFromCache(imageId);
-    }
-    if (!cachedData.isEmpty()) {
-        m_cacheManager->saveToTemporaryCacheAsync(imageId, cachedData, info->isGif);
-        return;
-    }
-    
-    m_imageDownloader->downloadToTemporaryCache(imageId, info->url, info->isGif);
-}
-
 void ImageManager::cleanupOldImages()
 {
     if (!m_collection || !m_cleanupStrategy) {
@@ -734,9 +584,6 @@ void ImageManager::cleanupOldImages()
                 QString imageId = allImages.at(idx).id;
                 m_cacheManager->removeFromMemoryCache(imageId);
                 m_collection->removeImage(imageId);
-                if (m_visibilityTracker) {
-                    m_visibilityTracker->removeImage(imageId);
-                }
             }
         }
     }
@@ -770,9 +617,6 @@ void ImageManager::performCleanupIfNeeded()
                     if (m_cacheManager) {
                         m_cacheManager->removeFromMemoryCache(imageId);
                     }
-                    if (m_visibilityTracker) {
-                        m_visibilityTracker->removeImage(imageId);
-                    }
                 }
             }
             
@@ -788,30 +632,32 @@ void ImageManager::requestMemoryCleanup()
     performCleanupIfNeeded();
 }
 
-void ImageManager::markImageVisible(const QString &imageId)
+void ImageManager::retainPreview(const QString &imageId, bool highPriority)
 {
-    if (m_visibilityTracker) {
-        m_visibilityTracker->markVisible(imageId);
+    auto &preview = m_previews[imageId];
+    ++preview.consumers;
+    if (preview.finished) {
+        const QUrl source = preview.source;
+        emit previewFinished(imageId, source, preview.animated);
+        return;
     }
-    
+
+    const auto *image = m_collection->findImage(imageId);
+    if (!image || !m_imageDownloader) {
+        onPreviewFinished(imageId, {}, false);
+        return;
+    }
+    m_imageDownloader->requestPreview(imageId, QUrl(image->url), highPriority);
+}
+
+void ImageManager::releasePreview(const QString &imageId)
+{
+    const auto preview = m_previews.find(imageId);
+    if (preview == m_previews.end() || --preview->consumers > 0) {
+        return;
+    }
+    m_previews.erase(preview);
     if (m_imageDownloader) {
-        m_imageDownloader->prioritizeDownload(imageId);
-    }
-    
-    if (m_cacheManager) {
-        ensureTemporaryCached(imageId);
+        m_imageDownloader->releasePreview(imageId);
     }
 }
-
-void ImageManager::markImageInvisible(const QString &imageId)
-{
-    if (m_visibilityTracker) {
-        m_visibilityTracker->markInvisible(imageId);
-    }
-    
-    if (m_queueManager && m_queueManager->contains(imageId)) {
-        m_queueManager->remove(imageId);
-    }
-}
-
-

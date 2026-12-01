@@ -4,6 +4,9 @@
 #include <QObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QHash>
+#include <QUrl>
+#include <functional>
 #include <QMap>
 #include <QSet>
 #include <QMutex>
@@ -41,13 +44,8 @@ public:
     
     // Реализация интерфейса IImageDownloader
     void downloadImage(const QString &imageId, const QString &url, bool isGif = false) override;
-    void downloadToTemporaryCache(const QString &imageId, const QString &url, bool isGif = false) override;
-    
-    /**
-     * @brief Приоритезировать загрузку - переместить в начало очереди
-     * Используется для видимых изображений
-     */
-    void prioritizeDownload(const QString &imageId);
+    void requestPreview(const QString &imageId, const QUrl &url, bool highPriority);
+    void releasePreview(const QString &imageId);
     void saveImageToFile(const QString &imageId, const QString &url, const QString &filePath) override;
     bool isDownloading() const override;
     double downloadProgress() const override;
@@ -74,7 +72,7 @@ public:
     
 signals:
     // Дополнительные сигналы для внутреннего использования
-    void temporaryCacheDownloaded(const QString &imageId, const QByteArray &data);
+    void previewFinished(const QString &imageId, const QUrl &source, bool animated);
     
 private slots:
     void onDownloadFinished(QNetworkReply *reply);
@@ -88,7 +86,6 @@ private:
         QString imageId;
         QString url;
         bool isGif;
-        bool isTemporary;
         quint64 generation = 0;
         QString filePath;  // Для сохранения в файл
     };
@@ -132,23 +129,20 @@ private:
     
     // Управление загрузками
     QMap<QNetworkReply*, DownloadInfo> m_pendingDownloads;
-    QSet<QNetworkReply*> m_temporaryDownloads;  // Временные загрузки для галереи
-    QSet<QString> m_activeDownloads;  // Отслеживание активных загрузок по imageId (для предотвращения дублирования)
-    
-    // Очередь временных загрузок для последовательной загрузки
-    QList<DownloadInfo> m_temporaryQueue;
-    static constexpr int MAX_CONCURRENT_TEMPORARY_DOWNLOADS = 5;  // Максимум параллельных загрузок
-    
-    /**
-     * @brief Обработать очередь временных загрузок
-     */
-    void processTemporaryQueue();
-    
-    /**
-     * @brief Запустить загрузку из очереди
-     */
-    void startTemporaryDownload(const DownloadInfo &info);
-    
+    struct PreviewRequest {
+        QString imageId;
+        QUrl url;
+    };
+
+    QSet<QString> m_requestedPreviews;
+    QHash<QString, QNetworkReply *> m_activePreviews;
+    QSet<QNetworkReply *> m_previewReplies;
+    QList<PreviewRequest> m_previewQueue;
+    void processPreviewQueue();
+    void fetchPreview(const PreviewRequest &request, quint64 generation);
+    void finishPreview(const QString &imageId, const QUrl &source, bool animated);
+    void runPreviewWork(std::function<void()> work);
+
     // Внутренние мьютексы (fallback если LockManager не установлен)
     mutable QMutex m_mutex;
     mutable QMutex m_stateMutex;

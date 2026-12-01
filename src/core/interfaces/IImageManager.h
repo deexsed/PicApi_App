@@ -174,12 +174,6 @@ public:
     virtual void addImage(const ImageInfo &info) = 0;
     
     // Временный кэш
-    /**
-     * @brief Обеспечить наличие изображения во временном кэше
-     * @param imageId ID изображения
-     * @note Автоматически загружает изображение, если его нет в кэше
-     */
-    virtual void ensureTemporaryCached(const QString &imageId) = 0;
     
 signals:
     void cachedCountChanged();

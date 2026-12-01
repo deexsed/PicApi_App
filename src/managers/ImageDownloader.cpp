@@ -11,6 +11,7 @@
 #include <QImageReader>
 #include <QImageWriter>
 #include <QFile>
+#include <QFileInfo>
 #include <QSize>
 #include <algorithm>
 
@@ -79,7 +80,7 @@ void ImageDownloader::downloadImage(const QString &imageId, const QString &url, 
         QMutexLocker locker(getMutex());
         int activeDownloads = 0;
         for (const auto &info : m_pendingDownloads.values()) {
-            if (info.isTemporary || !info.filePath.isEmpty()) {
+            if (!info.filePath.isEmpty()) {
                 continue;
             }
             if (info.imageId == imageId) {
@@ -103,7 +104,6 @@ void ImageDownloader::downloadImage(const QString &imageId, const QString &url, 
     info.imageId = imageId;
     info.url = url;
     info.isGif = isGif;
-    info.isTemporary = false;
     info.generation = m_generation;
     
     {
@@ -132,172 +132,150 @@ void ImageDownloader::downloadImage(const QString &imageId, const QString &url, 
     }
 }
 
-void ImageDownloader::downloadToTemporaryCache(const QString &imageId, const QString &url, bool isGif)
+namespace {
+bool isGifData(const QByteArray &data)
 {
-    if (url.isEmpty()) {
+    return data.startsWith("GIF87a") || data.startsWith("GIF89a");
+}
+
+QUrl previewUrl(const QString &imageId, const QByteArray &data, bool animated)
+{
+    if (!animated) {
+        return QUrl(QStringLiteral("image://cached/") + imageId);
+    }
+    const QUrl url = CacheManager::temporaryGifUrl(imageId);
+    if (QFileInfo(url.toLocalFile()).size() > 0 || CacheManager::writeTemporaryGif(imageId, data)) {
+        return url;
+    }
+    return {};
+}
+}
+
+void ImageDownloader::requestPreview(const QString &imageId, const QUrl &url, bool highPriority)
+{
+    const auto queued = std::find_if(m_previewQueue.begin(), m_previewQueue.end(),
+        [&imageId](const PreviewRequest &request) { return request.imageId == imageId; });
+    if (queued != m_previewQueue.end()) {
+        if (highPriority) {
+            const auto request = *queued;
+            m_previewQueue.erase(queued);
+            m_previewQueue.prepend(request);
+        }
         return;
     }
-    
-    // Проверить, не загружается ли уже (включая временные загрузки)
-    {
-        QMutexLocker locker(getMutex());
-        if (m_activeDownloads.contains(imageId)) {
-            return;  // Уже загружается
-        }
-        for (const auto &queuedInfo : m_temporaryQueue) {
-            if (queuedInfo.imageId == imageId) {
-                return;  // Уже в очереди
-            }
-        }
-    }
-    
-    if (m_cacheManager && m_cacheManager->isCached(imageId)) {
-        QByteArray cachedData = m_cacheManager->loadFromCache(imageId);
-        if (!cachedData.isEmpty()) {
-            m_cacheManager->saveToTemporaryCacheAsync(imageId, cachedData, isGif);
-            return;
-        }
-    }
-    
-    DownloadInfo info;
-    info.imageId = imageId;
-    info.url = url;
-    info.isGif = isGif;
-    info.isTemporary = true;
-    
-    {
-        QMutexLocker locker(getMutex());
-        m_temporaryQueue.append(info);
-    }
-    
-    processTemporaryQueue();
-}
-
-void ImageDownloader::prioritizeDownload(const QString &imageId)
-{
-    if (imageId.isEmpty()) {
+    m_requestedPreviews.insert(imageId);
+    if (m_activePreviews.contains(imageId)) {
         return;
     }
-    
-    QMutexLocker locker(getMutex());
-    
-    for (int i = 1; i < m_temporaryQueue.size(); ++i) {
-        if (m_temporaryQueue.at(i).imageId == imageId) {
-            DownloadInfo info = m_temporaryQueue.takeAt(i);
-            m_temporaryQueue.prepend(info);
-            break;
-        }
+    if (highPriority) {
+        m_previewQueue.prepend({imageId, url});
+    } else {
+        m_previewQueue.append({imageId, url});
     }
+    processPreviewQueue();
 }
 
-void ImageDownloader::processTemporaryQueue()
+void ImageDownloader::releasePreview(const QString &imageId)
 {
-    QList<DownloadInfo> toStart;
-    
-    {
-        QMutexLocker locker(getMutex());
-        
-        int activeTemporary = m_temporaryDownloads.size();
-        
-        while (!m_temporaryQueue.isEmpty() && activeTemporary < MAX_CONCURRENT_TEMPORARY_DOWNLOADS) {
-            toStart.append(m_temporaryQueue.takeFirst());
-            ++activeTemporary;
-        }
-    }
-    
-    for (const DownloadInfo &info : toStart) {
-        startTemporaryDownload(info);
-    }
-}
-
-void ImageDownloader::startTemporaryDownload(const DownloadInfo &downloadInfo)
-{
-    QNetworkRequest request(downloadInfo.url);
-    request.setRawHeader("User-Agent", "PicAPI/1.0");
-    
-    QNetworkReply *reply = m_networkManager->get(request);
-    
-    QString imageId = downloadInfo.imageId;
-    bool isGif = downloadInfo.isGif;
-    
-    {
-        QMutexLocker locker(getMutex());
-        m_temporaryDownloads.insert(reply);
-        m_pendingDownloads.insert(reply, downloadInfo);
-        m_activeDownloads.insert(downloadInfo.imageId);  // Отметить как активную загрузку
-    }
-    
-    const quint64 generation = m_generation;
-    connect(reply, &QNetworkReply::finished, this,
-            [this, imageId, reply = QPointer<QNetworkReply>(reply), isGif, generation]() {
-        if (!reply || generation != m_generation) {
-            return;
-        }
-        
-        // Проверить, что это временная загрузка
-        bool isTemporary = false;
-        DownloadInfo info;
-        {
-            QMutexLocker locker(getMutex());
-            isTemporary = m_temporaryDownloads.contains(reply);
-            if (isTemporary) {
-                m_temporaryDownloads.remove(reply);
-                auto it = m_pendingDownloads.find(reply);
-                if (it != m_pendingDownloads.end()) {
-                    info = it.value();
-                    m_pendingDownloads.erase(it);
-                    m_activeDownloads.remove(info.imageId);
-                }
+    m_requestedPreviews.remove(imageId);
+    m_previewQueue.removeIf([&imageId](const PreviewRequest &request) { return request.imageId == imageId; });
+    if (auto *reply = m_activePreviews.value(imageId)) {
+        QTimer::singleShot(0, this, [this, imageId, pending = QPointer<QNetworkReply>(reply)] {
+            if (pending && m_activePreviews.value(imageId) == pending && !m_requestedPreviews.contains(imageId)) {
+                pending->abort();
             }
-        }
-        
-        if (!isTemporary) {
-            reply->deleteLater();
-            return;
-        }
-        
-        QNetworkReply::NetworkError error = reply->error();
-        QByteArray data;
-        if (error == QNetworkReply::NoError) {
-            data = reply->readAll();
-        }
-        reply->deleteLater();
-        
-        if (error != QNetworkReply::NoError) {
-            QTimer::singleShot(0, this, [this]() { processTemporaryQueue(); });
-            return;
-        }
-        
-        if (data.isEmpty()) {
-            QTimer::singleShot(0, this, [this]() { processTemporaryQueue(); });
-            return;
-        }
-        
-        if (m_resourceManager) {
-            QByteArray dataCopy = data;
-            m_resourceManager->runInBackground([this, imageId, data = std::move(dataCopy), isGif, generation]() mutable {
-                bool isValid = validateImageData(data, isGif);
-                
-                if (isValid && m_cacheManager) {
-                    m_cacheManager->saveToTemporaryCache(imageId, data, isGif);
-                    QTimer::singleShot(0, this, [this, imageId, data = std::move(data), generation]() {
-                        if (generation == m_generation) {
-                            emit temporaryCacheDownloaded(imageId, data);
-                        }
-                    });
+        });
+    }
+}
+
+void ImageDownloader::runPreviewWork(std::function<void()> work)
+{
+    if (m_resourceManager) {
+        m_resourceManager->runInBackground(std::move(work));
+    } else {
+        work();
+    }
+}
+
+void ImageDownloader::processPreviewQueue()
+{
+    constexpr int maxActivePreviews = 6;
+    while (!m_previewQueue.isEmpty() && m_activePreviews.size() < maxActivePreviews) {
+        const auto request = m_previewQueue.takeFirst();
+        m_activePreviews.insert(request.imageId, nullptr);
+        const quint64 generation = m_generation;
+        runPreviewWork([this, request, generation] {
+            const auto data = m_cacheManager ? m_cacheManager->loadPreviewData(request.imageId) : QByteArray{};
+            const bool animated = isGifData(data);
+            const auto source = data.isEmpty() ? QUrl{} : previewUrl(request.imageId, data, animated);
+            if (!source.isEmpty() && !animated) {
+                m_cacheManager->addToMemoryCache(request.imageId, data);
+            }
+            QTimer::singleShot(0, this, [this, request, source, animated, generation] {
+                if (generation != m_generation) {
+                    return;
                 }
-                QTimer::singleShot(0, this, [this]() { processTemporaryQueue(); });
+                if (!m_requestedPreviews.contains(request.imageId) || !source.isEmpty()) {
+                    finishPreview(request.imageId, source, animated);
+                } else {
+                    fetchPreview(request, generation);
+                }
             });
-        } else {
-            bool isValid = validateImageData(data, isGif);
-            
-            if (isValid && m_cacheManager) {
-                m_cacheManager->saveToTemporaryCacheAsync(imageId, data, isGif);
-                emit temporaryCacheDownloaded(imageId, data);
-            }
-            processTemporaryQueue();
+        });
+    }
+}
+
+void ImageDownloader::fetchPreview(const PreviewRequest &preview, quint64 generation)
+{
+    if (!m_cacheManager || (preview.url.scheme() != QStringLiteral("https")
+                           && preview.url.scheme() != QStringLiteral("http"))) {
+        finishPreview(preview.imageId, {}, false);
+        return;
+    }
+
+    QNetworkRequest request(preview.url);
+    request.setRawHeader("User-Agent", "PicAPI/1.0");
+    request.setTransferTimeout(15000);
+    auto *reply = m_networkManager->get(request);
+    m_previewReplies.insert(reply);
+    m_activePreviews[preview.imageId] = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, preview, reply, generation] {
+        m_previewReplies.remove(reply);
+        reply->deleteLater();
+        if (generation != m_generation) {
+            return;
         }
-    }, Qt::QueuedConnection);
+        m_activePreviews[preview.imageId] = nullptr;
+        if (reply->error() != QNetworkReply::NoError || !m_requestedPreviews.contains(preview.imageId)) {
+            finishPreview(preview.imageId, {}, false);
+            return;
+        }
+        runPreviewWork([this, preview, data = reply->readAll(), generation] {
+            const bool animated = isGifData(data);
+            QUrl source;
+            if (m_cacheManager && validateImageData(data, animated)
+                && m_cacheManager->saveToTemporaryCache(preview.imageId, data, animated)) {
+                source = previewUrl(preview.imageId, data, animated);
+                if (!animated) {
+                    m_cacheManager->addToMemoryCache(preview.imageId, data);
+                }
+            }
+            QTimer::singleShot(0, this, [this, preview, source, animated, generation] {
+                if (generation == m_generation) {
+                    finishPreview(preview.imageId, source, animated);
+                }
+            });
+        });
+    });
+}
+
+void ImageDownloader::finishPreview(const QString &imageId, const QUrl &source, bool animated)
+{
+    m_activePreviews.remove(imageId);
+    if (m_requestedPreviews.remove(imageId)) {
+        emit previewFinished(imageId, source, animated);
+    }
+    processPreviewQueue();
 }
 
 void ImageDownloader::saveImageToFile(const QString &imageId, const QString &url, const QString &filePath)
@@ -324,7 +302,6 @@ void ImageDownloader::saveImageToFile(const QString &imageId, const QString &url
     info.imageId = imageId;
     info.url = url;
     info.isGif = false;
-    info.isTemporary = false;
     info.generation = m_generation;
     info.filePath = filePath;
     
@@ -439,9 +416,11 @@ void ImageDownloader::cancelAllDownloads()
         QMutexLocker locker(getMutex());
         replies = m_pendingDownloads.keys();
         m_pendingDownloads.clear();
-        m_temporaryDownloads.clear();
-        m_activeDownloads.clear();
-        m_temporaryQueue.clear();
+        replies.append(m_previewReplies.values());
+        m_previewReplies.clear();
+        m_activePreviews.clear();
+        m_requestedPreviews.clear();
+        m_previewQueue.clear();
     }
     {
         QMutexLocker stateLocker(getStateMutex());
@@ -461,7 +440,7 @@ void ImageDownloader::cancelAllDownloads()
 
 void ImageDownloader::onDownloadFinished(QNetworkReply *reply)
 {
-    if (!reply) {
+    if (!reply || m_previewReplies.contains(reply)) {
         return;
     }
 
@@ -474,14 +453,13 @@ void ImageDownloader::onDownloadFinished(QNetworkReply *reply)
             reply->deleteLater();
             return;
         }
-        if (it->isTemporary || !it->filePath.isEmpty()) {
+        if (!it->filePath.isEmpty()) {
             return;
         }
         info = it.value();
         m_pendingDownloads.erase(it);
-        m_activeDownloads.remove(info.imageId);
         hasActiveDownloads = std::any_of(m_pendingDownloads.cbegin(), m_pendingDownloads.cend(),
-            [](const DownloadInfo &pending) { return !pending.isTemporary && pending.filePath.isEmpty(); });
+            [](const DownloadInfo &pending) { return pending.filePath.isEmpty(); });
     }
 
     const auto error = reply->error();
@@ -552,7 +530,7 @@ void ImageDownloader::processDownloadedImage(const DownloadInfo &info, const QBy
                 height = imageSize.height();
             }
             
-            if (m_cacheManager && !info.isTemporary) {
+            if (m_cacheManager) {
                 {
                     PROFILE_OPERATION(QString("Save image to cache: %1").arg(info.imageId), Logger::CATEGORY_CACHE);
                     m_cacheManager->saveToCache(info.imageId, imageData);
@@ -586,7 +564,7 @@ void ImageDownloader::processDownloadedImage(const DownloadInfo &info, const QBy
                 height = imageSize.height();
             }
             
-            if (m_cacheManager && !info.isTemporary) {
+            if (m_cacheManager) {
                 m_cacheManager->saveToCacheAsync(info.imageId, data);
             }
             

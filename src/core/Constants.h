@@ -17,9 +17,7 @@ constexpr int MAX_IMAGES_IN_MEMORY = 200;
 
 constexpr qint64 MAX_MEMORY_CACHE_SIZE = 20 * 1024 * 1024;
 
-constexpr int MAX_MEMORY_CACHE_ITEMS = 20;
 
-constexpr int MAX_CACHED_IMAGES = 15;
 
 constexpr double DEFAULT_MEMORY_LIMIT_MB = 512.0;
 

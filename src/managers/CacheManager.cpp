@@ -28,7 +28,7 @@
 
 CacheManager::CacheManager(QObject *parent)
     : ICacheManager(parent)
-    , m_memoryCache(Constants::MAX_MEMORY_CACHE_ITEMS)
+    , m_memoryCache(Constants::MAX_MEMORY_CACHE_SIZE)
 {
     QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     QDir().mkpath(cacheDir);
@@ -599,15 +599,9 @@ QByteArray CacheManager::loadFromMemoryCache(const QString &imageId) const
 
 bool CacheManager::isCached(const QString &imageId) const
 {
-    if (isTemporaryCached(imageId, false) || isTemporaryCached(imageId, true)) {
-        return true;
-    }
-    
-    if (isInMemoryCache(imageId)) {
-        return true;
-    }
-    
-    return existsInDatabase(TABLE_IMAGES, imageId);
+    return isInMemoryCache(imageId)
+        || existsInDatabase(TABLE_TEMPORARY, imageId)
+        || existsInDatabase(TABLE_IMAGES, imageId);
 }
 
 bool CacheManager::isInMemoryCache(const QString &imageId) const
@@ -618,21 +612,14 @@ bool CacheManager::isInMemoryCache(const QString &imageId) const
 
 void CacheManager::addToMemoryCache(const QString &imageId, const QByteArray &data)
 {
-    QMutexLocker locker(getMutex());
-    
-    qint64 dataSize = calculateDataSize(data);
-    
-    qint64 cleanupThreshold = static_cast<qint64>(Constants::MAX_MEMORY_CACHE_SIZE * Constants::CACHE_CLEANUP_THRESHOLD);
-    if (m_totalMemoryCacheSize + dataSize > cleanupThreshold) {
-        enforceMemoryLimits();
+    if (data.isEmpty() || data.size() > Constants::MAX_MEMORY_CACHE_SIZE) {
+        return;
     }
-    
-    QByteArray *cachedData = new QByteArray(data);
-    m_memoryCache.insert(imageId, cachedData);
-    
-    m_memoryCacheSizes[imageId] = dataSize;
-    m_totalMemoryCacheSize += dataSize;
-    
+
+    {
+        QMutexLocker locker(getMutex());
+        m_memoryCache.insert(imageId, new QByteArray(data), data.size());
+    }
     emit memoryCacheCountChanged();
     emit memoryCacheSizeChanged();
 }
@@ -640,13 +627,9 @@ void CacheManager::addToMemoryCache(const QString &imageId, const QByteArray &da
 void CacheManager::removeFromMemoryCache(const QString &imageId)
 {
     QMutexLocker locker(getMutex());
-    
-    if (m_memoryCache.contains(imageId)) {
-        qint64 size = m_memoryCacheSizes.value(imageId, 0);
-        m_memoryCache.remove(imageId);
-        m_memoryCacheSizes.remove(imageId);
-        m_totalMemoryCacheSize -= size;
-        
+    const bool removed = m_memoryCache.remove(imageId);
+    locker.unlock();
+    if (removed) {
         emit memoryCacheCountChanged();
         emit memoryCacheSizeChanged();
     }
@@ -663,8 +646,6 @@ void CacheManager::clearMemoryCache()
     QMutexLocker locker(getMutex());
     
     m_memoryCache.clear();
-    m_memoryCacheSizes.clear();
-    m_totalMemoryCacheSize = 0;
     
     locker.unlock();
     
@@ -794,16 +775,6 @@ bool CacheManager::saveToTemporaryCache(const QString &imageId, const QByteArray
             return false;
         }
     
-    if (isGif && !data.isEmpty()) {
-        const auto hash = QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5).toHex();
-        const QDir tempDirectory(QStandardPaths::writableLocation(QStandardPaths::TempLocation));
-        const QString path = tempDirectory.filePath(QStringLiteral("picapi_%1.gif").arg(QString::fromLatin1(hash)));
-        QSaveFile file(path);
-        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
-            LOG_WARNING(Logger::CATEGORY_CACHE, QString("Failed to write temporary GIF: %1").arg(file.errorString()));
-        }
-    }
-
     const bool enforceLimits = ++m_temporarySaveCounter >= 10;
     if (enforceLimits) {
         m_temporarySaveCounter = 0;
@@ -871,7 +842,34 @@ void CacheManager::loadFromTemporaryCacheAsync(const QString &imageId, bool isGi
     }
 }
 
+QUrl CacheManager::temporaryGifUrl(const QString &imageId)
+{
+    const auto hash = QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5).toHex();
+    const QDir directory(QStandardPaths::writableLocation(QStandardPaths::TempLocation));
+    return QUrl::fromLocalFile(directory.filePath(QStringLiteral("picapi_%1.gif").arg(QString::fromLatin1(hash))));
+}
+
+bool CacheManager::writeTemporaryGif(const QString &imageId, const QByteArray &data)
+{
+    QSaveFile file(temporaryGifUrl(imageId).toLocalFile());
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+}
+
+QByteArray CacheManager::loadPreviewData(const QString &imageId) const
+{
+    auto data = loadFromMemoryCache(imageId);
+    if (data.isEmpty()) {
+        data = loadTemporaryData(imageId, std::nullopt);
+    }
+    return data.isEmpty() ? loadFromCache(imageId) : data;
+}
+
 QByteArray CacheManager::loadFromTemporaryCache(const QString &imageId, bool isGif) const
+{
+    return loadTemporaryData(imageId, isGif);
+}
+
+QByteArray CacheManager::loadTemporaryData(const QString &imageId, std::optional<bool> isGif) const
 {
     CacheConnection connection(m_databasePath);
     auto &database = connection.database();
@@ -882,9 +880,15 @@ QByteArray CacheManager::loadFromTemporaryCache(const QString &imageId, bool isG
     QMutexLocker locker(getMutex());
     
     QSqlQuery query(database);
-    query.prepare(QString("SELECT data FROM %1 WHERE id = ? AND is_gif = ?").arg(TABLE_TEMPORARY));
+    QString statement = QString("SELECT data FROM %1 WHERE id = ?").arg(TABLE_TEMPORARY);
+    if (isGif.has_value()) {
+        statement += QStringLiteral(" AND is_gif = ?");
+    }
+    query.prepare(statement);
     query.addBindValue(imageId);
-    query.addBindValue(isGif ? 1 : 0);
+    if (isGif.has_value()) {
+        query.addBindValue(*isGif ? 1 : 0);
+    }
     
     if (!query.exec() || !query.next()) {
         return QByteArray();
@@ -895,6 +899,7 @@ QByteArray CacheManager::loadFromTemporaryCache(const QString &imageId, bool isG
     return QByteArray();
     }
     
+    locker.unlock();
     return decompressData(compressedData);
 }
 
@@ -992,7 +997,7 @@ int CacheManager::memoryCacheCount() const
 qint64 CacheManager::memoryCacheSize() const
 {
     QMutexLocker locker(getMutex());
-    return m_totalMemoryCacheSize;
+    return m_memoryCache.totalCost();
 }
 
 int CacheManager::diskCacheCount() const
@@ -1351,25 +1356,6 @@ void CacheManager::enforceDiskCacheLimitsAsync()
             enforceDiskCacheLimits();
         });
     }
-}
-
-void CacheManager::enforceMemoryLimits()
-{
-    qint64 targetSize = static_cast<qint64>(Constants::MAX_MEMORY_CACHE_SIZE * Constants::CACHE_CLEANUP_TARGET);
-    
-    while (m_totalMemoryCacheSize > targetSize && !m_memoryCacheSizes.isEmpty()) {
-        QString oldestId = m_memoryCacheSizes.firstKey();
-        qint64 size = m_memoryCacheSizes.value(oldestId, 0);
-        
-        m_memoryCache.remove(oldestId);
-        m_memoryCacheSizes.remove(oldestId);
-        m_totalMemoryCacheSize -= size;
-    }
-}
-
-qint64 CacheManager::calculateDataSize(const QByteArray &data) const
-{
-    return static_cast<qint64>(data.size());
 }
 
 QString CacheManager::detectImageFormat(const QByteArray &data) const

@@ -27,7 +27,6 @@ set(SOURCES
     src/managers/ImageDownloader.cpp
     src/managers/ImageCollection.cpp
     src/managers/ImageCleanupStrategy.cpp
-    src/managers/ImageVisibilityTracker.cpp
     src/managers/ImageMetadataPersistence.cpp
     src/managers/ImageQueueManager.cpp
     src/managers/SettingsManager.cpp
@@ -70,7 +69,6 @@ set(HEADERS
     src/managers/ImageDownloader.h
     src/managers/ImageCollection.h
     src/managers/ImageCleanupStrategy.h
-    src/managers/ImageVisibilityTracker.h
     src/managers/ImageMetadataPersistence.h
     src/managers/ImageQueueManager.h
     src/managers/SettingsManager.h
@@ -104,6 +102,7 @@ qt_add_qml_module(picapiApp
         qml/pages/ViewerPage.qml
         qml/pages/HistoryPage.qml
         qml/components/ImageCard.qml
+        qml/components/MediaSource.qml
         qml/components/ImageGrid.qml
         qml/components/ApiEditor.qml
         qml/components/TagSelector.qml
