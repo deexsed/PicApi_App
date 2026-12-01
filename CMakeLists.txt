@@ -119,6 +119,7 @@ qt_add_qml_module(picapiApp
         qml/styles/themes/DarkTheme.qml
         qml/styles/themes/LightTheme.qml
     RESOURCES
+        resources/picapi-icon.png
         resources/icons/home.svg
         resources/icons/settings.svg
         resources/icons/search.svg
@@ -217,8 +218,12 @@ target_link_libraries(picapiApp PRIVATE
     Qt6::Sql
 )
 
-# Windows-specific libraries for Aero Snap support and resource monitoring
 if(WIN32)
+    enable_language(RC)
+    target_sources(picapiApp PRIVATE resources/picapi.rc)
+    target_include_directories(picapiApp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources")
+    set_property(SOURCE resources/picapi.rc APPEND PROPERTY
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/picapi-icon.ico")
     target_link_libraries(picapiApp PRIVATE dwmapi psapi advapi32)
 elseif(APPLE)
     find_library(SECURITY_FRAMEWORK Security)

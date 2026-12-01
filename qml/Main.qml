@@ -211,35 +211,12 @@ ApplicationWindow {
             anchors.rightMargin: 0
             spacing: theme.spacingSm
             
-            // App icon with gradient background
-            Rectangle {
+            Image {
                 Layout.preferredWidth: theme.iconLg
                 Layout.preferredHeight: theme.iconLg
-                radius: theme.radiusSm
-                
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: theme.gradientPrimaryStart }
-                    GradientStop { position: 1.0; color: theme.gradientPrimaryEnd }
-                }
-                
-                // Glow effect
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    shadowEnabled: true
-                    shadowColor: theme.shadowAccent
-                    shadowBlur: theme.shadowGlow.blur * 0.3
-                    shadowOpacity: theme.shadowGlow.opacity * 0.5
-                }
-                
-                Text {
-                    anchors.centerIn: parent
-                    text: "P"
-                    color: theme.textOnAccent
-                    font.pixelSize: theme.fontSizeSm
-                    font.weight: theme.fontWeightBold
-                    font.family: theme.fontDisplay
-                }
+                source: "qrc:/qt/qml/picapiApp/resources/picapi-icon.png"
+                sourceSize: Qt.size(96, 96)
+                fillMode: Image.PreserveAspectFit
             }
             
             // Title

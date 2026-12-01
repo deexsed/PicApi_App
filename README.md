@@ -56,7 +56,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-Исполняемый файл: `build\picapiApp.exe` (или в подкаталоге, в зависимости от генератора).
+Исполняемый файл: `build\picapiApp.exe` (или в подкаталоге, в зависимости от генератора). Иконка PicAPI встроена в `.exe` и отображается в заголовке окна и на панели задач Windows.
 
 ### Linux
 

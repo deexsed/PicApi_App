@@ -1,4 +1,5 @@
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QtQml>
@@ -37,6 +38,7 @@ int main(int argc, char *argv[])
     app.setOrganizationDomain("deetech.app");
     app.setApplicationName("PicAPI");
     app.setApplicationVersion("1.0.0");
+    app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/picapiApp/resources/picapi-icon.png")));
     
     QQuickStyle::setStyle("Basic");
     
