@@ -23,7 +23,8 @@
       "Removing old images...": "Удаление старых изображений...",
       "Optimizing database...": "Оптимизация базы данных...",
       "Old files cleaned up": "Старые файлы очищены",
-      "Cleanup error": "Ошибка при очистке"
+      "Cleanup error": "Ошибка при очистке",
+      "Cache cleanup failed": "Не удалось очистить кэш"
     }
   }
 }

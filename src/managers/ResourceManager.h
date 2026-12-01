@@ -59,6 +59,7 @@ public:
     void setLockManager(LockManager *lockManager);
     
     // Управление потоками (централизованное)
+    void waitForBackgroundTasks();
     void runInBackground(std::function<void()> task) override;
     void setMaxThreadCount(int maxThreads) override;
     int maxThreadCount() const override;

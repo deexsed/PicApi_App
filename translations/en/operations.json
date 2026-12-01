@@ -23,7 +23,8 @@
       "Removing old images...": "Removing old images...",
       "Optimizing database...": "Optimizing database...",
       "Old files cleaned up": "Old files cleaned up",
-      "Cleanup error": "Cleanup error"
+      "Cleanup error": "Cleanup error",
+      "Cache cleanup failed": "Cache cleanup failed"
     }
   }
 }

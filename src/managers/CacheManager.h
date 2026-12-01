@@ -116,55 +116,15 @@ public:
     void enforceDiskCacheLimitsAsync();
     
 private:
-    // RAII обертка для управления соединением с БД
-    class DatabaseConnectionGuard {
-    public:
-        DatabaseConnectionGuard(QSqlDatabase &database, QString &connectionName)
-            : m_database(database)
-            , m_connectionName(connectionName)
-            , m_shouldClose(false)
-        {
-        }
-        
-        ~DatabaseConnectionGuard() {
-            if (m_shouldClose && m_database.isOpen()) {
-                m_database.close();
-                if (!m_connectionName.isEmpty()) {
-                    QSqlDatabase::removeDatabase(m_connectionName);
-                }
-            }
-        }
-        
-        void setShouldClose(bool shouldClose) {
-            m_shouldClose = shouldClose;
-        }
-        
-        bool open() {
-            if (!m_database.open()) {
-                m_shouldClose = true;  // Закрыть при ошибке
-                return false;
-            }
-            return true;
-        }
-        
-    private:
-        QSqlDatabase &m_database;
-        QString &m_connectionName;
-        bool m_shouldClose;
-    };
-    
-    // Вспомогательный метод для получения мьютекса через LockManager
     QMutex* getMutex() const;
-    
-    // Инициализация базы данных
-    bool ensureDatabaseInitialized() const;
-    void closeDatabase();
-    
+    bool ensureSchema(QSqlDatabase &database) const;
+
     // Работа с БД
     bool saveToDatabase(const QString &tableName, const QString &imageId, const QByteArray &data);
     QByteArray loadFromDatabase(const QString &tableName, const QString &imageId) const;
     bool existsInDatabase(const QString &tableName, const QString &imageId) const;
-    void clearTable(const QString &tableName);
+    bool clearDiskCacheImpl();
+    bool clearTable(const QString &tableName);
     qint64 getTableSize(const QString &tableName) const;
     int getTableCount(const QString &tableName) const;
     
@@ -213,10 +173,10 @@ private:
     mutable QMutex m_mutex;
     
     // SQLite база данных
-    mutable QSqlDatabase m_database;
     QString m_databasePath;
-    mutable QString m_connectionName;
-    mutable bool m_databaseInitialized = false;
+    mutable QMutex m_schemaMutex;
+    mutable bool m_schemaInitialized = false;
+    int m_temporarySaveCounter = 0;
     
     // Имена таблиц
     static constexpr const char* TABLE_IMAGES = "images";

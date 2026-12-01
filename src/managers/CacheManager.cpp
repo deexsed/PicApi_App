@@ -7,6 +7,7 @@
 #include <QStandardPaths>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
@@ -23,6 +24,7 @@
 #include <functional>
 #include <QTimer>
 #include <QCryptographicHash>
+#include <atomic>
 
 CacheManager::CacheManager(QObject *parent)
     : ICacheManager(parent)
@@ -34,48 +36,60 @@ CacheManager::CacheManager(QObject *parent)
     
 }
 
-CacheManager::~CacheManager()
+CacheManager::~CacheManager() = default;
+
+namespace {
+class CacheConnection final
 {
-    closeDatabase();
+public:
+    explicit CacheConnection(const QString &path)
+        : m_name(nextName())
+        , m_database(QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_name))
+    {
+        m_database.setDatabaseName(path);
+        if (!m_database.open()) {
+            LOG_ERROR(Logger::CATEGORY_DATABASE,
+                      QString("Failed to open cache database: %1").arg(m_database.lastError().text()));
+        }
+    }
+
+    CacheConnection(const CacheConnection &) = delete;
+    CacheConnection &operator=(const CacheConnection &) = delete;
+
+    ~CacheConnection()
+    {
+        m_database.close();
+        m_database = QSqlDatabase();
+        QSqlDatabase::removeDatabase(m_name);
+    }
+
+    QSqlDatabase &database() { return m_database; }
+
+private:
+    static QString nextName()
+    {
+        static std::atomic<quint64> sequence{0};
+        return QStringLiteral("PicAPI-Cache-%1").arg(sequence.fetch_add(1, std::memory_order_relaxed));
+    }
+
+    const QString m_name;
+    QSqlDatabase m_database;
+};
 }
 
-bool CacheManager::ensureDatabaseInitialized() const
+bool CacheManager::ensureSchema(QSqlDatabase &database) const
 {
-    if (m_databaseInitialized && m_database.isOpen()) {
-        return true;
-    }
-    
-    // Использовать внутренний мьютекс для инициализации, так как LockManager может быть еще не установлен
-    QMutexLocker locker(&m_mutex);
-    
-    if (m_databaseInitialized && m_database.isOpen()) {
-        return true;
-    }
-    
-    if (m_database.isOpen()) {
-        m_database.close();
-    }
-    if (!m_connectionName.isEmpty()) {
-        QSqlDatabase::removeDatabase(m_connectionName);
-        m_connectionName.clear();
-    }
-    
-    m_connectionName = QString("CacheConnection_%1").arg(reinterpret_cast<quintptr>(this), 0, 16);
-    m_database = QSqlDatabase::addDatabase("QSQLITE", m_connectionName);
-    m_database.setDatabaseName(m_databasePath);
-    
-    // RAII обертка для автоматического закрытия соединения при ошибках
-    DatabaseConnectionGuard guard(m_database, m_connectionName);
-    
-    if (!guard.open()) {
-        LOG_ERROR(Logger::CATEGORY_DATABASE, 
-            QString("Failed to open cache database: %1").arg(m_database.lastError().text()));
-        guard.setShouldClose(true);
+    if (!database.isOpen()) {
         return false;
     }
-    
-    QSqlQuery query(m_database);
-    
+
+    QMutexLocker locker(&m_schemaMutex);
+    if (m_schemaInitialized) {
+        return true;
+    }
+
+    QSqlQuery query(database);
+
     QString createImagesTable = QString(
         "CREATE TABLE IF NOT EXISTS %1 ("
         "id TEXT PRIMARY KEY,"
@@ -88,7 +102,6 @@ bool CacheManager::ensureDatabaseInitialized() const
     if (!query.exec(createImagesTable)) {
         LOG_ERROR(Logger::CATEGORY_DATABASE, 
             QString("Failed to create images table: %1").arg(query.lastError().text()));
-        guard.setShouldClose(true);
         return false;
     }
     
@@ -105,7 +118,6 @@ bool CacheManager::ensureDatabaseInitialized() const
     if (!query.exec(createTemporaryTable)) {
         LOG_ERROR(Logger::CATEGORY_DATABASE, 
             QString("Failed to create temporary table: %1").arg(query.lastError().text()));
-        guard.setShouldClose(true);
         return false;
     }
     
@@ -114,12 +126,6 @@ bool CacheManager::ensureDatabaseInitialized() const
             QString("Failed to enable WAL mode: %1").arg(query.lastError().text()));
     }
     
-    query.exec("PRAGMA synchronous=NORMAL");
-    query.exec("PRAGMA cache_size=10000");
-    query.exec("PRAGMA temp_store=MEMORY");
-    query.exec("PRAGMA page_size=65536");
-    query.exec("PRAGMA auto_vacuum=NONE");
-    query.exec("PRAGMA mmap_size=268435456");
     
     query.exec(QString("CREATE INDEX IF NOT EXISTS idx_images_created ON %1(created_at)").arg(TABLE_IMAGES));
     query.exec(QString("CREATE INDEX IF NOT EXISTS idx_temporary_created ON %1(created_at)").arg(TABLE_TEMPORARY));
@@ -128,27 +134,8 @@ bool CacheManager::ensureDatabaseInitialized() const
     
     LOG_DEBUG(Logger::CATEGORY_DATABASE, "SQLite optimized: WAL mode enabled, indexes created");
     
-    guard.setShouldClose(false);
-    m_databaseInitialized = true;
+    m_schemaInitialized = true;
     return true;
-}
-
-void CacheManager::closeDatabase()
-{
-    QMutexLocker locker(getMutex());
-    
-    if (m_database.isOpen()) {
-        m_database.close();
-    }
-    
-    if (!m_connectionName.isEmpty()) {
-        if (QSqlDatabase::contains(m_connectionName)) {
-        QSqlDatabase::removeDatabase(m_connectionName);
-        }
-        m_connectionName.clear();
-    }
-    
-    m_databaseInitialized = false;
 }
 
 QByteArray CacheManager::compressData(const QByteArray &data, bool isGif) const
@@ -247,7 +234,9 @@ bool CacheManager::saveToDatabase(const QString &tableName, const QString &image
 {
     PROFILE_OPERATION(QString("Save to database: %1/%2").arg(tableName, imageId), Logger::CATEGORY_DATABASE);
     
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return false;
     }
     
@@ -266,7 +255,7 @@ bool CacheManager::saveToDatabase(const QString &tableName, const QString &image
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     query.prepare(QString(
         "INSERT OR REPLACE INTO %1 (id, data, size, created_at) VALUES (?, ?, ?, ?)"
     ).arg(tableName));
@@ -296,7 +285,9 @@ bool CacheManager::saveBatchToDatabase(const QList<BatchItem> &items)
         return true;
     }
     
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return false;
     }
     
@@ -318,13 +309,13 @@ bool CacheManager::saveBatchToDatabase(const QList<BatchItem> &items)
     
     QMutexLocker locker(getMutex());
     
-    if (!m_database.transaction()) {
+    if (!database.transaction()) {
         LOG_ERROR(Logger::CATEGORY_DATABASE, 
-            QString("Failed to start transaction for batch save: %1").arg(m_database.lastError().text()));
+            QString("Failed to start transaction for batch save: %1").arg(database.lastError().text()));
         return false;
     }
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     qint64 currentTime = QDateTime::currentSecsSinceEpoch();
     
     for (const BatchItem &item : compressedItems) {
@@ -340,15 +331,15 @@ bool CacheManager::saveBatchToDatabase(const QList<BatchItem> &items)
         if (!query.exec()) {
             LOG_ERROR(Logger::CATEGORY_DATABASE, 
                 QString("Failed to save item in batch: %1").arg(query.lastError().text()));
-            m_database.rollback();
+            database.rollback();
             return false;
         }
     }
     
-    if (!m_database.commit()) {
+    if (!database.commit()) {
         LOG_ERROR(Logger::CATEGORY_DATABASE, 
-            QString("Failed to commit batch transaction: %1").arg(m_database.lastError().text()));
-        m_database.rollback();
+            QString("Failed to commit batch transaction: %1").arg(database.lastError().text()));
+        database.rollback();
         return false;
     }
     
@@ -359,7 +350,9 @@ QByteArray CacheManager::loadFromDatabase(const QString &tableName, const QStrin
 {
     PROFILE_OPERATION(QString("Load from database: %1/%2").arg(tableName, imageId), Logger::CATEGORY_DATABASE);
     
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return QByteArray();
     }
     
@@ -371,7 +364,7 @@ QByteArray CacheManager::loadFromDatabase(const QString &tableName, const QStrin
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     query.prepare(QString("SELECT data FROM %1 WHERE id = ?").arg(tableName));
     query.addBindValue(imageId);
     
@@ -396,7 +389,9 @@ QByteArray CacheManager::loadFromDatabase(const QString &tableName, const QStrin
 
 bool CacheManager::existsInDatabase(const QString &tableName, const QString &imageId) const
 {
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return false;
     }
     
@@ -408,7 +403,7 @@ bool CacheManager::existsInDatabase(const QString &tableName, const QString &ima
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     query.prepare(QString("SELECT 1 FROM %1 WHERE id = ? LIMIT 1").arg(tableName));
     query.addBindValue(imageId);
     
@@ -419,32 +414,38 @@ bool CacheManager::existsInDatabase(const QString &tableName, const QString &ima
     return query.next();
 }
 
-void CacheManager::clearTable(const QString &tableName)
+bool CacheManager::clearTable(const QString &tableName)
 {
-    if (!ensureDatabaseInitialized()) {
-        return;
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
+        return false;
     }
     
     if (!isValidTableName(tableName)) {
         LOG_WARNING(Logger::CATEGORY_DATABASE, 
             QString("Invalid table name: %1").arg(tableName));
-        return;
+        return false;
     }
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     if (!query.exec(QString("DELETE FROM %1").arg(tableName))) {
         LOG_ERROR(Logger::CATEGORY_DATABASE, 
             QString("Failed to clear table: %1").arg(query.lastError().text()));
-}
+        return false;
+    }
 
     query.exec("VACUUM");
+    return true;
 }
 
 qint64 CacheManager::getTableSize(const QString &tableName) const
 {
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return 0;
     }
     
@@ -456,7 +457,7 @@ qint64 CacheManager::getTableSize(const QString &tableName) const
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     query.prepare(QString("SELECT SUM(size) FROM %1").arg(tableName));
     
     if (!query.exec() || !query.next()) {
@@ -468,7 +469,9 @@ qint64 CacheManager::getTableSize(const QString &tableName) const
 
 int CacheManager::getTableCount(const QString &tableName) const
 {
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return 0;
     }
     
@@ -480,7 +483,7 @@ int CacheManager::getTableCount(const QString &tableName) const
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     query.prepare(QString("SELECT COUNT(*) FROM %1").arg(tableName));
     
     if (!query.exec() || !query.next()) {
@@ -674,7 +677,7 @@ void CacheManager::clearMemoryCache()
     emit cacheCleared();
 }
 
-void CacheManager::clearDiskCache()
+bool CacheManager::clearDiskCacheImpl()
 {
     const QString operationId = "clearDiskCache";
     
@@ -685,13 +688,19 @@ void CacheManager::clearDiskCache()
     if (m_progressManager) {
         m_progressManager->updateProgress(operationId, 1, tr("Clearing images..."));
     }
-    clearTable(TABLE_IMAGES);
+    const bool success = clearTable(TABLE_IMAGES);
     
     if (m_progressManager) {
-        m_progressManager->finishOperation(operationId, true, tr("Disk cache cleared"));
+        m_progressManager->finishOperation(operationId, success, success ? tr("Disk cache cleared") : tr("Cache cleanup failed"));
     }
     
     emit diskCacheSizeChanged();
+    return success;
+}
+
+void CacheManager::clearDiskCache()
+{
+    clearDiskCacheImpl();
 }
 
 void CacheManager::clearAllCache()
@@ -710,10 +719,10 @@ void CacheManager::clearAllCache()
     if (m_progressManager) {
         m_progressManager->updateProgress(operationId, 2, tr("Clearing disk cache..."));
     }
-    clearDiskCache();
+    const bool success = clearDiskCacheImpl();
     
     if (m_progressManager) {
-        m_progressManager->finishOperation(operationId, true, tr("All cache cleared"));
+        m_progressManager->finishOperation(operationId, success, success ? tr("All cache cleared") : tr("Cache cleanup failed"));
     }
 }
 
@@ -758,7 +767,9 @@ void CacheManager::clearAllCacheAsync()
 
 bool CacheManager::saveToTemporaryCache(const QString &imageId, const QByteArray &data, bool isGif)
 {
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return false;
     }
     
@@ -766,7 +777,7 @@ bool CacheManager::saveToTemporaryCache(const QString &imageId, const QByteArray
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     query.prepare(QString(
         "INSERT OR REPLACE INTO %1 (id, data, size, is_gif, created_at) VALUES (?, ?, ?, ?, ?)"
     ).arg(TABLE_TEMPORARY));
@@ -784,35 +795,28 @@ bool CacheManager::saveToTemporaryCache(const QString &imageId, const QByteArray
         }
     
     if (isGif && !data.isEmpty()) {
-        locker.unlock(); // Разблокировать перед операциями с файлами
-        static QString cachedTempDir;
-        if (cachedTempDir.isEmpty()) {
-            cachedTempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+        const auto hash = QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5).toHex();
+        const QDir tempDirectory(QStandardPaths::writableLocation(QStandardPaths::TempLocation));
+        const QString path = tempDirectory.filePath(QStringLiteral("picapi_%1.gif").arg(QString::fromLatin1(hash)));
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+            LOG_WARNING(Logger::CATEGORY_CACHE, QString("Failed to write temporary GIF: %1").arg(file.errorString()));
         }
-        QString tempDir = cachedTempDir;
-        
-        QByteArray hashBytes = QCryptographicHash::hash(imageId.toUtf8(), QCryptographicHash::Md5);
-        QString safeId = QString::fromLatin1(hashBytes.toHex());
-        QString tempFile = QString("%1/picapi_%2.gif").arg(tempDir, safeId);
-        
-        QFile file(tempFile);
-        if (file.open(QIODevice::WriteOnly)) {
-            file.write(data);
-        file.close();
-        }
-        locker.relock();
     }
-        
-            emit diskCacheSizeChanged();
-            emit temporaryCacheSizeChanged();
-            emit temporaryCacheCountChanged();
-    
-    static int saveCounter = 0;
-    if (++saveCounter >= 10) {
-        saveCounter = 0;
+
+    const bool enforceLimits = ++m_temporarySaveCounter >= 10;
+    if (enforceLimits) {
+        m_temporarySaveCounter = 0;
+    }
+    locker.unlock();
+
+    emit diskCacheSizeChanged();
+    emit temporaryCacheSizeChanged();
+    emit temporaryCacheCountChanged();
+    if (enforceLimits) {
         enforceTemporaryCacheLimitsAsync();
     }
-    
+
     return true;
 }
     
@@ -869,13 +873,15 @@ void CacheManager::loadFromTemporaryCacheAsync(const QString &imageId, bool isGi
 
 QByteArray CacheManager::loadFromTemporaryCache(const QString &imageId, bool isGif) const
 {
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return QByteArray();
     }
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     query.prepare(QString("SELECT data FROM %1 WHERE id = ? AND is_gif = ?").arg(TABLE_TEMPORARY));
     query.addBindValue(imageId);
     query.addBindValue(isGif ? 1 : 0);
@@ -894,13 +900,15 @@ QByteArray CacheManager::loadFromTemporaryCache(const QString &imageId, bool isG
 
 bool CacheManager::isTemporaryCached(const QString &imageId, bool isGif) const
 {
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return false;
     }
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     query.prepare(QString("SELECT 1 FROM %1 WHERE id = ? AND is_gif = ? LIMIT 1").arg(TABLE_TEMPORARY));
     query.addBindValue(imageId);
     query.addBindValue(isGif ? 1 : 0);
@@ -920,7 +928,7 @@ void CacheManager::clearTemporaryCache()
         m_progressManager->startOperation(operationId, tr("Clearing temporary cache"), 1);
     }
     
-    clearTable(TABLE_TEMPORARY);
+    bool success = clearTable(TABLE_TEMPORARY);
     
     QString tempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
     QDir dir(tempDir);
@@ -931,6 +939,8 @@ void CacheManager::clearTemporaryCache()
     for (const QFileInfo &fileInfo : files) {
         if (QFile::remove(fileInfo.absoluteFilePath())) {
             ++removedCount;
+        } else {
+            success = false;
         }
     }
     if (removedCount > 0) {
@@ -939,7 +949,7 @@ void CacheManager::clearTemporaryCache()
     }
     
     if (m_progressManager) {
-        m_progressManager->finishOperation(operationId, true, tr("Temporary cache cleared"));
+        m_progressManager->finishOperation(operationId, success, success ? tr("Temporary cache cleared") : tr("Cache cleanup failed"));
     }
     
     emit diskCacheSizeChanged();
@@ -1009,13 +1019,15 @@ int CacheManager::temporaryCacheCount() const
 
 qint64 CacheManager::getImageSize(const QString &imageId) const
 {
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return 0;
     }
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     query.prepare(QString("SELECT size FROM %1 WHERE id = ?").arg(TABLE_IMAGES));
     query.addBindValue(imageId);
     
@@ -1095,7 +1107,9 @@ void CacheManager::cleanupOldFiles(int keepImages)
         m_progressManager->startOperation(operationId, tr("Cleaning up old files"), 2);
     }
     
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         if (m_progressManager) {
             m_progressManager->finishOperation(operationId, false, tr("Database initialization error"));
         }
@@ -1104,9 +1118,9 @@ void CacheManager::cleanupOldFiles(int keepImages)
     
     QMutexLocker locker(getMutex());
     
-    if (!m_database.transaction()) {
+    if (!database.transaction()) {
         LOG_ERROR(Logger::CATEGORY_DATABASE, 
-            QString("Failed to start transaction for cleanup: %1").arg(m_database.lastError().text()));
+            QString("Failed to start transaction for cleanup: %1").arg(database.lastError().text()));
         locker.unlock();
         if (m_progressManager) {
             m_progressManager->finishOperation(operationId, false, tr("Transaction start error"));
@@ -1114,7 +1128,7 @@ void CacheManager::cleanupOldFiles(int keepImages)
         return;
     }
     
-    QSqlQuery query(m_database);
+    QSqlQuery query(database);
     bool success = true;
     
     if (m_progressManager) {
@@ -1137,10 +1151,10 @@ void CacheManager::cleanupOldFiles(int keepImages)
     }
     
     if (success) {
-        if (!m_database.commit()) {
+        if (!database.commit()) {
             LOG_ERROR(Logger::CATEGORY_DATABASE, 
-                QString("Failed to commit transaction: %1").arg(m_database.lastError().text()));
-            m_database.rollback();
+                QString("Failed to commit transaction: %1").arg(database.lastError().text()));
+            database.rollback();
             success = false;
         } else {
             if (m_progressManager) {
@@ -1151,7 +1165,7 @@ void CacheManager::cleanupOldFiles(int keepImages)
     query.exec("VACUUM");
         }
     } else {
-        m_database.rollback();
+        database.rollback();
     }
     
     locker.unlock();
@@ -1178,13 +1192,15 @@ void CacheManager::cleanupOldFilesAsync(int keepImages)
 
 void CacheManager::enforceTemporaryCacheLimits()
 {
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return;
     }
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery sizeQuery(m_database);
+    QSqlQuery sizeQuery(database);
     sizeQuery.prepare(QString("SELECT SUM(size) FROM %1").arg(TABLE_TEMPORARY));
     if (!sizeQuery.exec() || !sizeQuery.next()) {
         return;
@@ -1196,7 +1212,7 @@ void CacheManager::enforceTemporaryCacheLimits()
     bool needsSizeCleanup = currentSize > threshold;
     
     qint64 maxAge = QDateTime::currentSecsSinceEpoch() - Constants::MAX_TEMPORARY_CACHE_AGE_SECONDS;
-    QSqlQuery ageQuery(m_database);
+    QSqlQuery ageQuery(database);
     ageQuery.prepare(QString("DELETE FROM %1 WHERE created_at < ?").arg(TABLE_TEMPORARY));
     ageQuery.addBindValue(maxAge);
     
@@ -1210,7 +1226,7 @@ void CacheManager::enforceTemporaryCacheLimits()
         qint64 targetSize = static_cast<qint64>(Constants::MAX_TEMPORARY_CACHE_SIZE_BYTES * 0.7);
         
         while (currentSize > targetSize) {
-            QSqlQuery deleteQuery(m_database);
+            QSqlQuery deleteQuery(database);
             deleteQuery.prepare(QString(
                 "DELETE FROM %1 WHERE id = (SELECT id FROM %1 ORDER BY created_at ASC LIMIT 1)"
             ).arg(TABLE_TEMPORARY));
@@ -1261,13 +1277,15 @@ void CacheManager::enforceTemporaryCacheLimitsAsync()
 
 void CacheManager::enforceDiskCacheLimits()
 {
-    if (!ensureDatabaseInitialized()) {
+    CacheConnection connection(m_databasePath);
+    auto &database = connection.database();
+    if (!ensureSchema(database)) {
         return;
     }
     
     QMutexLocker locker(getMutex());
     
-    QSqlQuery sizeQuery(m_database);
+    QSqlQuery sizeQuery(database);
     sizeQuery.prepare(QString("SELECT SUM(size) FROM %1").arg(TABLE_IMAGES));
     if (!sizeQuery.exec() || !sizeQuery.next()) {
         return;
@@ -1289,7 +1307,7 @@ void CacheManager::enforceDiskCacheLimits()
     int deletedCount = 0;
     
     while (currentSize > targetSize) {
-        QSqlQuery deleteQuery(m_database);
+        QSqlQuery deleteQuery(database);
         deleteQuery.prepare(QString(
             "DELETE FROM %1 WHERE id = (SELECT id FROM %1 ORDER BY created_at ASC LIMIT 1)"
         ).arg(TABLE_IMAGES));

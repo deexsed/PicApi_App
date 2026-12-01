@@ -178,13 +178,8 @@ int main(int argc, char *argv[])
     // Load saved APIs and fetch initial data
     apiModel.loadFromSettings();
     
-    // Очистка временного кэша при выходе из приложения
-    QObject::connect(&app, &QGuiApplication::aboutToQuit, [&serviceLocator]() {
-        if (serviceLocator.cacheManager()) {
-            serviceLocator.cacheManager()->clearTemporaryCache();
-        }
-    });
-    
-    return app.exec();
+    const int exitCode = app.exec();
+    resourceManager.waitForBackgroundTasks();
+    cacheManager.clearTemporaryCache();
+    return exitCode;
 }
-

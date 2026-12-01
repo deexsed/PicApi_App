@@ -651,6 +651,11 @@ void ResourceManager::forceMemoryUnload()
     }
 }
 
+void ResourceManager::waitForBackgroundTasks()
+{
+    m_threadPool->waitForDone();
+}
+
 void ResourceManager::runInBackground(std::function<void()> task)
 {
     if (!task) {
