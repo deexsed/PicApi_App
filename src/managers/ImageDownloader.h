@@ -89,11 +89,9 @@ private:
         QString url;
         bool isGif;
         bool isTemporary;
+        quint64 generation = 0;
         QString filePath;  // Для сохранения в файл
     };
-    
-    void setIsDownloading(bool downloading);
-    void setDownloadProgress(double progress);
     
     /**
      * @brief Обработать успешную загрузку изображения
@@ -164,6 +162,7 @@ private:
     double m_downloadProgress = 0.0;
     int m_completedDownloads = 0;
     int m_totalDownloads = 0;
+    quint64 m_generation = 0;
 };
 
 #endif // IMAGEDOWNLOADER_H

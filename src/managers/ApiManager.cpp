@@ -87,12 +87,15 @@ void ApiManager::setResourceManager(ResourceManager *resourceManager)
 
 void ApiManager::cancelAllRequests()
 {
-    for (auto it = m_pendingRequests.begin(); it != m_pendingRequests.end(); ++it) {
-        it.key()->abort();
-    }
+    ++m_requestGeneration;
+    ++m_discoveryGeneration;
+    m_discoveryState.active = false;
+    const auto replies = m_pendingRequests.keys();
     m_pendingRequests.clear();
     m_requestQueue.clear();
-    m_activeRequests = 0;
+    for (QNetworkReply *reply : replies) {
+        reply->abort();
+    }
     setIsLoading(false);
 }
 
@@ -164,7 +167,7 @@ void ApiManager::fetchTags(const QString &apiId)
     }
     
     // Запросы тегов также используют очередь для контроля параллельных запросов
-    if (m_activeRequests >= Constants::MAX_CONCURRENT_REQUESTS) {
+    if (m_pendingRequests.size() >= Constants::MAX_CONCURRENT_REQUESTS) {
         QueuedRequest queued;
         queued.apiId = apiId;
         queued.category = QString();
@@ -224,17 +227,22 @@ void ApiManager::discoverTags(const QString &baseUrl)
 
 void ApiManager::cancelTagsDiscovery()
 {
+    ++m_discoveryGeneration;
     m_discoveryState.active = false;
-    
-    // Отменяем все discovery запросы
-    for (auto it = m_pendingRequests.begin(); it != m_pendingRequests.end(); ) {
+
+    QList<QNetworkReply *> cancelled;
+    for (auto it = m_pendingRequests.begin(); it != m_pendingRequests.end();) {
         if (it.value().type == RequestType::TagsDiscovery) {
-            it.key()->abort();
+            cancelled.append(it.key());
             it = m_pendingRequests.erase(it);
         } else {
             ++it;
         }
     }
+    for (QNetworkReply *reply : cancelled) {
+        reply->abort();
+    }
+    processRequestQueue();
 }
 
 void ApiManager::tryNextTagsEndpoint()
@@ -250,6 +258,7 @@ void ApiManager::tryNextTagsEndpoint()
         return;
     }
     
+    const quint64 generation = m_discoveryGeneration;
     QString endpoint = m_discoveryState.endpointsToTry.at(m_discoveryState.currentIndex);
     QString fullUrl = m_discoveryState.baseUrl + endpoint;
     
@@ -257,6 +266,10 @@ void ApiManager::tryNextTagsEndpoint()
                                m_discoveryState.currentIndex + 1, 
                                m_discoveryState.endpointsToTry.size());
     
+    if (generation != m_discoveryGeneration || !m_discoveryState.active) {
+        return;
+    }
+
     QUrl url(fullUrl);
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader, "PicAPI/1.0");
@@ -265,12 +278,13 @@ void ApiManager::tryNextTagsEndpoint()
     QNetworkReply *reply = m_networkManager->get(request);
     
     RequestInfo info;
+    info.generation = m_requestGeneration;
     info.apiId = m_discoveryState.baseUrl;
     info.type = RequestType::TagsDiscovery;
+    info.discoveryGeneration = generation;
     info.discoveryEndpoint = endpoint;
     m_pendingRequests[reply] = info;
     
-    ++m_activeRequests;
     setIsLoading(true);
 }
 
@@ -308,7 +322,7 @@ QVariantMap ApiManager::getProviderInfo(const QString &apiId) const
 
 void ApiManager::fetchFromProvider(const QString &apiId, const QString &category, bool nsfw)
 {
-    if (m_activeRequests >= Constants::MAX_CONCURRENT_REQUESTS) {
+    if (m_pendingRequests.size() >= Constants::MAX_CONCURRENT_REQUESTS) {
         QueuedRequest queued;
         queued.apiId = apiId;
         queued.category = category;
@@ -330,19 +344,11 @@ void ApiManager::executeRequest(const QString &apiId, const QString &category, b
         QString errorMsg = QString("Unknown API provider: %1").arg(apiId);
         LOG_ERROR(Logger::CATEGORY_API, errorMsg);
         setErrorMessage(errorMsg);
-        // Уменьшаем счетчик активных запросов, так как запрос не был выполнен
-        if (m_activeRequests > 0) {
-            --m_activeRequests;
-        }
         processRequestQueue();
         return;
     }
     
     if (!provider->enabled) {
-        // Уменьшаем счетчик активных запросов, так как запрос не был выполнен
-        if (m_activeRequests > 0) {
-            --m_activeRequests;
-        }
         processRequestQueue();
         return;
     }
@@ -361,10 +367,6 @@ void ApiManager::executeRequest(const QString &apiId, const QString &category, b
                 QString errorMsg = QString("API %1 requires authentication. Please set credentials in settings.").arg(provider->name);
                 LOG_WARNING(Logger::CATEGORY_API, errorMsg);
                 setErrorMessage(errorMsg);
-                // Уменьшаем счетчик активных запросов, так как запрос не был выполнен
-                if (m_activeRequests > 0) {
-                    --m_activeRequests;
-                }
                 processRequestQueue();
                 return;
             }
@@ -372,10 +374,6 @@ void ApiManager::executeRequest(const QString &apiId, const QString &category, b
             QString errorMsg = QString("API %1 requires an API key. Please set it in settings.").arg(provider->name);
             LOG_WARNING(Logger::CATEGORY_API, errorMsg);
             setErrorMessage(errorMsg);
-            // Уменьшаем счетчик активных запросов, так как запрос не был выполнен
-            if (m_activeRequests > 0) {
-                --m_activeRequests;
-            }
             processRequestQueue();
             return;
         }
@@ -432,12 +430,12 @@ void ApiManager::executeRequest(const QString &apiId, const QString &category, b
     QNetworkReply *reply = m_networkManager->get(request);
     
     RequestInfo info;
+    info.generation = m_requestGeneration;
     info.apiId = apiId;
     info.category = actualCategory;
     info.nsfw = actualNsfw;
     m_pendingRequests.insert(reply, info);
     
-    ++m_activeRequests;
     setIsLoading(true);
     emit requestStarted();
 }
@@ -454,7 +452,7 @@ void ApiManager::processRequestQueue()
     int processed = 0;
     // Используем константу из Constants.h
     
-    while (m_activeRequests < Constants::MAX_CONCURRENT_REQUESTS && !m_requestQueue.isEmpty() && processed < Constants::MAX_PROCESS_PER_CALL) {
+    while (m_pendingRequests.size() < Constants::MAX_CONCURRENT_REQUESTS && !m_requestQueue.isEmpty() && processed < Constants::MAX_PROCESS_PER_CALL) {
         QueuedRequest queued = m_requestQueue.takeFirst();
         if (queued.type == RequestType::Tags) {
             executeTagsRequest(queued.apiId);
@@ -466,12 +464,12 @@ void ApiManager::processRequestQueue()
     
     m_processingQueue = false;
     
-    if (m_activeRequests == 0 && m_requestQueue.isEmpty()) {
+    if (m_pendingRequests.size() == 0 && m_requestQueue.isEmpty()) {
         setIsLoading(false);
     }
     
     // Это предотвратит блокировку потока и рекурсивные вызовы
-    if (!m_requestQueue.isEmpty() && m_activeRequests < Constants::MAX_CONCURRENT_REQUESTS) {
+    if (!m_requestQueue.isEmpty() && m_pendingRequests.size() < Constants::MAX_CONCURRENT_REQUESTS) {
         QTimer::singleShot(Constants::API_DEFERRED_EXECUTION_MS, this, [this]() {
             processRequestQueue();
         });
@@ -485,10 +483,6 @@ void ApiManager::executeTagsRequest(const QString &apiId)
         QString errorMsg = QString("Unknown API provider: %1").arg(apiId);
         LOG_ERROR(Logger::CATEGORY_API, errorMsg);
         setErrorMessage(errorMsg);
-        // Уменьшаем счетчик активных запросов, так как запрос не был выполнен
-        if (m_activeRequests > 0) {
-            --m_activeRequests;
-        }
         processRequestQueue();
         return;
     }
@@ -496,10 +490,6 @@ void ApiManager::executeTagsRequest(const QString &apiId)
     if (provider->tagsEndpoint.isEmpty()) {
         // Провайдер не поддерживает загрузку тегов, возвращаем хардкоженные
         emit tagsReceived(apiId, provider->categories);
-        // Уменьшаем счетчик активных запросов, так как запрос не был выполнен
-        if (m_activeRequests > 0) {
-            --m_activeRequests;
-        }
         processRequestQueue();
         return;
     }
@@ -519,11 +509,11 @@ void ApiManager::executeTagsRequest(const QString &apiId)
     QNetworkReply *reply = m_networkManager->get(request);
     
     RequestInfo info;
+    info.generation = m_requestGeneration;
     info.apiId = apiId;
     info.type = RequestType::Tags;
     m_pendingRequests[reply] = info;
     
-    ++m_activeRequests;
     setIsLoading(true);
     emit requestStarted();
 }
@@ -534,97 +524,50 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
         return;
     }
     
-    QNetworkReply::NetworkError error = reply->error();
-    QString errorString = reply->errorString();
-    QByteArray data = reply->readAll();
     reply->deleteLater();
-    
-    --m_activeRequests;
-    if (m_activeRequests < 0) {
-        m_activeRequests = 0;
-    }
-    
-    // Попробовать обработать очередь после завершения запроса
-    processRequestQueue();
-    
-    auto it = m_pendingRequests.find(reply);
+    const auto it = m_pendingRequests.find(reply);
     if (it == m_pendingRequests.end()) {
         return;
     }
-    
-    RequestInfo reqInfo = it.value();
+
+    const RequestInfo reqInfo = it.value();
     m_pendingRequests.erase(it);
-    
-    // Обработка TagsDiscovery - отдельная логика (синхронная, так как быстрая)
+
+    const auto error = reply->error();
+    const QString errorString = reply->errorString();
+    const QByteArray data = error == QNetworkReply::NoError ? reply->readAll() : QByteArray{};
+    processRequestQueue();
+
+    if (reqInfo.generation != m_requestGeneration) {
+        return;
+    }
     if (reqInfo.type == RequestType::TagsDiscovery) {
-        if (error != QNetworkReply::NoError) {
-            // Пробуем следующий эндпоинт
-            m_discoveryState.currentIndex++;
-            tryNextTagsEndpoint();
-            return;
-        }
-        
-        if (data.isEmpty()) {
-            m_discoveryState.currentIndex++;
-            tryNextTagsEndpoint();
-            return;
-        }
-        
-        // Парсинг JSON в фоновом потоке для TagsDiscovery
-        if (m_resourceManager) {
-            m_resourceManager->runInBackground([this, data, reqInfo]() {
-                QJsonParseError parseError;
-                QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-                
-                if (parseError.error != QJsonParseError::NoError) {
-                    // Не JSON - пробуем следующий
-                    QTimer::singleShot(0, this, [this]() {
-                        m_discoveryState.currentIndex++;
-                        tryNextTagsEndpoint();
-                    });
-                    return;
-                }
-                
-                // Пробуем распарсить теги
-                QStringList tags = parseTagsFromJson(doc);
-                QString discoveryEndpoint = reqInfo.discoveryEndpoint;
-                QString baseUrl = m_discoveryState.baseUrl;
-                
-                // Вернуться в главный поток для эмиссии сигналов
-                QTimer::singleShot(0, this, [this, tags, discoveryEndpoint, baseUrl]() {
-                    if (tags.size() >= 3) {  // Минимум 3 тега для валидного результата
-                        m_discoveryState.active = false;
-                        emit tagsDiscovered(baseUrl, tags, discoveryEndpoint);
-                    } else {
-                        // Недостаточно тегов - пробуем следующий
-                        m_discoveryState.currentIndex++;
-                        tryNextTagsEndpoint();
-                    }
-                });
-            });
-        } else {
-            QJsonParseError parseError;
-            QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-            
-            if (parseError.error != QJsonParseError::NoError) {
-                m_discoveryState.currentIndex++;
-                tryNextTagsEndpoint();
+        auto finish = [this, reqInfo](const QStringList &tags) {
+            if (!m_discoveryState.active || reqInfo.discoveryGeneration != m_discoveryGeneration) {
                 return;
             }
-            
-            QStringList tags = parseTagsFromJson(doc);
-            
             if (tags.size() >= 3) {
                 m_discoveryState.active = false;
-                emit tagsDiscovered(m_discoveryState.baseUrl, tags, reqInfo.discoveryEndpoint);
+                emit tagsDiscovered(reqInfo.apiId, tags, reqInfo.discoveryEndpoint);
             } else {
-                m_discoveryState.currentIndex++;
+                ++m_discoveryState.currentIndex;
                 tryNextTagsEndpoint();
             }
+        };
+
+        if (error != QNetworkReply::NoError || data.isEmpty()) {
+            finish({});
+        } else if (m_resourceManager) {
+            m_resourceManager->runInBackground([this, data, finish]() {
+                const auto tags = parseTagsFromJson(QJsonDocument::fromJson(data));
+                QTimer::singleShot(0, this, [finish, tags]() { finish(tags); });
+            });
+        } else {
+            finish(parseTagsFromJson(QJsonDocument::fromJson(data)));
         }
         return;
     }
-    
+
     if (error != QNetworkReply::NoError) {
         QString errorMsg = QString("Network error (%1): %2").arg(reqInfo.apiId, errorString);
         LOG_ERROR(Logger::CATEGORY_NETWORK, errorMsg);
@@ -655,7 +598,10 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
                 QString apiId = reqInfo.apiId;
                 QString errorStr = parseError.errorString();
                 int offset = parseError.offset;
-                QTimer::singleShot(0, this, [this, apiId, errorStr, offset]() {
+                QTimer::singleShot(0, this, [this, generation = reqInfo.generation, apiId, errorStr, offset]() {
+                    if (generation != m_requestGeneration) {
+                        return;
+                    }
                     QString errorMsg = QString("JSON parse error (%1): %2 at position %3")
                                        .arg(apiId, errorStr)
                                        .arg(offset);
@@ -669,7 +615,10 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
             // Проверяем, что документ не пустой
             if (doc.isNull() || (doc.isObject() && doc.object().isEmpty() && !doc.isArray())) {
                 QString apiId = reqInfo.apiId;
-                QTimer::singleShot(0, this, [this, apiId]() {
+                QTimer::singleShot(0, this, [this, generation = reqInfo.generation, apiId]() {
+                    if (generation != m_requestGeneration) {
+                        return;
+                    }
                     QString errorMsg = QString("Empty JSON document from %1").arg(apiId);
                     setErrorMessage(errorMsg);
                     LOG_WARNING(Logger::CATEGORY_API, errorMsg);
@@ -681,7 +630,10 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
             const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(reqInfo.apiId);
             if (!provider) {
                 QString apiId = reqInfo.apiId;
-                QTimer::singleShot(0, this, [this, apiId]() {
+                QTimer::singleShot(0, this, [this, generation = reqInfo.generation, apiId]() {
+                    if (generation != m_requestGeneration) {
+                        return;
+                    }
                     QString errorMsg = QString("Unknown provider: %1").arg(apiId);
                     setErrorMessage(errorMsg);
                     LOG_ERROR(Logger::CATEGORY_API, errorMsg);
@@ -700,7 +652,10 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
                 
                 QString apiId = reqInfo.apiId;
                 // Вернуться в главный поток для эмиссии сигналов
-                QTimer::singleShot(0, this, [this, apiId, tags]() {
+                QTimer::singleShot(0, this, [this, generation = reqInfo.generation, apiId, tags]() {
+                    if (generation != m_requestGeneration) {
+                        return;
+                    }
                     LOG_DEBUG(Logger::CATEGORY_API, 
                         QString("Tags received from API %1: %2 tags").arg(apiId).arg(tags.size()));
                     emit tagsReceived(apiId, tags);
@@ -717,7 +672,10 @@ void ApiManager::onNetworkReply(QNetworkReply *reply)
             }
             
             // Вернуться в главный поток для эмиссии сигналов
-            QTimer::singleShot(0, this, [this, image]() {
+            QTimer::singleShot(0, this, [this, generation = reqInfo.generation, image]() {
+                if (generation != m_requestGeneration) {
+                    return;
+                }
                 if (!image.url.isEmpty() && isValidImageUrl(image.url)) {
                     LOG_DEBUG(Logger::CATEGORY_API, 
                         QString("Image received from API: %1 (id: %2)").arg(image.sourceApi, image.id));

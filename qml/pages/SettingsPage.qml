@@ -10,6 +10,7 @@ Item {
     required property QtObject themeRef
     property bool showApiEditor: false
     property string editingApiId: ""
+    readonly property var providerManager: apiManager
     
     // Helper function to count enabled categories
     function getEnabledCategoriesCount(apiId, allCategories) {
@@ -2318,6 +2319,7 @@ Item {
                 
                 sourceComponent: ApiEditor {
                     themeRef: root.themeRef
+                    apiManager: root.providerManager
                     
                     Component.onCompleted: {
                         if (root.editingApiId.length > 0) {
@@ -2333,37 +2335,34 @@ Item {
                         }
                     }
                     
-                    onSaveRequested: function(id, name, url) {
-                        if (userActionTracker) {
-                            if (id.length > 0) {
-                                userActionTracker.recordUserAction("API updated", {
-                                    "apiId": id,
-                                    "apiName": name,
-                                    "type": "SettingsChange"
-                                })
-                            } else {
-                                userActionTracker.recordUserAction("API added", {
-                                    "apiName": name,
+                    onSaveRequested: function(config) {
+                        const editingId = root.editingApiId
+                        if (!config.isBuiltIn) {
+                            if (userActionTracker) {
+                                userActionTracker.recordUserAction(editingId ? "API updated" : "API added", {
+                                    "apiId": editingId,
+                                    "apiName": config.name,
                                     "type": "SettingsChange"
                                 })
                             }
-                        }
-                        if (id.length > 0) {
-                            for (var i = 0; i < apiModel.count; i++) {
-                                var api = apiModel.getApi(i)
-                                if (api.id === id) {
-                                    apiModel.updateApi(i, name, url)
-                                    break
+                            if (editingId) {
+                                for (let i = 0; i < apiModel.count; ++i) {
+                                    if (apiModel.getApi(i).id === editingId) {
+                                        apiModel.updateApi(i, config.name, config.baseUrl)
+                                        break
+                                    }
                                 }
+                            } else {
+                                apiModel.addApi(config.name, config.baseUrl)
                             }
-                        } else {
-                            apiModel.addApi(name, url)
                         }
+                        apiManager.cancelTagsDiscovery()
                         root.showApiEditor = false
                         apiEditorLoader.active = false
                     }
-                    
+
                     onCancelRequested: {
+                        apiManager.cancelTagsDiscovery()
                         if (userActionTracker) {
                             userActionTracker.recordUserAction("API editor cancelled", {
                                 "type": "SettingsChange"

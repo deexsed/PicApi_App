@@ -301,8 +301,10 @@ private:
     struct RequestInfo {
         QString apiId;
         QString category;
-        bool nsfw;
+        bool nsfw = false;
         RequestType type = RequestType::Image;
+        quint64 generation = 0;
+        quint64 discoveryGeneration = 0;
         QString discoveryEndpoint;  // Для TagsDiscovery
     };
     QMap<QNetworkReply*, RequestInfo> m_pendingRequests;
@@ -320,7 +322,8 @@ private:
     QString m_currentApi;
     QString m_currentTag;
     QString m_errorMessage;
-    int m_activeRequests = 0;
+    quint64 m_requestGeneration = 0;
+    quint64 m_discoveryGeneration = 0;
     
     // Очередь запросов для контроля параллельных запросов
     struct QueuedRequest {

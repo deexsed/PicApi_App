@@ -8,7 +8,7 @@ Rectangle {
     color: themeRef.transparent
     
     required property QtObject themeRef
-    property var apiManager: null
+    required property var apiManager
     property string editingId: ""
     property bool isEditing: editingId.length > 0
     property bool isBuiltIn: false
@@ -16,18 +16,14 @@ Rectangle {
     signal saveRequested(var apiConfig)
     signal cancelRequested()
     
-    function startEditing(apiId) {
-        if (!apiManager) return
-        
-        let info = apiManager.getProviderInfo(apiId)
-        if (!info.id) return
-        
-        editingId = info.id
+    function startEditing(apiId, name, url) {
+        const info = apiManager.getProviderInfo(apiId)
+        editingId = apiId
         isBuiltIn = info.isBuiltIn || false
-        nameField.text = info.name || ""
-        baseUrlField.text = info.baseUrl || ""
-        endpointField.text = info.imageEndpoint || ""
-        imagePathField.text = info.imageUrlPath || ""
+        nameField.text = info.name || name
+        baseUrlField.text = info.baseUrl || url
+        endpointField.text = info.imageEndpoint || "/{category}"
+        imagePathField.text = info.imageUrlPath || "url"
         categoriesField.text = (info.categories || []).join(", ")
         supportsNsfwSwitch.checked = info.supportsNsfw || false
         
@@ -316,7 +312,7 @@ Rectangle {
                                     if (apiManager && baseUrlField.text.length > 0) {
                                         parent.isSearching = true
                                         autoDetectStatus.text = qsTr("Searching...")
-                                        apiManager.discoverTags(baseUrlField.text)
+                                        apiManager.discoverTags(baseUrlField.text.trim())
                                     }
                                 }
                             }
@@ -354,7 +350,7 @@ Rectangle {
                                 target: apiManager
                                 
                                 function onTagsDiscovered(baseUrl, tags, endpoint) {
-                                    if (baseUrl === baseUrlField.text || baseUrl.startsWith(baseUrlField.text)) {
+                                    if (baseUrl === baseUrlField.text.trim().replace(/\/$/, "")) {
                                         autoDetectBtn.isSearching = false
                                         categoriesField.text = tags.join(", ")
                                         autoDetectStatus.text = qsTr("Found %1 categories at %2").arg(tags.length).arg(endpoint || "/")
@@ -369,7 +365,7 @@ Rectangle {
                                 }
                                 
                                 function onTagsDiscoveryFailed(baseUrl) {
-                                    if (baseUrl === baseUrlField.text || baseUrl.startsWith(baseUrlField.text)) {
+                                    if (baseUrl === baseUrlField.text.trim().replace(/\/$/, "")) {
                                         autoDetectBtn.isSearching = false
                                         autoDetectStatus.text = qsTr("Could not auto-detect. Please enter manually.")
                                         autoDetectStatus.color = themeRef.warning
@@ -377,7 +373,7 @@ Rectangle {
                                 }
                                 
                                 function onTagsDiscoveryProgress(baseUrl, current, total) {
-                                    if (baseUrl === baseUrlField.text || baseUrl.startsWith(baseUrlField.text)) {
+                                    if (baseUrl === baseUrlField.text.trim().replace(/\/$/, "")) {
                                         autoDetectBtn.progress = current
                                         autoDetectBtn.total = total
                                     }
@@ -832,7 +828,7 @@ Rectangle {
                                 })
                             } else {
                                 // For built-in APIs, just emit save (credentials already saved above)
-                                root.saveRequested({ id: root.editingId })
+                                root.saveRequested({ id: root.editingId, isBuiltIn: true })
                             }
                             
                             root.clear()
