@@ -12,6 +12,14 @@ Item {
     property string imageId: ""
     property int imageIndex: -1
     property var imageInfo: null
+    property bool gifPlaying: settingsManager.autoplayGif
+
+    MediaSource {
+        id: media
+        imageId: root.imageId
+        active: root.visible
+        highPriority: true
+    }
 
     function updateImageInfo() {
         if (!visible || !imageId) {
@@ -40,9 +48,9 @@ Item {
         if (imageTags.length === 0) return []
         return imageTags.slice(0, 4)
     }
-    readonly property bool imageIsGif: hasImageInfo && imageInfo.isGif
+    readonly property bool imageIsGif: media.ready ? media.animated : hasImageInfo && imageInfo.isGif
     readonly property bool imageIsFavorite: hasImageInfo && imageInfo.isFavorite
-    readonly property bool imageIsCached: hasImageInfo && imageInfo.isCached
+    readonly property bool imageIsCached: media.ready || (hasImageInfo && imageInfo.isCached)
     readonly property bool imageIsNsfw: hasImageInfo && imageInfo.isNsfw
     readonly property string imageSourceApi: hasImageInfo && imageInfo.sourceApi ? imageInfo.sourceApi : ""
     readonly property string imageUrl: hasImageInfo && imageInfo.url ? imageInfo.url : ""
@@ -95,7 +103,7 @@ Item {
         closeRequested()
     }
     Keys.onSpacePressed: {
-        if (imageInfo && imageInfo.isGif) {
+        if (imageIsGif) {
             var newValue = !animatedMainImage.playing
             if (userActionTracker) {
                 userActionTracker.recordUserAction("Keyboard navigation: GIF play/pause", {
@@ -106,7 +114,7 @@ Item {
                     "type": "ImageView"
                 })
             }
-            animatedMainImage.playing = newValue
+            root.gifPlaying = newValue
         }
     }
     
@@ -150,6 +158,7 @@ Item {
     }
     
     onImageIdChanged: {
+        gifPlaying = settingsManager.autoplayGif
         updateImageInfo()
         resetView()
     }
@@ -189,11 +198,8 @@ Item {
     }
 
     Connections {
-        target: imageManager
-        function onImageCached(imageId) {
-            if (imageId === root.imageId)
-                root.updateImageInfo()
-        }
+        target: settingsManager
+        function onAutoplayGifChanged() { root.gifPlaying = settingsManager.autoplayGif }
     }
 
     FolderDialog {
@@ -717,14 +723,8 @@ Item {
                         Image {
                             id: mainImage
                             anchors.centerIn: parent
-                            source: {
-                                if (imageContainer.isGif) return ""
-                                if (!root.imageInfo || !root.imageInfo.url) return ""
-                                if (root.imageInfo.isCached && root.imageId) {
-                                    return "image://cached/" + root.imageId
-                                }
-                                return root.imageInfo.url
-                            }
+                            source: media.ready && !media.animated ? media.source.toString() + "/full" : ""
+                            cache: false
                             fillMode: Image.PreserveAspectFit
                             width: flickable.width
                             height: flickable.height
@@ -759,35 +759,20 @@ Item {
                                 }
                             }
                             
-                            onStatusChanged: {
-                                if (status === Image.Error && source.toString().startsWith("image://cached/")) {
-                                    source = root.imageUrl
-                                }
-                            }
+
                         }
                         
                         AnimatedImage {
                             id: animatedMainImage
                             anchors.centerIn: parent
-                            source: {
-                                if (!imageContainer.isGif) return ""
-                                if (!root.imageInfo || !root.imageInfo.url) return ""
-                                var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
-                                if (localPath && localPath.length > 0) {
-                                    var cleanPath = localPath.replace(/\\/g, "/")
-                                    if (cleanPath.startsWith("/")) {
-                                        return "file://" + cleanPath
-                                    }
-                                    return "file:///" + cleanPath
-                                }
-                                return root.imageInfo.url
-                            }
+                            source: media.ready && media.animated ? media.source : ""
+                            cache: false
                             fillMode: Image.PreserveAspectFit
                             width: flickable.width
                             height: flickable.height
                             asynchronous: true
                             visible: imageContainer.isGif
-                            playing: imageContainer.isGif && settingsManager.autoplayGif
+                            playing: root.visible && imageContainer.isGif && root.gifPlaying
                             
                             property real minScale: 1.0
                             property real maxScale: 4.0
@@ -810,7 +795,7 @@ Item {
                                             "type": "ImageView"
                                         })
                                     }
-                                    animatedMainImage.playing = newValue
+                                    root.gifPlaying = newValue
                                 }
                             }
                             
@@ -828,22 +813,7 @@ Item {
                                 }
                             }
                             
-                            Connections {
-                                target: imageManager
-                                function onImageCached(imageId) {
-                                    if (imageId === root.imageId && imageContainer.isGif) {
-                                        var localPath = imageManager ? imageManager.getTemporaryLocalPath(root.imageId) : ""
-                                        if (localPath && localPath.length > 0) {
-                                            var cleanPath = localPath.replace(/\\/g, "/")
-                                            if (cleanPath.startsWith("/")) {
-                                                animatedMainImage.source = "file://" + cleanPath
-                                            } else {
-                                                animatedMainImage.source = "file:///" + cleanPath
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+
                         }
                     }
                 }
@@ -942,9 +912,9 @@ Item {
                 LoadingIndicator {
                     anchors.centerIn: parent
                     size: themeRef.iconXxl
-                    running: imageContainer.isGif ? 
-                             animatedMainImage.status === AnimatedImage.Loading : 
-                             mainImage.status === Image.Loading
+                    running: media.loading || (imageContainer.isGif
+                             ? animatedMainImage.status === AnimatedImage.Loading
+                             : mainImage.status === Image.Loading)
                     visible: running
                     themeRef: root.themeRef
                 }
@@ -952,9 +922,9 @@ Item {
                 Column {
                     anchors.centerIn: parent
                     spacing: themeRef.spacingMd
-                    visible: imageContainer.isGif ? 
-                             animatedMainImage.status === AnimatedImage.Error : 
-                             mainImage.status === Image.Error
+                    visible: media.failed || (imageContainer.isGif
+                             ? animatedMainImage.status === AnimatedImage.Error
+                             : mainImage.status === Image.Error)
                     opacity: visible ? themeRef.opacityFull : themeRef.opacityDisabled
                     
                     Behavior on opacity {
@@ -1087,7 +1057,7 @@ Item {
                                 label: qsTr("Format")
                                 value: {
                                     if (!root.imageInfo) return qsTr("Unknown")
-                                    if (root.imageInfo.isGif) return "GIF"
+                                    if (root.imageIsGif) return "GIF"
                                     if (root.imageInfo.url) {
                                         var ext = root.imageInfo.url.split('.').pop().split('?')[0].toUpperCase()
                                         return ext || qsTr("Unknown")
