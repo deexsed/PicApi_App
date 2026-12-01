@@ -72,8 +72,8 @@ public:
      * @note При таймауте эмитируется сигнал lockTimeout()
      * @example if (lockManager->lock("cache", LockManager::DEFAULT_LOCK_TIMEOUT_MS)) { ... }
      */
-    bool lock(const QString &resourceName, int timeoutMs);
-    void unlock(const QString &resourceName);
+    bool lock(const QString &resourceName, int timeoutMs) override;
+    void unlock(const QString &resourceName) override;
     
     // Чтение/запись блокировки
     bool tryReadLock(const QString &resourceName, int timeoutMs = Constants::DEFAULT_TRY_LOCK_TIMEOUT_MS);
@@ -85,7 +85,7 @@ public:
      * @return true если блокировка успешна, false при таймауте
      * @note При таймауте эмитируется сигнал lockTimeout()
      */
-    bool readLock(const QString &resourceName, int timeoutMs);
+    bool readLock(const QString &resourceName, int timeoutMs) override;
     void writeLock(const QString &resourceName);  // Блокировка без таймаута (может привести к deadlock, не рекомендуется)
     /**
      * @brief Блокировка для записи с таймаутом (рекомендуется)
@@ -94,9 +94,9 @@ public:
      * @return true если блокировка успешна, false при таймауте
      * @note При таймауте эмитируется сигнал lockTimeout()
      */
-    bool writeLock(const QString &resourceName, int timeoutMs);
-    void readUnlock(const QString &resourceName);
-    void writeUnlock(const QString &resourceName);
+    bool writeLock(const QString &resourceName, int timeoutMs) override;
+    void readUnlock(const QString &resourceName) override;
+    void writeUnlock(const QString &resourceName) override;
     
     // Статистика
     int activeLocks() const override;

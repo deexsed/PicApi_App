@@ -7,13 +7,13 @@
 #include <QCoreApplication>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <csignal>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <dbghelp.h>
 #elif defined(Q_OS_LINUX)
 #include <execinfo.h>
-#include <signal.h>
 #include <unistd.h>
 #endif
 
@@ -74,11 +74,11 @@ bool CrashHandler::initialize()
         return EXCEPTION_EXECUTE_HANDLER;
     });
 #elif defined(Q_OS_LINUX)
-    signal(SIGSEGV, CrashHandler::crashSignalHandler);
-    signal(SIGABRT, CrashHandler::crashSignalHandler);
-    signal(SIGFPE, CrashHandler::crashSignalHandler);
-    signal(SIGILL, CrashHandler::crashSignalHandler);
-    signal(SIGBUS, CrashHandler::crashSignalHandler);
+    std::signal(SIGSEGV, CrashHandler::crashSignalHandler);
+    std::signal(SIGABRT, CrashHandler::crashSignalHandler);
+    std::signal(SIGFPE, CrashHandler::crashSignalHandler);
+    std::signal(SIGILL, CrashHandler::crashSignalHandler);
+    std::signal(SIGBUS, CrashHandler::crashSignalHandler);
 #endif
     
     if (m_hangDetectionEnabled) {
@@ -164,8 +164,8 @@ void CrashHandler::crashSignalHandler(int signal)
     }
     
     // Вызвать стандартный обработчик
-    ::signal(signal, SIG_DFL);  // Используем :: для явного указания глобальной функции
-    raise(signal);
+    std::signal(signal, SIG_DFL);
+    std::raise(signal);
 }
 
 QStringList CrashHandler::getStackTrace() const
