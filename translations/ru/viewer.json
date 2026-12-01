@@ -1,0 +1,28 @@
+{
+  "contexts": {
+    "ViewerPage": {
+      "Select folder to save image": "Выберите папку для сохранения",
+      "Unknown source": "Неизвестный источник",
+      "Save image": "Сохранить изображение",
+      "Open in browser": "Открыть в браузере",
+      "Playing": "Воспроизведение",
+      "Paused": "Пауза",
+      "Slideshow": "Слайдшоу",
+      "Failed to load image": "Не удалось загрузить изображение",
+      "Image Information": "Информация об изображении",
+      "Basic Information": "Основная информация",
+      "Format": "Формат",
+      "Unknown": "Неизвестно",
+      "Source": "Источник",
+      "Image ID": "ID изображения",
+      "Status": "Статус",
+      "Cached": "В кэше",
+      "Not cached": "Не в кэше",
+      "Favorite": "Избранное",
+      "Tags": "Теги",
+      "Loaded": "Загружено",
+      "URL": "URL",
+      "Copy URL": "Копировать URL"
+    }
+  }
+}

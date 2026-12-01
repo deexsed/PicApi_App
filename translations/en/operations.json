@@ -1,0 +1,29 @@
+{
+  "contexts": {
+    "ProgressManager": {
+      "%1 completed": "%1 completed",
+      "%1 failed": "%1 failed",
+      "Operation cancelled": "Operation cancelled"
+    },
+    "CacheManager": {
+      "Clearing memory cache": "Clearing memory cache",
+      "Memory cache cleared": "Memory cache cleared",
+      "Clearing disk cache": "Clearing disk cache",
+      "Clearing images...": "Clearing images...",
+      "Disk cache cleared": "Disk cache cleared",
+      "Clearing all cache": "Clearing all cache",
+      "Clearing memory cache...": "Clearing memory cache...",
+      "Clearing disk cache...": "Clearing disk cache...",
+      "All cache cleared": "All cache cleared",
+      "Clearing temporary cache": "Clearing temporary cache",
+      "Temporary cache cleared": "Temporary cache cleared",
+      "Cleaning up old files": "Cleaning up old files",
+      "Database initialization error": "Database initialization error",
+      "Transaction start error": "Transaction start error",
+      "Removing old images...": "Removing old images...",
+      "Optimizing database...": "Optimizing database...",
+      "Old files cleaned up": "Old files cleaned up",
+      "Cleanup error": "Cleanup error"
+    }
+  }
+}

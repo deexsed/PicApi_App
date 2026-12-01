@@ -1,0 +1,37 @@
+{
+  "contexts": {
+    "Main": {
+      "PicAPI": "PicAPI",
+      "Loading images...": "Loading images...",
+      "Please wait": "Please wait"
+    },
+    "NavigationBar": {
+      "Home": "Home",
+      "Gallery": "Gallery",
+      "History": "History",
+      "Settings": "Settings",
+      "Light Mode": "Light Mode",
+      "Dark Mode": "Dark Mode",
+      "Collapse": "Collapse"
+    },
+    "WelcomePage": {
+      "IMAGE GALLERY": "IMAGE GALLERY",
+      "Discover beautiful anime artwork from multiple sources. Browse, search, and organize your favorite images.": "Discover beautiful anime artwork from multiple sources. Browse, search, and organize your favorite images.",
+      "Images": "Images",
+      "Favorites": "Favorites",
+      "Tags": "Tags",
+      "Features": "Features",
+      "Multiple APIs": "Multiple APIs",
+      "Connect to various image sources": "Connect to various image sources",
+      "Smart Search": "Smart Search",
+      "Find images by tags and filters": "Find images by tags and filters",
+      "Save your favorite images": "Save your favorite images",
+      "History": "History",
+      "Track your viewing history": "Track your viewing history",
+      "Explore Gallery": "Explore Gallery",
+      "Loading...": "Loading...",
+      "Load Images": "Load Images",
+      "Connected APIs": "Connected APIs"
+    }
+  }
+}

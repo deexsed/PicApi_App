@@ -1882,8 +1882,7 @@ Item {
                                 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: modelData === "auto" ? qsTr("Auto") : 
-                                          (modelData === "ru" ? "Русский" : "English")
+                                    text: modelData === "auto" ? qsTr("Auto") : settingsManager.getLanguageName(modelData)
                                     color: settingsManager.language === modelData ? themeRef.textOnAccent : themeRef.textPrimary
                                     font.pixelSize: themeRef.fontSizeMd
                                     font.bold: settingsManager.language === modelData

@@ -1,0 +1,37 @@
+{
+  "contexts": {
+    "Main": {
+      "PicAPI": "PicAPI",
+      "Loading images...": "Загрузка изображений...",
+      "Please wait": "Пожалуйста, подождите"
+    },
+    "NavigationBar": {
+      "Home": "Главная",
+      "Gallery": "Галерея",
+      "History": "История",
+      "Settings": "Настройки",
+      "Light Mode": "Светлая тема",
+      "Dark Mode": "Тёмная тема",
+      "Collapse": "Свернуть"
+    },
+    "WelcomePage": {
+      "IMAGE GALLERY": "ГАЛЕРЕЯ ИЗОБРАЖЕНИЙ",
+      "Discover beautiful anime artwork from multiple sources. Browse, search, and organize your favorite images.": "Откройте для себя красивые аниме-арты из разных источников. Просматривайте, ищите и организуйте свои любимые изображения.",
+      "Images": "Изображения",
+      "Favorites": "Избранное",
+      "Tags": "Теги",
+      "Features": "Возможности",
+      "Multiple APIs": "Несколько API",
+      "Connect to various image sources": "Подключение к различным источникам изображений",
+      "Smart Search": "Умный поиск",
+      "Find images by tags and filters": "Поиск изображений по тегам и фильтрам",
+      "Save your favorite images": "Сохраняйте свои любимые изображения",
+      "History": "История",
+      "Track your viewing history": "Отслеживайте историю просмотра",
+      "Explore Gallery": "Открыть галерею",
+      "Loading...": "Загрузка...",
+      "Load Images": "Загрузить",
+      "Connected APIs": "Подключенные API"
+    }
+  }
+}

@@ -6,13 +6,14 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2 Network Concurrent LinguistTools Sql)
+find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2 Network Concurrent Sql)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
 # Source files
 set(SOURCES
     src/main.cpp
+    src/core/JsonTranslator.cpp
     src/core/ServiceLocator.cpp
     src/core/Logger.cpp
     src/core/Profiler.cpp
@@ -42,6 +43,7 @@ set(SOURCES
 )
 
 set(HEADERS
+    src/core/JsonTranslator.h
     src/core/ServiceLocator.h
     src/core/Constants.h
     src/core/Logger.h
@@ -218,31 +220,10 @@ if(WIN32)
     target_link_libraries(picapiApp PRIVATE dwmapi psapi)
 endif()
 
-# Translations
-set(TRANSLATION_FILES
-    translations/picapiApp_ru.ts
-    translations/picapiApp_en.ts
-)
-
-qt_add_translations(picapiApp
-    TS_FILES ${TRANSLATION_FILES}
-    SOURCES
-        ${SOURCES}
-        ${HEADERS}
-        qml/Main.qml
-        qml/pages/WelcomePage.qml
-        qml/pages/GalleryPage.qml
-        qml/pages/SettingsPage.qml
-        qml/pages/ViewerPage.qml
-        qml/pages/HistoryPage.qml
-        qml/components/ImageCard.qml
-        qml/components/ImageGrid.qml
-        qml/components/ApiEditor.qml
-        qml/components/TagSelector.qml
-        qml/components/NavigationBar.qml
-        qml/components/LoadingIndicator.qml
-        qml/components/SearchBar.qml
-)
+# Bundled JSON language packs. Adding a section or language reconfigures the target.
+file(GLOB TRANSLATION_FILES CONFIGURE_DEPENDS
+    RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/translations/*/*.json")
+qt_add_resources(picapiApp "translation_packs" PREFIX "/" FILES ${TRANSLATION_FILES})
 
 include(GNUInstallDirs)
 install(TARGETS picapiApp

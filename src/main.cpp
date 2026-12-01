@@ -5,8 +5,6 @@
 #include <QQuickStyle>
 #include <QDir>
 #include <QStandardPaths>
-#include <QTranslator>
-#include <QLocale>
 
 #include "managers/ApiManager.h"
 #include "managers/ImageManager.h"
@@ -18,6 +16,7 @@
 #include "managers/FavoriteManager.h"
 #include "managers/HistoryManager.h"
 #include "core/ServiceLocator.h"
+#include "core/JsonTranslator.h"
 #include "core/Logger.h"
 #include "core/UserActionTracker.h"
 #include "core/CrashHandler.h"
@@ -58,38 +57,10 @@ int main(int argc, char *argv[])
     
     SettingsManager settingsManager;
     
-    QTranslator *translator = new QTranslator(&app);
-    
-    auto loadTranslation = [&app, translator](const QString &lang) -> bool {
-        app.removeTranslator(translator);
-        
-        if (lang == "auto") {
-            const QStringList uiLanguages = QLocale::system().uiLanguages();
-            for (const QString &locale : uiLanguages) {
-                const QString baseName = "picapiApp_" + QLocale(locale).name();
-                if (translator->load(":/i18n/" + baseName)) {
-                    app.installTranslator(translator);
-                    return true;
-                }
-            }
-            // Fallback to Russian
-            if (translator->load(":/i18n/picapiApp_ru")) {
-                app.installTranslator(translator);
-                return true;
-            }
-        } else {
-            const QString baseName = "picapiApp_" + lang;
-            if (translator->load(":/i18n/" + baseName)) {
-                app.installTranslator(translator);
-                return true;
-            }
-        }
-        return false;
-    };
-    
-    QString savedLang = settingsManager.language();
-    loadTranslation(savedLang);
-    
+    JsonTranslator translator;
+    const QString initialLanguage = translator.setLanguage(settingsManager.language());
+    app.installTranslator(&translator);
+
     ServiceLocator serviceLocator;
     
     LockManager lockManager;
@@ -195,15 +166,15 @@ int main(int argc, char *argv[])
         []() { QCoreApplication::exit(-1); },
         Qt::QueuedConnection);
     
+    engine.setUiLanguage(initialLanguage);
     engine.loadFromModule("picapiApp", "Main");
     
-    // Connect language change to retranslate
-    QObject::connect(serviceLocator.settingsManager(), &SettingsManager::languageChanged, 
-                     [&app, &engine, translator, loadTranslation](const QString &lang) {
-        loadTranslation(lang);
+    QObject::connect(&settingsManager, &SettingsManager::languageChanged, &engine,
+                     [&engine, &translator](const QString &language) {
+        engine.setUiLanguage(translator.setLanguage(language));
         engine.retranslate();
     });
-    
+
     // Load saved APIs and fetch initial data
     apiModel.loadFromSettings();
     

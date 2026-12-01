@@ -1,0 +1,29 @@
+{
+  "contexts": {
+    "ProgressManager": {
+      "%1 completed": "%1 завершено",
+      "%1 failed": "%1 не удалось",
+      "Operation cancelled": "Операция отменена"
+    },
+    "CacheManager": {
+      "Clearing memory cache": "Очистка кэша в памяти",
+      "Memory cache cleared": "Кэш в памяти очищен",
+      "Clearing disk cache": "Очистка дискового кэша",
+      "Clearing images...": "Очистка изображений...",
+      "Disk cache cleared": "Дисковый кэш очищен",
+      "Clearing all cache": "Очистка всего кэша",
+      "Clearing memory cache...": "Очистка кэша в памяти...",
+      "Clearing disk cache...": "Очистка дискового кэша...",
+      "All cache cleared": "Весь кэш очищен",
+      "Clearing temporary cache": "Очистка временного кэша",
+      "Temporary cache cleared": "Временный кэш очищен",
+      "Cleaning up old files": "Очистка старых файлов",
+      "Database initialization error": "Ошибка инициализации базы данных",
+      "Transaction start error": "Ошибка начала транзакции",
+      "Removing old images...": "Удаление старых изображений...",
+      "Optimizing database...": "Оптимизация базы данных...",
+      "Old files cleaned up": "Старые файлы очищены",
+      "Cleanup error": "Ошибка при очистке"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "contexts": {
+    "HistoryPage": {
+      "History": "History",
+      "Your recently viewed images": "Your recently viewed images",
+      "images": "images",
+      "Clear": "Clear",
+      "No history yet": "No history yet",
+      "Images you view will appear here": "Images you view will appear here",
+      "Saved locally": "Saved locally",
+      "Unknown": "Unknown",
+      "No tag": "No tag"
+    }
+  }
+}

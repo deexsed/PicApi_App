@@ -1,0 +1,32 @@
+{
+  "contexts": {
+    "GalleryPage": {
+      "Gallery": "Галерея",
+      "%1 images": "%1 изображений",
+      "Small": "Маленький",
+      "Medium": "Средний",
+      "Large": "Большой",
+      "Shown": "Показаны",
+      "Hidden": "Скрыты",
+      "No images yet": "Пока нет изображений",
+      "Images will load automatically as you scroll": "Изображения будут загружаться автоматически при прокрутке"
+    },
+    "ImageGrid": {
+      "Loading more...": "Загрузка..."
+    },
+    "ImageCard": {
+      "Failed": "Ошибка"
+    },
+    "TagSelector": {
+      "Filters": "Фильтры",
+      "Reset": "Сбросить",
+      "Source": "Источник",
+      "Tags": "Теги",
+      "Loaded:": "Загружено:",
+      "tags": "тегов"
+    },
+    "SearchBar": {
+      "Search...": "Поиск..."
+    }
+  }
+}

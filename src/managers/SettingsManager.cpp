@@ -1,4 +1,5 @@
 #include "SettingsManager.h"
+#include "../core/JsonTranslator.h"
 #include "../providers/ApiProvider.h"
 #include "../core/Constants.h"
 #include "../core/Logger.h"
@@ -170,7 +171,12 @@ void SettingsManager::setLanguage(const QString &language)
 
 QStringList SettingsManager::getAvailableLanguages() const
 {
-    return {"auto", "ru", "en"};
+    return QStringList{QStringLiteral("auto")} + JsonTranslator::availableLanguages().keys();
+}
+
+QString SettingsManager::getLanguageName(const QString &code) const
+{
+    return JsonTranslator::availableLanguages().value(code, code);
 }
 
 bool SettingsManager::autoplayGif() const

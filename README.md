@@ -99,7 +99,7 @@ PicApi_App/
 ├── src/                 # C++: core, managers, models, providers, utils
 ├── qml/                 # UI: страницы, компоненты, темы
 ├── resources/icons/     # SVG-иконки (Lucide)
-├── translations/        # picapiApp_ru.ts, picapiApp_en.ts
+├── translations/        # en/ и ru/ с JSON по разделам
 ├── docs/
 │   └── ARCHITECTURE.md  # подробная архитектура и диаграммы
 └── CMakeLists.txt
@@ -111,13 +111,9 @@ PicApi_App/
 
 ### Переводы
 
-Исходники: `translations/picapiApp_ru.ts`, `translations/picapiApp_en.ts`.  
-Обновление строк (при установленном Qt Linguist Tools):
+Переводы лежат в `translations/<язык>/`. В `meta.json` указаны код и название языка, строки разнесены по разделам: `app.json`, `gallery.json`, `history.json`, `viewer.json`, `settings.json`, `operations.json`.
 
-```powershell
-cmake --build build --target update_translations
-cmake --build build
-```
+Строки находятся в объекте `contexts` по контексту Qt и исходному тексту. Для `qsTr()` контекст — имя файла QML без расширения, для `tr()` — имя C++-класса. Добавляйте строки в один и тот же раздел для `en` и `ru`, сохраняя подстановки `%1`, `%2` и т. д. CMake включает JSON в ресурсы приложения. После правки достаточно пересобрать проект. Язык можно переключать в настройках без перезапуска. Для пункта «Авто» приложение выбирает доступный системный язык и использует английский при отсутствии совпадения.
 
 ### Стиль QML
 

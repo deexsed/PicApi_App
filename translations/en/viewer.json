@@ -1,0 +1,28 @@
+{
+  "contexts": {
+    "ViewerPage": {
+      "Select folder to save image": "Select folder to save image",
+      "Unknown source": "Unknown source",
+      "Save image": "Save image",
+      "Open in browser": "Open in browser",
+      "Playing": "Playing",
+      "Paused": "Paused",
+      "Slideshow": "Slideshow",
+      "Failed to load image": "Failed to load image",
+      "Image Information": "Image Information",
+      "Basic Information": "Basic Information",
+      "Format": "Format",
+      "Unknown": "Unknown",
+      "Source": "Source",
+      "Image ID": "Image ID",
+      "Status": "Status",
+      "Cached": "Cached",
+      "Not cached": "Not cached",
+      "Favorite": "Favorite",
+      "Tags": "Tags",
+      "Loaded": "Loaded",
+      "URL": "URL",
+      "Copy URL": "Copy URL"
+    }
+  }
+}

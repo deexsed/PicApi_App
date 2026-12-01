@@ -1,5 +1,6 @@
 # Build directories
 build/
+temp/
 out/
 bin/
 lib/
@@ -40,10 +41,6 @@ ui_*.h
 *.json.gen
 *.json.timestamp
 *.qml_module_dir_map.qrc
-
-# Compiled translations
-*.qm
-!translations/*.ts
 
 # Compiled object files
 *.o

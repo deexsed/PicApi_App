@@ -55,6 +55,7 @@ public:
     QString language() const override;
     void setLanguage(const QString &language) override;
     Q_INVOKABLE QStringList getAvailableLanguages() const override;
+    Q_INVOKABLE QString getLanguageName(const QString &code) const;
     
     bool autoplayGif() const override;
     void setAutoplayGif(bool enabled) override;

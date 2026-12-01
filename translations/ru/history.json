@@ -1,0 +1,15 @@
+{
+  "contexts": {
+    "HistoryPage": {
+      "History": "История",
+      "Your recently viewed images": "Недавно просмотренные изображения",
+      "images": "изображений",
+      "Clear": "Очистить",
+      "No history yet": "История пуста",
+      "Images you view will appear here": "Просмотренные изображения появятся здесь",
+      "Saved locally": "Сохранено локально",
+      "Unknown": "Неизвестно",
+      "No tag": "Без тега"
+    }
+  }
+}

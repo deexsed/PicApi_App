@@ -1,0 +1,32 @@
+{
+  "contexts": {
+    "GalleryPage": {
+      "Gallery": "Gallery",
+      "%1 images": "%1 images",
+      "Small": "Small",
+      "Medium": "Medium",
+      "Large": "Large",
+      "Shown": "Shown",
+      "Hidden": "Hidden",
+      "No images yet": "No images yet",
+      "Images will load automatically as you scroll": "Images will load automatically as you scroll"
+    },
+    "ImageGrid": {
+      "Loading more...": "Loading more..."
+    },
+    "ImageCard": {
+      "Failed": "Failed"
+    },
+    "TagSelector": {
+      "Filters": "Filters",
+      "Reset": "Reset",
+      "Source": "Source",
+      "Tags": "Tags",
+      "Loaded:": "Loaded:",
+      "tags": "tags"
+    },
+    "SearchBar": {
+      "Search...": "Search..."
+    }
+  }
+}
