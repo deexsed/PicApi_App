@@ -314,8 +314,10 @@ QtObject {
     readonly property int contentMaxWidth: 1400
     
     readonly property int navBarWidth: 64
-    readonly property int navBarWidthExpanded: 240
+    readonly property int navBarWidthExpanded: 208
     readonly property int navItemHeight: 48
+    readonly property int navBottomBreakpoint: 720
+    readonly property int navExpandedBreakpoint: 1000
     
     readonly property int headerHeight: 64
     readonly property int titleBarHeight: 32
@@ -350,8 +352,8 @@ QtObject {
     
     readonly property int windowWidth: 1400
     readonly property int windowHeight: 900
-    readonly property int windowMinWidth: 1000
-    readonly property int windowMinHeight: 700
+    readonly property int windowMinWidth: 320
+    readonly property int windowMinHeight: 400
     readonly property int windowControlWidth: 46
     readonly property int resizeHandleSize: 5
     readonly property int resizeCornerSize: 10
@@ -531,7 +533,6 @@ QtObject {
     readonly property int radiusXxs: 3
     
     // Additional sizes
-    readonly property int navAccentGlowHeight: 120
     readonly property int buttonWidthSm: 70
     readonly property int buttonWidthMd: 80
     readonly property int buttonWidthLg: 110

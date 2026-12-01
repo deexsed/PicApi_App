@@ -12,7 +12,8 @@
       "Settings": "Settings",
       "Light Mode": "Light Mode",
       "Dark Mode": "Dark Mode",
-      "Collapse": "Collapse"
+      "Collapse sidebar": "Collapse sidebar",
+      "Expand sidebar": "Expand sidebar"
     },
     "WelcomePage": {
       "IMAGE GALLERY": "IMAGE GALLERY",

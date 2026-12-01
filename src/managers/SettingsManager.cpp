@@ -156,6 +156,19 @@ void SettingsManager::setTheme(const QString &theme)
     }
 }
 
+bool SettingsManager::sidebarCollapsed() const
+{
+    return m_settings->value(QStringLiteral("ui/sidebarCollapsed"), false).toBool();
+}
+
+void SettingsManager::setSidebarCollapsed(bool collapsed)
+{
+    if (sidebarCollapsed() != collapsed) {
+        m_settings->setValue(QStringLiteral("ui/sidebarCollapsed"), collapsed);
+        emit sidebarCollapsedChanged();
+    }
+}
+
 QString SettingsManager::language() const
 {
     return m_settings->value("ui/language", "auto").toString();

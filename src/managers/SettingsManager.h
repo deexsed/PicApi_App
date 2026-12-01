@@ -16,6 +16,7 @@ class SettingsManager : public ISettingsManager
     Q_PROPERTY(int refreshInterval READ refreshInterval WRITE setRefreshInterval NOTIFY refreshIntervalChanged)
     Q_PROPERTY(QString imageSize READ imageSize WRITE setImageSize NOTIFY imageSizeChanged)
     Q_PROPERTY(QString theme READ theme WRITE setTheme NOTIFY themeChanged)
+    Q_PROPERTY(bool sidebarCollapsed READ sidebarCollapsed WRITE setSidebarCollapsed NOTIFY sidebarCollapsedChanged)
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
     Q_PROPERTY(bool autoplayGif READ autoplayGif WRITE setAutoplayGif NOTIFY autoplayGifChanged)
     Q_PROPERTY(bool slideshowEnabled READ slideshowEnabled WRITE setSlideshowEnabled NOTIFY slideshowEnabledChanged)
@@ -51,6 +52,9 @@ public:
     
     QString theme() const override;
     void setTheme(const QString &theme) override;
+
+    bool sidebarCollapsed() const;
+    void setSidebarCollapsed(bool collapsed);
     
     QString language() const override;
     void setLanguage(const QString &language) override;
@@ -194,6 +198,7 @@ signals:
     void refreshIntervalChanged();
     void imageSizeChanged();
     void themeChanged();
+    void sidebarCollapsedChanged();
     void languageChanged(const QString &language);
     void autoplayGifChanged();
     void slideshowEnabledChanged();

@@ -12,7 +12,8 @@
       "Settings": "Настройки",
       "Light Mode": "Светлая тема",
       "Dark Mode": "Тёмная тема",
-      "Collapse": "Свернуть"
+      "Collapse sidebar": "Свернуть панель",
+      "Expand sidebar": "Развернуть панель"
     },
     "WelcomePage": {
       "IMAGE GALLERY": "ГАЛЕРЕЯ ИЗОБРАЖЕНИЙ",

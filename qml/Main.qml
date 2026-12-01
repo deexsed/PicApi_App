@@ -46,6 +46,16 @@ ApplicationWindow {
     property string selectedImageId: ""
     property int selectedImageIndex: -1
     property bool isMaximized: false
+    readonly property bool compactNavigation: contentArea.width < theme.navBottomBreakpoint
+
+    function navigateTo(index) {
+        switch (index) {
+        case 0: navigateToHome(); break
+        case 1: navigateToGallery(); break
+        case 2: navigateToSettings(); break
+        case 4: navigateToHistory(); break
+        }
+    }
     
     // Navigation functions
     function navigateToHome() {
@@ -382,72 +392,37 @@ ApplicationWindow {
         }
     }
     
-    // Main content below title bar
-    Item {
+    GridLayout {
         id: contentArea
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: titleBar.bottom
         anchors.bottom: parent.bottom
-        clip: true
-        
-        // Navigation sidebar
+        rowSpacing: 0
+        columnSpacing: 0
+
         NavigationBar {
-            id: navBar
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            z: theme.zModal
-            currentIndex: (currentPage === 3) ? 1 : currentPage
+            Layout.row: root.compactNavigation ? 1 : 0
+            Layout.column: 0
+            Layout.fillWidth: root.compactNavigation
+            Layout.fillHeight: !root.compactNavigation
             themeRef: theme
-            
-            onNavigate: function(index) {
-                if (index === 0) navigateToHome()
-                else if (index === 1) navigateToGallery()
-                else if (index === 2) navigateToSettings()
-                else if (index === 4) navigateToHistory()
-            }
+            currentIndex: root.currentPage === 3 ? root.previousPage : root.currentPage
+            compact: root.compactNavigation
+            canExpand: contentArea.width >= theme.navExpandedBreakpoint
+            collapsed: settingsManager.sidebarCollapsed
+            onNavigate: index => root.navigateTo(index)
+            onCollapseRequested: collapsed => settingsManager.sidebarCollapsed = collapsed
         }
-        
-        // Content area with left margin for nav bar
+
         Item {
             id: mainContent
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
+            Layout.row: 0
+            Layout.column: root.compactNavigation ? 0 : 1
+            Layout.fillWidth: true
+            Layout.fillHeight: true
             clip: true
-            
-            // Промежуточное свойство для синхронизированной анимации
-            property real contentLeftMargin: navBar.expanded ? theme.navBarWidthExpanded : theme.navBarWidth
-            
-            anchors.leftMargin: contentLeftMargin
-            
-            // Синхронизированная анимация - запускается одновременно с изменением expanded
-            // Используем PropertyAnimation напрямую для точной синхронизации
-            Connections {
-                target: navBar
-                function onExpandedChanged() {
-                    // Запускаем анимацию одновременно с изменением expanded
-                    // Используем те же параметры, что и в NavigationBar
-                    marginAnim.to = navBar.expanded ? theme.navBarWidthExpanded : theme.navBarWidth
-                    marginAnim.start()
-                }
-            }
-            
-            PropertyAnimation {
-                id: marginAnim
-                target: mainContent
-                property: "contentLeftMargin"
-                duration: theme.animNormal
-                easing.type: theme.easingSmooth
-            }
-            
-            // Инициализация при загрузке
-            Component.onCompleted: {
-                contentLeftMargin = navBar.expanded ? theme.navBarWidthExpanded : theme.navBarWidth
-            }
-            
+
             // Global progress indicator (visible on all pages)
             ProgressIndicator {
                 id: globalProgressIndicator

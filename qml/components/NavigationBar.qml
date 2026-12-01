@@ -1,333 +1,176 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Effects
+import "../styles"
 
 Rectangle {
     id: root
-    width: expanded ? themeRef.navBarWidthExpanded : themeRef.navBarWidth
-    color: themeRef.transparent
-    
-    required property QtObject themeRef
-    property int currentIndex: 0
-    property bool expanded: false
-    
+
+    required property Theme themeRef
+    required property int currentIndex
+    required property bool compact
+    required property bool canExpand
+    required property bool collapsed
+
+    readonly property bool expanded: canExpand && !collapsed
+    readonly property var destinations: [
+        { index: 0, label: qsTr("Home"), icon: "home" },
+        { index: 1, label: qsTr("Gallery"), icon: "layout-grid" },
+        { index: 4, label: qsTr("History"), icon: "clock" },
+        { index: 2, label: qsTr("Settings"), icon: "settings" }
+    ]
+
     signal navigate(int index)
-    
-    Behavior on width {
-        NumberAnimation { 
-            duration: themeRef.animNormal
-            easing.type: themeRef.easingSmooth
-        }
-    }
-    
-    // Background with glass effect
-    Rectangle {
-        anchors.fill: parent
-        color: themeRef.glass
-        
-        // Subtle gradient overlay
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: themeRef.overlayWhiteLight }
-                GradientStop { position: 0.5; color: themeRef.transparent }
-                GradientStop { position: 1.0; color: themeRef.overlayBlackLight }
-            }
-        }
-    }
-    
-    // Accent glow at top
+    signal collapseRequested(bool collapsed)
+
+    implicitWidth: compact ? 0 : expanded ? themeRef.navBarWidthExpanded : themeRef.navBarWidth
+    implicitHeight: layout.implicitHeight + 2 * themeRef.spacingSm
+    color: themeRef.surface
+
     Rectangle {
         anchors.top: parent.top
-        anchors.left: parent.left
         anchors.right: parent.right
-        height: themeRef.navAccentGlowHeight
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.06) }
-                    GradientStop { position: 1.0; color: themeRef.transparent }
-        }
+        width: root.compact ? parent.width : root.themeRef.separatorWidth
+        height: root.compact ? root.themeRef.separatorWidth : parent.height
+        color: root.themeRef.surfaceBorder
     }
-    
-    // Border on the right
-    Rectangle {
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: themeRef.separatorWidth
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.3) }
-            GradientStop { position: 0.3; color: themeRef.border }
-            GradientStop { position: 0.7; color: themeRef.border }
-                    GradientStop { position: 1.0; color: themeRef.transparent }
-        }
-    }
-    
+
     ColumnLayout {
+        id: layout
         anchors.fill: parent
-        anchors.margins: themeRef.spacingMd
-        anchors.topMargin: themeRef.spacingXl
-        spacing: themeRef.spacingXs
-        
-        // Navigation items
-        NavItem {
+        anchors.margins: root.themeRef.spacingSm
+        spacing: root.themeRef.spacingSm
+
+        GridLayout {
             Layout.fillWidth: true
-            label: qsTr("Home")
-            iconType: "home"
-            isActive: currentIndex === 0
-            expanded: root.expanded
-            themeRef: root.themeRef
-            onClicked: navigate(0)
-        }
-        
-        NavItem {
-            Layout.fillWidth: true
-            label: qsTr("Gallery")
-            iconType: "gallery"
-            isActive: currentIndex === 1
-            expanded: root.expanded
-            themeRef: root.themeRef
-            onClicked: navigate(1)
-        }
-        
-        NavItem {
-            Layout.fillWidth: true
-            label: qsTr("History")
-            iconType: "history"
-            isActive: currentIndex === 4
-            expanded: root.expanded
-            themeRef: root.themeRef
-            onClicked: navigate(4)
-        }
-        
-        NavItem {
-            Layout.fillWidth: true
-            label: qsTr("Settings")
-            iconType: "settings"
-            isActive: currentIndex === 2
-            expanded: root.expanded
-            themeRef: root.themeRef
-            onClicked: navigate(2)
-        }
-        
-        // Spacer
-        Item { Layout.fillHeight: true }
-        
-        // Version info
-        Column {
-            Layout.fillWidth: true
-            spacing: themeRef.spacingXxs
-            visible: root.expanded
-            
-            opacity: root.expanded ? 0.5 : 0
-            Behavior on opacity {
-                NumberAnimation { duration: themeRef.animFast }
+            columns: root.compact ? root.destinations.length : 1
+            uniformCellWidths: root.compact
+            columnSpacing: root.themeRef.spacingXs
+            rowSpacing: root.themeRef.spacingXs
+
+            Repeater {
+                model: root.destinations
+
+                NavButton {
+                    required property var modelData
+
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredHeight: root.themeRef.navItemHeight
+                    isDestination: true
+                    selected: root.currentIndex === modelData.index
+                    text: modelData.label
+                    iconName: modelData.icon
+                    onClicked: root.navigate(modelData.index)
+                }
             }
-            
+        }
+
+        Item {
+            Layout.fillHeight: true
+            visible: !root.compact
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: !root.compact
+            spacing: root.themeRef.spacingXs
+
             Rectangle {
-                width: parent.width - themeRef.spacingMd * 2
-                anchors.horizontalCenter: parent.horizontalCenter
-                height: themeRef.separatorWidth
-                color: themeRef.border
+                Layout.fillWidth: true
+                implicitHeight: root.themeRef.separatorWidth
+                color: root.themeRef.surfaceBorder
             }
-            
-            Item { width: themeRef.separatorWidth; height: themeRef.spacingSm }
-            
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: "v1.0.0"
-                color: themeRef.textMuted
-                font.pixelSize: themeRef.fontSizeXs
-                font.family: themeRef.fontMono
+
+            NavButton {
+                Layout.fillWidth: true
+                text: root.themeRef.isDark ? qsTr("Light Mode") : qsTr("Dark Mode")
+                iconName: root.themeRef.isDark ? "sun" : "moon"
+                onClicked: root.themeRef.toggleTheme()
             }
-        }
-        
-        Item { Layout.preferredHeight: themeRef.spacingSm }
-        
-        // Theme toggle button
-        Rectangle {
-            Layout.fillWidth: root.expanded
-            Layout.preferredWidth: root.expanded ? -1 : themeRef.navItemHeight
-            Layout.preferredHeight: themeRef.buttonHeightMd
-            Layout.alignment: root.expanded ? Qt.AlignLeft : Qt.AlignHCenter
-            Layout.leftMargin: root.expanded ? themeRef.spacingXs : 0
-            Layout.rightMargin: root.expanded ? themeRef.spacingXs : 0
-            color: themeToggleHover.hovered ? themeRef.surfaceHover : themeRef.transparent
-            radius: themeRef.radiusMd
-            border.width: themeToggleHover.hovered ? 1 : 0
-            border.color: themeRef.border
-            
-            Behavior on color {
-                ColorAnimation { duration: themeRef.animFast }
-            }
-            
-            HoverHandler { id: themeToggleHover }
-            TapHandler { onTapped: themeRef.toggleTheme() }
-            
-            Row {
-                anchors.centerIn: parent
-                spacing: themeRef.spacingMd
-                
-                // Sun/Moon icon with rotation animation
-                Icon {
-                    size: themeRef.iconMd
-                    source: themeRef.isDark ? "resources/icons/sun.svg" : "resources/icons/moon.svg"
-                    color: themeToggleHover.hovered ? themeRef.accent : themeRef.textSecondary
-                    anchors.verticalCenter: parent.verticalCenter
-                    
-                    // Плавная анимация переключения между иконками
-                    rotation: 0
-                    scale: themeToggleHover.hovered ? 1.1 : 1.0
-                    Behavior on scale { 
-                        NumberAnimation { 
-                            duration: themeRef.animFast
-                            easing.type: themeRef.easingSmooth
-                        }
-                    }
-                }
-                
-                Text {
-                    visible: root.expanded
-                    text: themeRef.isDark ? qsTr("Light Mode") : qsTr("Dark Mode")
-                    color: themeToggleHover.hovered ? themeRef.accent : themeRef.textSecondary
-                    font.pixelSize: themeRef.fontSizeSm
-                    font.family: themeRef.fontSecondary
-                    anchors.verticalCenter: parent.verticalCenter
-                    
-                    opacity: root.expanded ? 1 : 0
-                    Behavior on opacity {
-                        NumberAnimation { duration: themeRef.animFast }
-            }
-        }
-            }
-        }
-        
-        Item { Layout.preferredHeight: themeRef.spacingXs }
-        
-        // Expand/collapse button
-        Rectangle {
-            Layout.fillWidth: root.expanded
-            Layout.preferredWidth: root.expanded ? -1 : themeRef.navItemHeight
-            Layout.preferredHeight: themeRef.buttonHeightMd
-            Layout.alignment: root.expanded ? Qt.AlignLeft : Qt.AlignHCenter
-            Layout.leftMargin: root.expanded ? themeRef.spacingXs : 0
-            Layout.rightMargin: root.expanded ? themeRef.spacingXs : 0
-            color: expandHover.hovered ? themeRef.surfaceHover : themeRef.transparent
-            radius: themeRef.radiusMd
-            border.width: expandHover.hovered ? 1 : 0
-            border.color: themeRef.border
-            
-            Behavior on color {
-                ColorAnimation { duration: themeRef.animFast }
-            }
-            
-            HoverHandler { id: expandHover }
-            TapHandler { onTapped: root.expanded = !root.expanded }
-            
-            Row {
-                anchors.centerIn: parent
-                spacing: themeRef.spacingMd
-                
-                // Menu/Arrow icon with animation
-                Icon {
-                    size: themeRef.iconMd
-                    source: root.expanded ? "resources/icons/chevron-left.svg" : "resources/icons/menu.svg"
-                    color: themeRef.textSecondary
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-                
-                Text {
-                    visible: root.expanded
-                    text: qsTr("Collapse")
-                    color: themeRef.textSecondary
-                    font.pixelSize: themeRef.fontSizeSm
-                    font.family: themeRef.fontSecondary
-                    anchors.verticalCenter: parent.verticalCenter
-                    
-                    opacity: root.expanded ? 1 : 0
-                    Behavior on opacity {
-                        NumberAnimation { duration: themeRef.animFast }
-                    }
-                }
+
+            NavButton {
+                Layout.fillWidth: true
+                visible: root.canExpand
+                text: root.expanded ? qsTr("Collapse sidebar") : qsTr("Expand sidebar")
+                iconName: root.expanded ? "chevron-left" : "chevron-right"
+                onClicked: root.collapseRequested(!root.collapsed)
             }
         }
     }
-    
-    // Nav item component with clean design
-    component NavItem: Item {
-        id: navItem
-        height: themeRef.navItemHeight
-        
-        required property QtObject themeRef
-        property string label: ""
-        property string iconType: ""
-        property bool isActive: false
-        property bool expanded: false
-        
-        signal clicked()
-        
-        HoverHandler { id: itemHover }
-        TapHandler { onTapped: navItem.clicked() }
-        
-        // Background - square when collapsed, full width when expanded
-        Rectangle {
-            anchors.centerIn: parent
-            width: navItem.expanded ? parent.width - themeRef.spacingSm * 2 : themeRef.navItemHeight - themeRef.spacingSm
-            height: themeRef.navItemHeight - themeRef.spacingSm
-            radius: themeRef.radiusMd
-            color: navItem.isActive ? themeRef.accent : 
-                   (itemHover.hovered ? themeRef.overlayWhiteLight : themeRef.transparent)
-            
-            Behavior on color {
-                ColorAnimation { duration: themeRef.animFast }
+
+    component NavButton: Button {
+        id: control
+
+        required property string iconName
+        property bool isDestination: false
+        property bool selected: false
+        readonly property bool showsLabel: root.compact || root.expanded
+        readonly property color ink: selected || hovered || down ? root.themeRef.textPrimary : root.themeRef.textSecondary
+
+        implicitHeight: root.themeRef.navItemHeight
+        leftPadding: root.expanded ? root.themeRef.spacingMd : root.themeRef.spacingXs
+        rightPadding: leftPadding
+        topPadding: root.themeRef.spacingXs
+        bottomPadding: topPadding
+        hoverEnabled: true
+        focusPolicy: Qt.TabFocus
+
+        Accessible.role: isDestination ? Accessible.PageTab : Accessible.Button
+        Accessible.name: text
+        Accessible.selected: selected
+        Accessible.onPressAction: control.clicked()
+
+        ToolTip.visible: !root.compact && (control.hovered || control.visualFocus)
+                         && (!control.showsLabel || label.truncated)
+        ToolTip.text: text
+        ToolTip.delay: root.themeRef.animSlow
+
+        contentItem: GridLayout {
+            columns: root.expanded ? 2 : 1
+            columnSpacing: root.themeRef.spacingSm
+            rowSpacing: root.themeRef.spacingXxs
+
+            Icon {
+                Layout.alignment: root.expanded ? Qt.AlignVCenter : Qt.AlignCenter
+                size: root.themeRef.iconMd
+                source: "resources/icons/" + control.iconName + ".svg"
+                color: control.selected ? root.themeRef.accent : control.ink
             }
-            
-            Behavior on width {
-                NumberAnimation { 
-                    duration: themeRef.animNormal
-                    easing.type: themeRef.easingSmooth
-                }
+
+            Label {
+                id: label
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: control.showsLabel
+                text: control.text
+                color: control.ink
+                font.family: root.themeRef.fontSecondary
+                font.pixelSize: root.compact ? root.themeRef.fontSizeXs : root.themeRef.fontSizeMd
+                font.weight: control.selected ? Font.DemiBold : Font.Normal
+                horizontalAlignment: root.compact ? Text.AlignHCenter : Text.AlignLeft
+                elide: Text.ElideRight
             }
         }
-        
-        Row {
-            anchors.centerIn: parent
-            spacing: themeRef.spacingMd
-            
-            // Icon
-            Icon {
-                size: themeRef.iconMd
-                source: {
-                    if (navItem.iconType === "home") return "resources/icons/home.svg"
-                    if (navItem.iconType === "gallery") return "resources/icons/layout-grid.svg"
-                        if (navItem.iconType === "history") return "resources/icons/clock.svg"
-                    if (navItem.iconType === "settings") return "resources/icons/settings.svg"
-                    return ""
-                }
-                color: navItem.isActive ? themeRef.textOnAccent : 
-                       (itemHover.hovered ? themeRef.textPrimary : themeRef.textSecondary)
+
+        background: Rectangle {
+            radius: root.themeRef.radiusMd
+            color: control.down ? root.themeRef.surfaceActive
+                                : control.selected ? root.themeRef.accentMuted
+                                                   : control.hovered ? root.themeRef.surfaceHover : root.themeRef.transparent
+            border.width: control.visualFocus ? root.themeRef.borderWidthThin : 0
+            border.color: root.themeRef.borderFocus
+
+            Rectangle {
+                visible: control.selected && !root.compact
+                anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                
-                // Scale on hover
-                scale: itemHover.hovered && !navItem.isActive ? 1.1 : 1.0
-                Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
-            }
-            
-            // Label text (only when expanded)
-            Text {
-                visible: navItem.expanded
-                text: navItem.label
-                color: navItem.isActive ? themeRef.textOnAccent : 
-                       (itemHover.hovered ? themeRef.textPrimary : themeRef.textSecondary)
-                font.pixelSize: themeRef.fontSizeMd
-                font.weight: navItem.isActive ? Font.DemiBold : Font.Normal
-                font.family: themeRef.fontSecondary
-                anchors.verticalCenter: parent.verticalCenter
-                
-                opacity: navItem.expanded ? 1 : 0
-                Behavior on opacity {
-                    NumberAnimation { duration: themeRef.animFast }
-                }
+                width: root.themeRef.spacingXxs
+                height: root.themeRef.iconSm
+                radius: width / 2
+                color: root.themeRef.accent
             }
         }
     }
