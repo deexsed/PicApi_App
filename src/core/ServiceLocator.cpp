@@ -112,9 +112,6 @@ void ServiceLocator::initializeDependencies()
         if (m_lockManager) {
             m_favoriteManager->setLockManager(m_lockManager);
         }
-        if (m_resourceManager) {
-            m_favoriteManager->setResourceManager(m_resourceManager);
-        }
     }
     
     if (m_historyManager) {
@@ -125,6 +122,9 @@ void ServiceLocator::initializeDependencies()
             m_historyManager->setImageManager(m_imageManager);
         }
     }
+
+    if (m_favoriteManager && m_imageManager)
+        m_favoriteManager->setImageManager(m_imageManager);
     
     if (m_imageDownloader) {
         if (m_cacheManager) {

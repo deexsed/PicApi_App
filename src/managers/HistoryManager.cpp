@@ -130,6 +130,35 @@ QVariantMap HistoryManager::getEntry(const QString &imageId) const
     return entry == m_entries.cend() ? QVariantMap() : entry->toVariantMap();
 }
 
+bool HistoryManager::restoreImage(const QString &imageId)
+{
+    if (!m_imageManager)
+        return false;
+    ImageInfo entry;
+    {
+        QMutexLocker locker(mutex());
+        entry = m_entries.value(imageId);
+    }
+    if (entry.url.isEmpty())
+        return false;
+    if (!m_imageManager->getImageInfoById(imageId))
+        m_imageManager->rememberImageMetadata(entry);
+    return true;
+}
+
+void HistoryManager::removeEntry(const QString &imageId)
+{
+    {
+        QMutexLocker locker(mutex());
+        if (!m_history.removeOne(imageId))
+            return;
+        m_entries.remove(imageId);
+    }
+    m_saveTimer.start();
+    emit historyChanged();
+    emit countChanged();
+}
+
 void HistoryManager::clearHistory()
 {
     {

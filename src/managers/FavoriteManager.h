@@ -1,68 +1,52 @@
-#ifndef FAVORITEMANAGER_H
-#define FAVORITEMANAGER_H
+#pragma once
 
-#include <QObject>
-#include <QSet>
-#include <QString>
-#include <QStringList>
+#include "../core/interfaces/IFavoriteManager.h"
+#include "ApiManager.h"
+
+#include <QHash>
 #include <QMutex>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
-#include "../core/interfaces/IFavoriteManager.h"
 
+class ImageManager;
 class LockManager;
-class ResourceManager;
 
-/**
- * @brief Менеджер для управления избранными изображениями
- * 
- * Отвечает за:
- * - Добавление/удаление изображений из избранного
- * - Сохранение/загрузку избранного из настроек
- * - Предоставление списка избранных изображений
- */
-class FavoriteManager : public IFavoriteManager
+class FavoriteManager final : public IFavoriteManager
 {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
-    
+    Q_PROPERTY(QStringList imageIds READ getFavoriteIds NOTIFY countChanged)
+
 public:
     explicit FavoriteManager(QObject *parent = nullptr);
-    ~FavoriteManager() override = default;
-    
-    // Установить менеджеры
-    void setLockManager(LockManager *lockManager);
-    void setResourceManager(ResourceManager *resourceManager);
-    
-    // Управление избранным
+    ~FavoriteManager() override;
+
+    void setLockManager(LockManager *manager);
+    void setImageManager(ImageManager *manager);
+
     Q_INVOKABLE void toggleFavorite(const QString &imageId) override;
     Q_INVOKABLE bool isFavorite(const QString &imageId) const override;
     Q_INVOKABLE QStringList getFavoriteIds() const override;
+    Q_INVOKABLE QVariantMap getEntry(const QString &imageId) const;
+    Q_INVOKABLE bool restoreImage(const QString &imageId);
     int count() const override;
-    
-    // Загрузка/сохранение
-    void loadFavorites();
-    void saveFavorites();
-    
+
 signals:
     void favoriteToggled(const QString &imageId, bool isFavorite);
     void countChanged();
-    
+    void entryChanged(const QString &id);
+
 private:
-    QMutex* getMutex() const;
-    void scheduleSave();  // Отложенное сохранение с debounce
-    
+    QMutex *mutex() const;
+    void collectMetadata(const ImageInfo &image);
+    void save();
+
     QPointer<LockManager> m_lockManager;
-    QPointer<ResourceManager> m_resourceManager;
+    QPointer<ImageManager> m_imageManager;
+    QStringList m_order;
     QSet<QString> m_favorites;
-    
-    // Debounce таймер для отложенного сохранения
-    QTimer *m_saveTimer = nullptr;
-    
-    // Внутренний мьютекс (fallback если LockManager не установлен)
+    QHash<QString, ImageInfo> m_entries;
+    QTimer m_saveTimer;
     mutable QMutex m_mutex;
-    mutable QMutex *m_cachedMutex = nullptr;
 };
-
-#endif // FAVORITEMANAGER_H
-

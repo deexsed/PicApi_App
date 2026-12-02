@@ -29,6 +29,8 @@ public:
     Q_INVOKABLE QStringList getHistoryIds() const override;
     Q_INVOKABLE void clearHistory() override;
     Q_INVOKABLE QVariantMap getEntry(const QString &imageId) const;
+    Q_INVOKABLE bool restoreImage(const QString &imageId);
+    Q_INVOKABLE void removeEntry(const QString &imageId);
     int count() const override;
 
 signals:
