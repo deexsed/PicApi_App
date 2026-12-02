@@ -44,12 +44,13 @@ QString NotificationManager::showNotification(NotificationType type, const QStri
     
     m_notifications.prepend(notification);
     
-    if (m_notifications.size() > MAX_NOTIFICATIONS) {
-        m_notifications = m_notifications.mid(0, MAX_NOTIFICATIONS);
-    }
+    const QString evictedId = m_notifications.size() > MAX_NOTIFICATIONS
+        ? m_notifications.takeLast().id : QString();
     
     locker.unlock();
     
+    if (!evictedId.isEmpty())
+        emit notificationDismissed(evictedId);
     emit notificationAdded(notification.id, type, title, message);
     emit notificationCountChanged();
     
@@ -126,20 +127,17 @@ void NotificationManager::markAllAsRead()
     QMutex* mutex = getMutex();
     QMutexLocker locker(mutex);
     
-    bool changed = false;
+    QStringList readIds;
     for (auto &notification : m_notifications) {
         if (!notification.isRead) {
             notification.isRead = true;
-            changed = true;
+            readIds.append(notification.id);
         }
     }
     
-    if (changed) {
-        locker.unlock();
-        for (const auto &notification : m_notifications) {
-            emit notificationRead(notification.id);
-        }
-    }
+    locker.unlock();
+    for (const auto &id : readIds)
+        emit notificationRead(id);
 }
 
 QVariantList NotificationManager::getNotifications() const
