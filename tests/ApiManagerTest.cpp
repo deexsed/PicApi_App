@@ -36,6 +36,7 @@ private slots:
     void slowImageOriginDoesNotHoldOtherSources_data();
     void slowImageOriginDoesNotHoldOtherSources();
     void galleryReplenishesWithoutWaitingForSlowSource();
+    void galleryPrefetchIsSeparateFromVisibleLoading();
     void imageBatchDeadlineIncludesQueueTime();
     void refreshCompletesAfterLastResultDelivery();
 
@@ -515,6 +516,41 @@ void ApiManagerTest::galleryReplenishesWithoutWaitingForSlowSource()
 
     api.cancelImageRequests();
     QVERIFY(!api.isLoading());
+}
+
+void ApiManagerTest::galleryPrefetchIsSeparateFromVisibleLoading()
+{
+    HttpServer server([](const auto &) { return HttpServer::Response{Image, "200 OK", {}, 150}; });
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+
+    SettingsManager settings;
+    for (const auto &provider : ApiProvider::builtIns())
+        settings.setProviderEnabled(provider.id, false);
+    ApiManager api(settings);
+    QVERIFY(api.saveCustomProvider(profile(server, "/images"), {}, {}).isEmpty());
+
+    QSignalSpy visibleImages(&api, &ApiManager::imageReceived);
+    QSignalSpy prefetched(&api, &ApiManager::prefetchedImageReceived);
+    QSignalSpy loading(&api, &ApiManager::isLoadingChanged);
+    QSignalSpy reset(&api, &ApiManager::galleryPrefetchReset);
+
+    api.prefetchGallery(false, {}, {}, false);
+    api.prefetchGallery(false, {}, {}, false);
+    QTRY_COMPARE(prefetched.count(), 1);
+    QCOMPARE(server.requests.size(), 1);
+    QCOMPARE(visibleImages.count(), 0);
+    QCOMPARE(loading.count(), 0);
+    QVERIFY(!api.isLoading());
+
+    api.prefetchGallery(false, {}, {}, false);
+    QTRY_COMPARE(server.requests.size(), 2);
+    api.cancelImageRequests();
+    QCOMPARE(reset.count(), 1);
+    api.fetchFromEnabledApis(1, false);
+    QVERIFY(api.isLoading());
+    QTRY_COMPARE(visibleImages.count(), 1);
+    QTRY_VERIFY(!api.isLoading());
+    QCOMPARE(prefetched.count(), 1);
 }
 
 void ApiManagerTest::imageBatchDeadlineIncludesQueueTime()

@@ -23,6 +23,8 @@ ViewportGrid {
         Math.min(height * 6, Math.max(0, verticalVelocity, middleScroll.velocity) * 1.25))
     readonly property bool needsMoreImages: !freezeGeometry && height > 0
         && contentHeight - (viewportOffset + height) <= prefetchDistance
+    readonly property bool needsVisibleImages: !freezeGeometry && (count === 0
+        || (needsMoreImages && (viewportOffset > 0 || contentHeight <= height + cellHeight)))
     readonly property int prefetchImagesPerSource: Math.max(4, Math.min(16, columns * 2))
     property int columns: 1
     property bool keyboardSelection: false

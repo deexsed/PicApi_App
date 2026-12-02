@@ -14,6 +14,8 @@ class ImageModel : public QAbstractListModel
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(int catalogueCount READ catalogueCount NOTIFY catalogueCountChanged)
+    Q_PROPERTY(int prefetchedCount READ prefetchedCount NOTIFY prefetchChanged)
+    Q_PROPERTY(int prefetchCapacity READ prefetchCapacity CONSTANT)
     Q_PROPERTY(QStringList filterTags READ filterTags NOTIFY tagFilterChanged)
     Q_PROPERTY(bool matchAllTags READ matchAllTags NOTIFY tagFilterChanged)
     Q_PROPERTY(QString filterApi READ filterApi WRITE setFilterApi NOTIFY filterApiChanged)
@@ -39,7 +41,7 @@ public:
     };
     
     explicit ImageModel(QObject *parent = nullptr);
-    ~ImageModel() override = default;
+    ~ImageModel() override;
     
     void setImageManager(ImageManager *manager);
     void setFavoriteManager(FavoriteManager *manager);
@@ -52,6 +54,9 @@ public:
     
     int count() const;
     int catalogueCount() const { return m_images.size(); }
+    int prefetchedCount() const { return m_prefetched.size(); }
+    int prefetchCapacity() const { return 24; }
+    Q_INVOKABLE int publishPrefetchedImages(int limit);
     
     const QStringList &filterTags() const { return m_filterTags; }
     bool matchAllTags() const { return m_matchAllTags; }
@@ -75,12 +80,15 @@ public:
     
 public slots:
     void addImage(const ImageInfo &info);
+    void prefetchImage(const ImageInfo &info);
+    void clearPrefetchedImages();
     void clear();
     void refresh();
     
 signals:
     void countChanged();
     void catalogueCountChanged();
+    void prefetchChanged();
     void tagFilterChanged();
     void filterApiChanged();
     void favoritesOnlyChanged();
@@ -88,6 +96,7 @@ signals:
     
 private slots:
     void onImageCached(const QString &imageId);
+    void onPrefetchedPreviewFinished(const QString &id, const QUrl &source);
     void onFavoriteToggled(const QString &imageId, bool isFavorite);
     
 private:
@@ -99,6 +108,13 @@ private:
     QPointer<ImageManager> m_imageManager;
     QPointer<FavoriteManager> m_favoriteManager;
     
+    struct PrefetchedImage {
+        ImageInfo info;
+        QString previewId;
+        bool ready = false;
+    };
+
+    QList<PrefetchedImage> m_prefetched;
     QList<ImageInfo> m_images;
     QList<int> m_visibleRows;
     QHash<QString, int> m_imageRows;

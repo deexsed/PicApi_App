@@ -5,14 +5,21 @@
 #include <QDateTime>
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 ImageModel::ImageModel(QObject *parent)
     : QAbstractListModel(parent)
 {
 }
 
+ImageModel::~ImageModel()
+{
+    clearPrefetchedImages();
+}
+
 void ImageModel::setImageManager(ImageManager *manager)
 {
+    clearPrefetchedImages();
     if (m_imageManager) {
         disconnect(m_imageManager, nullptr, this, nullptr);
     }
@@ -22,6 +29,7 @@ void ImageModel::setImageManager(ImageManager *manager)
     if (m_imageManager) {
         connect(m_imageManager, &ImageManager::imageCached,
                 this, &ImageModel::onImageCached);
+        connect(m_imageManager, &ImageManager::previewFinished, this, &ImageModel::onPrefetchedPreviewFinished);
     }
 }
 
@@ -219,8 +227,87 @@ void ImageModel::addImage(const ImageInfo &info)
     emit catalogueCountChanged();
 }
 
+void ImageModel::prefetchImage(const ImageInfo &info)
+{
+    if (!m_imageManager || info.id.isEmpty() || containsImage(info.id) || !matchesFilters(info)
+        || prefetchedCount() >= prefetchCapacity()) {
+        return;
+    }
+
+    const auto sameImage = [&info](const PrefetchedImage &entry) { return entry.info.id == info.id; };
+    if (std::any_of(m_prefetched.cbegin(), m_prefetched.cend(), sameImage))
+        return;
+
+    const bool hasVariant = !info.previewUrl.isEmpty();
+    const QString previewId = hasVariant ? info.id + QStringLiteral("-preview") : info.id;
+    m_prefetched.append({info, previewId});
+    m_imageManager->retainPreview(previewId, QUrl(hasVariant ? info.previewUrl : info.url), false);
+    emit prefetchChanged();
+}
+
+void ImageModel::onPrefetchedPreviewFinished(const QString &id, const QUrl &source)
+{
+    const auto matches = [&id](const PrefetchedImage &entry) { return entry.previewId == id; };
+    const auto entry = std::find_if(m_prefetched.begin(), m_prefetched.end(), matches);
+    if (entry == m_prefetched.end())
+        return;
+
+    if (source.isEmpty()) {
+        m_prefetched.erase(entry);
+        if (m_imageManager)
+            m_imageManager->releasePreview(id);
+    } else if (!entry->ready) {
+        entry->ready = true;
+    } else {
+        return;
+    }
+    emit prefetchChanged();
+}
+
+int ImageModel::publishPrefetchedImages(int limit)
+{
+    if (!m_imageManager || m_favoritesOnly || limit <= 0)
+        return 0;
+
+    QList<PrefetchedImage> ready;
+    for (auto it = m_prefetched.begin(); it != m_prefetched.end() && ready.size() < limit;) {
+        if (it->ready) {
+            ready.append(std::move(*it));
+            it = m_prefetched.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    int published = 0;
+    for (const auto &entry : std::as_const(ready)) {
+        if (matchesFilters(entry.info) && !containsImage(entry.info.id)) {
+            m_imageManager->addImage(entry.info);
+            if (containsImage(entry.info.id))
+                ++published;
+        }
+        m_imageManager->releasePreview(entry.previewId);
+    }
+    if (!ready.isEmpty())
+        emit prefetchChanged();
+    return published;
+}
+
+void ImageModel::clearPrefetchedImages()
+{
+    if (m_prefetched.isEmpty())
+        return;
+    const auto entries = std::exchange(m_prefetched, {});
+    if (m_imageManager) {
+        for (const auto &entry : entries)
+            m_imageManager->releasePreview(entry.previewId);
+    }
+    emit prefetchChanged();
+}
+
 void ImageModel::clear()
 {
+    clearPrefetchedImages();
     const bool hadImages = !m_images.isEmpty();
     const bool hadNsfw = m_hasNsfwImages;
     beginResetModel();

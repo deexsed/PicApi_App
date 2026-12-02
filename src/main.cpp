@@ -102,6 +102,8 @@ int main(int argc, char *argv[])
     QObject::connect(&imageModel, &ImageModel::filterApiChanged, &apiManager, &ApiManager::cancelImageRequests);
     QObject::connect(&imageModel, &ImageModel::tagFilterChanged, &apiManager, &ApiManager::cancelImageRequests);
     QObject::connect(&settingsManager, &SettingsManager::nsfwEnabledChanged, &apiManager, &ApiManager::cancelImageRequests);
+    QObject::connect(&apiManager, &ApiManager::prefetchedImageReceived, &imageModel, &ImageModel::prefetchImage);
+    QObject::connect(&apiManager, &ApiManager::galleryPrefetchReset, &imageModel, &ImageModel::clearPrefetchedImages);
     QObject::connect(&apiManager, &ApiManager::imageReceived, &imageManager,
                      [&apiManager, &imageManager, &imageModel](const ImageInfo &image) {
         if (!imageModel.matchesFilters(image) || imageModel.containsImage(image.id))

@@ -41,10 +41,16 @@ Item {
         : ""
 
     function requestNext(manual) {
-        if (!visible || favoritesOnly || !canLoad
-                || (!manual && (pausedAfterClear || stalled || !grid.needsMoreImages)))
+        if (!visible || favoritesOnly || !canLoad || themeRef.windowGeometryChanging
+                || (!manual && (pausedAfterClear || !grid.needsVisibleImages)))
             return
         pausedAfterClear = false
+        if (imageModel.publishPrefetchedImages(Math.max(4, Math.min(8, grid.columns * 2))) > 0) {
+            requestedCount = -1
+            return
+        }
+        if (!manual && stalled)
+            return
         const enqueued = apiManager.replenishGallery(grid.prefetchImagesPerSource, searchNsfw,
                                                      imageModel.filterApi, imageModel.filterTags, imageModel.matchAllTags)
         if (enqueued || !loading)
@@ -89,8 +95,22 @@ Item {
         Qt.callLater(fillViewport)
     }
 
+    Timer {
+        interval: 2400
+        repeat: true
+        running: root.visible && root.canLoad && !root.favoritesOnly && !root.pausedAfterClear
+            && !root.loading && !root.themeRef.windowGeometryChanging && imageModel.count > 0
+            && (!grid.needsVisibleImages || root.stalled) && imageModel.prefetchedCount < imageModel.prefetchCapacity
+        onTriggered: apiManager.prefetchGallery(root.searchNsfw, imageModel.filterApi,
+                                              imageModel.filterTags, imageModel.matchAllTags)
+    }
+
     Connections {
         target: imageModel
+        function onPrefetchChanged() {
+            if (grid.needsVisibleImages)
+                Qt.callLater(root.fillViewport)
+        }
         function onModelReset() {
             root.requestedCount = -1
             grid.resetPosition()
@@ -426,7 +446,7 @@ Item {
                 sourceTitles: apiModel.sourceNames
                 showNsfw: root.searchNsfw && root.showNsfwImages
                 autoplay: settingsManager.autoplayGif
-                onNeedsMoreImagesChanged: if (needsMoreImages) Qt.callLater(root.fillViewport)
+                onNeedsVisibleImagesChanged: if (needsVisibleImages) Qt.callLater(root.fillViewport)
                 onCountChanged: Qt.callLater(root.fillViewport)
                 onImageClicked: (imageId, index) => root.imageClicked(imageId, index)
             }

@@ -56,6 +56,7 @@ public:
                                           const QStringList &tags = {}, bool matchAll = false);
     Q_INVOKABLE bool replenishGallery(int targetPerApi, bool nsfw, const QString &apiId,
                                       const QStringList &tags, bool matchAll);
+    Q_INVOKABLE void prefetchGallery(bool nsfw, const QString &apiId, const QStringList &tags, bool matchAll);
     Q_INVOKABLE void refreshGallery(int countPerApi, bool nsfw, const QString &apiId,
                                     const QStringList &tags, bool matchAll);
     bool takeGalleryReplacement();
@@ -77,6 +78,8 @@ public:
 signals:
     void isLoadingChanged();
     void imageReceived(const ImageInfo &image);
+    void prefetchedImageReceived(const ImageInfo &image);
+    void galleryPrefetchReset();
     void tagsReceived(const QString &apiId, const QStringList &tags);
     void tagsRequestFinished(const QString &apiId);
     void tagsDiscovered(const QString &baseUrl, const QStringList &tags, const QString &endpoint,
@@ -88,7 +91,7 @@ signals:
 
 private:
     enum class Kind { Image, Tags, Discovery };
-    enum class ImageRequestMode { Append, Replenish };
+    enum class ImageRequestMode { Append, Replenish, Prefetch };
     struct Job {
         Kind kind;
         QNetworkRequest request;
@@ -100,6 +103,7 @@ private:
         qint64 readyAt = 0;
         qint64 deadlineAt = 0;
         quint64 generation = 0;
+        bool prefetch = false;
     };
     struct Active {
         Job job;
@@ -121,6 +125,7 @@ private:
     void complete(const Job &job, const QByteArray &body, const QUrl &url, QString error);
     void cancelJobs(const std::function<bool(const Job &)> &matches);
     void cancelProvider(const QString &id);
+    void cancelGalleryPrefetch();
     void updateLoading();
     bool reportImageError(const ApiProvider &provider, const QString &error);
 

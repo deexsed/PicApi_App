@@ -177,7 +177,7 @@ ApplicationWindow {
     }
 
     function loadMoreImages(nsfw: bool) {
-        if (apiManager.isLoading)
+        if (imageModel.publishPrefetchedImages(3) > 0 || apiManager.isLoading)
             return
         track("More images loaded", { nsfwEnabled: nsfw, currentCount: imageModel.count, type: "ImageLoadMore" })
         apiManager.fetchFromEnabledApis(3, nsfw, imageModel.filterApi, imageModel.filterTags, imageModel.matchAllTags)
