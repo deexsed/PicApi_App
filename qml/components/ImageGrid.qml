@@ -3,8 +3,10 @@ import QtQuick
 import QtQuick.Controls.Basic
 import "../styles"
 
-GridView {
+ViewportGrid {
     id: grid
+
+    freezeGeometry: themeRef.windowGeometryChanging
 
     required property Theme themeRef
     required property string density
@@ -19,7 +21,7 @@ GridView {
     readonly property int scrollbarSpace: 10
     readonly property real prefetchDistance: Math.max(height * 2, cellHeight * 4,
         Math.min(height * 6, Math.max(0, verticalVelocity, middleScroll.velocity) * 1.25))
-    readonly property bool needsMoreImages: height > 0
+    readonly property bool needsMoreImages: !freezeGeometry && height > 0
         && contentHeight - (viewportOffset + height) <= prefetchDistance
     readonly property int prefetchImagesPerSource: Math.max(4, Math.min(16, columns * 2))
     property int columns: 1
@@ -31,6 +33,8 @@ GridView {
 
     function updateVisiblePreviewStatus() {
         let waiting = false
+        if (themeRef.windowGeometryChanging)
+            return
         if (visible && height > 0) {
             for (let i = firstVisibleIndex; i < visibleEnd; ++i) {
                 const tile = itemAtIndex(i)
@@ -75,7 +79,7 @@ GridView {
     }
 
     function updateGeometry() {
-        if (width <= scrollbarSpace)
+        if (themeRef.windowGeometryChanging || width <= scrollbarSpace)
             return
         const target = density === "small" ? themeRef.imageSizeSmall
                      : density === "large" ? themeRef.imageSizeLarge
@@ -104,9 +108,17 @@ GridView {
 
     onWidthChanged: Qt.callLater(updateGeometry)
     onDensityChanged: Qt.callLater(updateGeometry)
+    Connections {
+        target: grid.themeRef
+        function onWindowGeometryChangingChanged() {
+            if (!grid.themeRef.windowGeometryChanging) {
+                Qt.callLater(grid.updateGeometry)
+                grid.schedulePreviewStatus()
+            }
+        }
+    }
     Component.onCompleted: updateGeometry()
 
-    clip: true
     reuseItems: true
     cellWidth: themeRef.imageSizeNormal + gap
     cellHeight: Math.round(themeRef.imageSizeNormal * 0.75) + captionHeight + rowGap

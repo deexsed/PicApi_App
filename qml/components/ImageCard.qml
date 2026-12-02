@@ -123,6 +123,7 @@ Item {
                     fillMode: Image.PreserveAspectCrop
                     cache: false
                     playing: !root.scrolling
+                    paused: root.themeRef.windowGeometryChanging
                     visible: status === AnimatedImage.Ready
                 }
             }

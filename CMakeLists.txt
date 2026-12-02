@@ -105,6 +105,7 @@ qt_add_qml_module(picapiApp
         qml/components/ImageCard.qml
         qml/components/MediaSource.qml
         qml/components/ImageGrid.qml
+        qml/components/ViewportGrid.qml
         qml/components/ApiEditor.qml
         qml/components/NavigationBar.qml
         qml/components/AppButton.qml

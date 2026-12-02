@@ -14,6 +14,7 @@ class WindowHelper : public QObject
 #endif
 {
     Q_OBJECT
+    Q_PROPERTY(bool interactiveGeometryChange READ interactiveGeometryChange NOTIFY interactiveGeometryChangeChanged)
     Q_PROPERTY(QQuickWindow *window READ window WRITE setWindow NOTIFY windowChanged)
     Q_PROPERTY(int titleBarHeight READ titleBarHeight WRITE setTitleBarHeight NOTIFY titleBarHeightChanged)
     Q_PROPERTY(int resizeMargin READ resizeMargin WRITE setResizeMargin NOTIFY resizeMarginChanged)
@@ -23,6 +24,7 @@ public:
     explicit WindowHelper(QObject *parent = nullptr);
     ~WindowHelper() override;
 
+    bool interactiveGeometryChange() const { return m_interactiveGeometryChange; }
     QQuickWindow *window() const { return m_window; }
     void setWindow(QQuickWindow *window);
 
@@ -40,6 +42,7 @@ public:
 
 signals:
     void windowChanged();
+    void interactiveGeometryChangeChanged();
     void titleBarHeightChanged();
     void resizeMarginChanged();
     void controlButtonsWidthChanged();
@@ -54,6 +57,7 @@ private:
     WId m_nativeWindowId = 0;
     bool m_aeroSnapEnabled = false;
 #endif
+    bool m_interactiveGeometryChange = false;
     QPointer<QQuickWindow> m_window;
     QMetaObject::Connection m_windowDestroyed;
     int m_titleBarHeight = 32;

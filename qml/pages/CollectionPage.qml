@@ -188,13 +188,13 @@ Item {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            clip: true
 
-            GridView {
+            ViewportGrid {
                 id: historyGrid
 
-                anchors.fill: parent
+                freezeGeometry: root.themeRef.windowGeometryChanging
                 visible: count > 0
-                clip: true
                 cacheBuffer: 0
                 reuseItems: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -317,6 +317,7 @@ Item {
                                                 && root.themeRef.motionEnabled ? media.source : ""
                                         playing: media.ready && media.animated && settingsManager.autoplayGif
                                               && root.themeRef.motionEnabled && !historyGrid.moving
+                                        paused: root.themeRef.windowGeometryChanging
                                         visible: status === Image.Ready
                                         cache: false
                                         asynchronous: true

@@ -919,12 +919,16 @@ void CacheManager::requestSavedImages(const QStringList &imageIds, const QString
     }));
 }
 
-void CacheManager::requestCacheOverview()
+bool CacheManager::requestCacheOverview()
 {
+    if (m_cacheOverviewPending)
+        return false;
+    m_cacheOverviewPending = true;
     auto *watcher = new QFutureWatcher<QVariantMap>(this);
     connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher] {
         const auto overview = watcher->result();
         watcher->deleteLater();
+        m_cacheOverviewPending = false;
         emit cacheOverviewReady(overview);
     });
     watcher->setFuture(QtConcurrent::run([path = m_databasePath] {
@@ -954,6 +958,7 @@ void CacheManager::requestCacheOverview()
         }
         return overview;
     }));
+    return true;
 }
 
 QByteArray CacheManager::loadFromTemporaryCache(const QString &imageId, bool isGif) const

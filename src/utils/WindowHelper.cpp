@@ -141,6 +141,10 @@ void WindowHelper::detachNativeFrame()
         return;
 
     m_nativeWindowId = 0;
+    if (m_interactiveGeometryChange) {
+        m_interactiveGeometryChange = false;
+        emit interactiveGeometryChangeChanged();
+    }
     if (auto *app = QCoreApplication::instance())
         app->removeNativeEventFilter(this);
 }
@@ -155,10 +159,18 @@ bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message,
     if (msg->hwnd != hwnd || !m_window)
         return false;
 
+    if (msg->message == WM_ENTERSIZEMOVE || msg->message == WM_EXITSIZEMOVE) {
+        const bool interactive = msg->message == WM_ENTERSIZEMOVE;
+        if (m_interactiveGeometryChange != interactive) {
+            m_interactiveGeometryChange = interactive;
+            emit interactiveGeometryChangeChanged();
+        }
+        return false;
+    }
+
     if (m_window->visibility() == QWindow::FullScreen)
         return false;
 
-    const qreal scale = m_window->devicePixelRatio();
     switch (msg->message) {
     case WM_NCCALCSIZE:
         if (msg->wParam != TRUE)
@@ -173,6 +185,7 @@ bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message,
         return true;
 
     case WM_NCHITTEST: {
+        const qreal scale = m_window->devicePixelRatio();
         POINT point{GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam)};
         ScreenToClient(hwnd, &point);
         RECT rect{};
@@ -200,6 +213,7 @@ bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message,
     }
 
     case WM_GETMINMAXINFO: {
+        const qreal scale = m_window->devicePixelRatio();
         auto *limits = reinterpret_cast<MINMAXINFO *>(msg->lParam);
         limits->ptMinTrackSize.x = qRound(m_window->minimumWidth() * scale);
         limits->ptMinTrackSize.y = qRound(m_window->minimumHeight() * scale);

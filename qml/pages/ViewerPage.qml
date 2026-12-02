@@ -517,6 +517,7 @@ FocusScope {
                                 scale: root.zoom
                                 visible: root.imageReady && root.animated
                                 playing: root.visible && root.animated && root.gifPlaying
+                                paused: root.themeRef.windowGeometryChanging
                                 source: media.ready && media.animated ? media.source : ""
                                 asynchronous: true
                                 cache: false

@@ -102,13 +102,24 @@ Item {
                             }
 
                             SequentialAnimation {
+                                id: drift
                                 running: artwork.shouldPlay
                                 loops: Animation.Infinite
                                 ScaleAnimator { target: artwork; from: 1; to: 1.07; duration: 9000; easing.type: Easing.InOutSine }
                                 ScaleAnimator { target: artwork; from: 1.07; to: 1; duration: 9000; easing.type: Easing.InOutSine }
                                 onRunningChanged: {
-                                    if (!running)
+                                    if (running)
+                                        paused = root.themeRef.windowGeometryChanging
+                                    else
                                         artwork.scale = 1
+                                }
+                            }
+
+                            Connections {
+                                target: root.themeRef
+                                function onWindowGeometryChangingChanged() {
+                                    if (drift.running)
+                                        drift.paused = root.themeRef.windowGeometryChanging
                                 }
                             }
                         }

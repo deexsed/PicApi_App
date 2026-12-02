@@ -4,6 +4,7 @@ import QtQuick
 QtObject {
     id: theme
 
+    property bool windowGeometryChanging: false
     readonly property string currentThemeId: settingsManager.theme
     readonly property bool isDark: currentThemeId !== "light"
     readonly property var availableThemes: [{ id: "dark", isDark: true }, { id: "light", isDark: false }]

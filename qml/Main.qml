@@ -50,7 +50,10 @@ ApplicationWindow {
     readonly property bool viewerFullscreen: visibility === Window.FullScreen
     property bool restoreMaximized: false
 
-    Theme { id: theme }
+    Theme {
+        id: theme
+        windowGeometryChanging: windowHelper.interactiveGeometryChange
+    }
 
     function toggleViewerFullscreen() {
         if (viewerFullscreen) {

@@ -415,10 +415,10 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 0
+            clip: true
 
             ImageGrid {
                 id: grid
-                anchors.fill: parent
                 visible: imageModel.count > 0
                 themeRef: root.themeRef
                 model: imageModel

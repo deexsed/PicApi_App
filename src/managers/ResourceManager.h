@@ -121,6 +121,7 @@ private:
     // Зарегистрированные компоненты (QPointer для автоматической проверки валидности)
     QPointer<ImageManager> m_imageManager;
     QPointer<ImageProvider> m_imageProvider;
+    bool m_cacheOverviewDirty = true;
     QPointer<CacheManager> m_cacheManager;  // Менеджер кэширования
     QPointer<LockManager> m_lockManager;  // Менеджер блокировок
     

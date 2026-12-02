@@ -79,7 +79,26 @@ void ResourceManager::registerImageProvider(ImageProvider *provider)
 void ResourceManager::registerCacheManager(CacheManager *cacheManager)
 {
     QMutexLocker locker(getMutex());
+    if (m_cacheManager == cacheManager)
+        return;
+    if (m_cacheManager)
+        disconnect(m_cacheManager, nullptr, this, nullptr);
     m_cacheManager = cacheManager;
+    m_cacheOverviewDirty = true;
+    if (m_cacheManager) {
+        connect(m_cacheManager, &CacheManager::diskCacheSizeChanged, this, [this] {
+            m_cacheOverviewDirty = true;
+        });
+        connect(m_cacheManager, &CacheManager::cacheOverviewReady, this, [this](const QVariantMap &overview) {
+            const int size = static_cast<int>(overview.value(QStringLiteral("savedMiB")).toDouble());
+            QMutexLocker locker(getMutex());
+            if (m_cacheSize == size)
+                return;
+            m_cacheSize = size;
+            locker.unlock();
+            emit cacheSizeChanged();
+        });
+    }
 }
 
 void ResourceManager::setLockManager(LockManager *lockManager)
@@ -211,22 +230,9 @@ void ResourceManager::onMonitorTimer()
     updateMemoryUsage();
     updateCpuUsage();
     
-    {
-        QMutexLocker locker(getMutex());
-        if (m_imageManager) {
-            locker.unlock();
-            double cacheSizeMB = m_imageManager->getCacheSizeMB();
-            locker.relock();
-            int newCacheSize = static_cast<int>(cacheSizeMB);
-            if (m_cacheSize != newCacheSize) {
-                m_cacheSize = newCacheSize;
-                locker.unlock();
-                emit cacheSizeChanged();
-                locker.relock();
-            }
-        }
-    }
-    
+    if (m_cacheManager && m_cacheOverviewDirty && m_cacheManager->requestCacheOverview())
+        m_cacheOverviewDirty = false;
+
     checkResourceLimits();
     
     // Автоматическая очистка при необходимости
@@ -280,10 +286,7 @@ void ResourceManager::updateMemoryUsage()
     }
 #else
     // Fallback: используем оценку на основе кэша
-    if (m_imageManager) {
-        usageMB = m_imageManager->getCacheSizeMB();
-        usageMB *= Constants::MEMORY_USAGE_ESTIMATE_FACTOR;
-    }
+    usageMB = cacheSize() * Constants::MEMORY_USAGE_ESTIMATE_FACTOR;
 #endif
     
     QMutexLocker locker(getMutex());
@@ -476,14 +479,6 @@ void ResourceManager::performMemoryCleanup()
     
     locker.unlock();
     
-    // Полная очистка только в критических случаях
-    double cacheSizeBefore = 0.0;
-    if (m_imageManager) {
-        cacheSizeBefore = m_imageManager->getCacheSizeMB();
-    } else if (m_cacheManager) {
-        cacheSizeBefore = m_cacheManager->diskCacheSizeMB();
-    }
-    
     // Дисковый кэш очищается только при закрытии приложения или ручной очистке
     if (m_cacheManager) {
         m_cacheManager->clearMemoryCacheAsync();
@@ -502,28 +497,9 @@ void ResourceManager::performMemoryCleanup()
         m_imageManager->requestMemoryCleanup();
     }
     
-    double cacheSizeAfter = m_imageManager->getCacheSizeMB();
-    
-    // Логирование успешной очистки
-    if (cacheSizeBefore > 0) {
-        double freedMB = cacheSizeBefore - cacheSizeAfter;
-        qCDebug(logResource).noquote() << QString("Memory cleanup completed: freed %1 MB (before: %2 MB, after: %3 MB)")
-                .arg(freedMB, 0, 'f', 2)
-                .arg(cacheSizeBefore, 0, 'f', 2)
-                .arg(cacheSizeAfter, 0, 'f', 2);
-    }
-    
     updateMemoryUsage();
-    
+
     locker.relock();
-    int newCacheSize = static_cast<int>(cacheSizeAfter);
-    if (m_cacheSize != newCacheSize) {
-        m_cacheSize = newCacheSize;
-        locker.unlock();
-        emit cacheSizeChanged();
-        locker.relock();
-    }
-    
     memoryUsageMB = m_memoryUsageMB;
     
     if (aggressiveMode && memoryUsageMB > memoryLimitMB * Constants::AGGRESSIVE_MODE_DISABLE_THRESHOLD) {
@@ -605,52 +581,12 @@ void ResourceManager::performPeriodicMemoryUnload()
 
 void ResourceManager::forceMemoryUnload()
 {
-    // Принудительная выгрузка неиспользуемой памяти
-    // Очищает кэши и освобождает память, которая не используется активно
-    
-    QMutexLocker locker(getMutex());
-    
-    if (!m_imageManager && !m_cacheManager) {
-        return;
-    }
-    
-    double memoryBefore = m_memoryUsageMB;
-    
-    locker.unlock();
-    
-    // 1. Очистить кэш в памяти (но не на диске)
-    // Это освободит память, но сохранит данные на диске для быстрого доступа
-    if (m_cacheManager) {
-        m_cacheManager->clearMemoryCache();
-    } else if (m_imageManager) {
+    if (m_cacheManager)
+        m_cacheManager->clearMemoryCacheAsync();
+    else if (m_imageManager)
         m_imageManager->clearMemoryCache();
-    }
-    
-    // 2. Принудительно обновить использование памяти
-    // Дисковый кэш не очищается автоматически - только при закрытии приложения или ручной очистке
+
     updateMemoryUsage();
-    
-    // 3. Обновить статистику
-    updateMemoryUsage();
-    
-    locker.relock();
-    double memoryAfter = m_memoryUsageMB;
-    double freedMB = memoryBefore - memoryAfter;
-    
-    // Периодическая выгрузка ОЗУ выполнена
-    // Освобождено памяти: freedMB МБ
-    
-    if (m_imageManager) {
-        locker.unlock();
-        double cacheSizeMB = m_imageManager->getCacheSizeMB();
-        locker.relock();
-        int newCacheSize = static_cast<int>(cacheSizeMB);
-        if (m_cacheSize != newCacheSize) {
-            m_cacheSize = newCacheSize;
-            locker.unlock();
-            emit cacheSizeChanged();
-        }
-    }
 }
 
 void ResourceManager::waitForBackgroundTasks()

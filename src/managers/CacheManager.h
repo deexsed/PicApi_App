@@ -60,7 +60,7 @@ public:
     QByteArray loadPreviewData(const QString &imageId) const;
     QSet<QString> cachedGalleryIds() const;
     Q_INVOKABLE void requestSavedImages(const QStringList &imageIds, const QString &requestId);
-    Q_INVOKABLE void requestCacheOverview();
+    Q_INVOKABLE bool requestCacheOverview();
     static QUrl temporaryGifUrl(const QString &imageId);
     static bool writeTemporaryGif(const QString &imageId, const QByteArray &data);
     QByteArray loadFromTemporaryCache(const QString &imageId, bool isGif = false) const override;
@@ -138,6 +138,7 @@ private:
     void clearTemporaryCacheImpl();
     void queueGifCacheCleanup(bool allCaches);
     bool clearTemporaryGifFiles();
+    bool m_cacheOverviewPending = false;
     bool clearTables(const QStringList &tables);
     qint64 getTableSize(const QString &tableName) const;
     int getTableCount(const QString &tableName) const;
