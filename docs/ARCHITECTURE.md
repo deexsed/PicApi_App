@@ -1,4 +1,4 @@
-# Архитектура PicAPI App
+# Архитектура PicApi
 
 ## Обзор
 
@@ -27,24 +27,11 @@ classDiagram
         +registerCacheManager()
         +registerResourceManager()
         +registerImageManager()
-        +registerApiManager()
+        +registerApiManager(settingsManager)
         +registerSettingsManager()
         +registerFavoriteManager()
         +registerHistoryManager()
         +initializeDependencies()
-    }
-
-    class IApiManager {
-        <<interface>>
-        +fetchImage()
-        +fetchImages()
-        +fetchFromEnabledApis()
-        +cancelAllRequests()
-        +getAvailableProviders()
-        +getCategories()
-        +fetchTags()
-        +supportsTagsFetch()
-        +discoverTags()
     }
 
     class IImageManager {
@@ -117,19 +104,21 @@ classDiagram
     }
 
     class ApiManager {
-        -QNetworkAccessManager* m_networkManager
-        -QPointer~ResourceManager~ m_resourceManager
-        -QMap~QNetworkReply*, RequestInfo~ m_pendingRequests
-        -QList~QueuedRequest~ m_requestQueue
-        +fetchImage()
-        +fetchImages()
+        -QNetworkAccessManager m_network
+        -SettingsManager m_settings
+        -QList~Job~ m_queue
         +fetchFromEnabledApis()
-        +getAvailableProviders()
+        +cancelImageRequests()
         +fetchTags()
-        +setApiKey()
-        +setResourceManager()
-        -parseResponse()
-        -processRequestQueue()
+        +discoverTags()
+        +saveCustomProvider()
+    }
+
+    class ApiProvider {
+        +imageUrl()
+        +endpointUrl()
+        +jsonValue()
+        +authorize()
     }
 
     class ImageManager {
@@ -281,24 +270,13 @@ classDiagram
     }
 
     class Logger {
-        -ILogger::LogLevel m_minLevel
-        -QMap~QString, QLoggingCategory*~ m_categories
-        +instance()
-        +log()
-        +debug()
-        +info()
-        +warning()
-        +error()
-        +critical()
+        -QtMessageHandler m_previousHandler
+        +openFile(directory)
     }
 
     class Profiler {
         -QString m_operationName
-        -QString m_category
         -QElapsedTimer m_timer
-        -ILogger::LogLevel m_logLevel
-        +elapsedMs()
-        +cancel()
     }
 
     class ImageInfo {
@@ -316,7 +294,6 @@ classDiagram
     }
 
     %% Интерфейсы
-    IApiManager <|.. ApiManager
     IImageManager <|.. ImageManager
     ICacheManager <|.. CacheManager
     ILockManager <|.. LockManager
@@ -344,7 +321,8 @@ classDiagram
     ImageManager --> ImageInfo : contains
 
     %% ApiManager зависимости
-    ApiManager --> IResourceManager : uses
+    ApiManager --> SettingsManager : reads providers
+    ApiManager --> ApiProvider : builds requests
     ApiManager --> ImageInfo : creates
 
     %% CacheManager зависимости
@@ -378,46 +356,28 @@ classDiagram
     ImageProvider --> LockManager : uses
 ```
 
-## Диаграмма последовательности: Загрузка изображения из API
+## Загрузка изображений и тегов из API
 
 ```mermaid
 sequenceDiagram
-    participant QML as QML (GalleryPage)
+    participant QML
     participant ApiM as ApiManager
     participant Net as QNetworkAccessManager
     participant API as External API
     participant ImgM as ImageManager
-    participant CacheM as CacheManager
-    participant ResM as ResourceManager
-    participant LockM as LockManager
 
     QML->>ApiM: fetchFromEnabledApis()
-    ApiM->>ApiM: processRequestQueue()
+    ApiM->>ApiM: enqueue and dispatch within limits
     ApiM->>Net: get(request)
     Net->>API: HTTP GET
-    API-->>Net: JSON Response
-    Net-->>ApiM: QNetworkReply
-    ApiM->>ApiM: parseResponse()
-    ApiM->>ApiM: generateImageId()
-    ApiM->>ImgM: addImage(ImageInfo)
-    ApiM-->>QML: imageReceived(ImageInfo)
-    
-    ImgM->>LockM: lock("images")
-    ImgM->>ImgM: isDuplicate()
-    ImgM->>ImgM: add to m_images
-    ImgM->>LockM: unlock("images")
-    ImgM->>CacheM: saveToCacheAsync()
+    API-->>Net: JSON response
+    Net-->>ApiM: finished
+    ApiM->>ApiM: validate HTTP status, JSON and image URL
+    ApiM->>ImgM: imageReceived(ImageInfo)
     ImgM-->>QML: imageAdded(ImageInfo)
-    
-    CacheM->>ResM: runInBackground()
-    ResM->>ResM: execute in thread pool
-    CacheM->>LockM: lock("cache")
-    CacheM->>CacheM: saveToDatabase()
-    CacheM->>CacheM: compressData()
-    CacheM->>CacheM: SQL INSERT
-    CacheM->>LockM: unlock("cache")
-    CacheM-->>ImgM: cacheCleared()
 ```
+
+`ApiManager` владеет очередью и сетевыми ответами в одном потоке Qt. Для изображений, тегов и поиска эндпоинта действуют общий лимит из настроек, максимум два активных запроса на origin и ограничение ответа 1 МиБ. Провайдеры с пакетной выдачей возвращают до пяти изображений за запрос. Таймаут запроса изображений составляет 5–10 секунд в зависимости от провайдера, затем новые запросы изображений к этому origin пропускаются 20 секунд. Другие временные ошибки допускают один повтор. При HTTP 429 очередь учитывает `Retry-After`. Отмена удаляет работу из очереди и прерывает активные ответы до обработки результатов.
 
 ## Диаграмма последовательности: Отображение изображения в QML
 
@@ -530,11 +490,12 @@ sequenceDiagram
     participant ImgP as ImageProvider
     participant QML as QML Engine
 
-    Main->>Log: Logger::setInstance()
+    Main->>Log: Logger()
+    Main->>Log: openFile(AppDataLocation)
     Main->>SetM: SettingsManager()
     Main->>SL: ServiceLocator()
     Main->>LockM: LockManager()
-    Main->>ApiM: ApiManager()
+    Main->>ApiM: ApiManager(settingsManager)
     Main->>CacheM: CacheManager()
     Main->>ResM: ResourceManager()
     Main->>FavM: FavoriteManager()
@@ -543,7 +504,7 @@ sequenceDiagram
     
     Main->>SL: registerSettingsManager()
     Main->>SL: registerLockManager()
-    Main->>SL: registerApiManager()
+    Main->>SL: registerApiManager(settingsManager)
     Main->>SL: registerCacheManager()
     Main->>SL: registerResourceManager()
     Main->>SL: registerFavoriteManager()
@@ -558,7 +519,6 @@ sequenceDiagram
     SL->>ImgM: setResourceManager()
     SL->>ImgM: setFavoriteManager()
     SL->>ImgM: setHistoryManager()
-    SL->>ApiM: setResourceManager()
     SL->>ResM: registerImageManager()
     SL->>ResM: registerCacheManager()
     SL->>ResM: setLockManager()
@@ -607,7 +567,6 @@ graph TB
     end
     
     subgraph "Interfaces Layer"
-        IApi[IApiManager]
         IImg[IImageManager]
         ICache[ICacheManager]
         IRes[IResourceManager]
@@ -637,7 +596,6 @@ graph TB
     ImgProv --> ImgM
     
     ImgM --> IImg
-    ApiM --> IApi
     CacheM --> ICache
     ResM --> IRes
     SetM --> ISet
@@ -702,10 +660,10 @@ graph TB
 
 ## Порядок инициализации
 
-1. **Logger** - первый, для логирования
+1. **Logger** устанавливает обработчик Qt до создания `QGuiApplication` и открывает файл после установки имени приложения.
 2. **SettingsManager** - не зависит ни от кого
 3. **LockManager** - должен быть создан первым для управления блокировками
-4. **ApiManager** - независимый
+4. **ApiManager** использует настройки провайдеров
 5. **CacheManager** - требует LockManager
 6. **ResourceManager** - требует LockManager
 7. **FavoriteManager** - требует LockManager и ResourceManager
@@ -727,7 +685,7 @@ CacheManager → LockManager
     ↓
 ResourceManager → LockManager
     ↓
-ApiManager → ResourceManager
+ApiManager → SettingsManager
     ↓
 FavoriteManager → LockManager, ResourceManager
     ↓
