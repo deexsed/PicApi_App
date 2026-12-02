@@ -12,6 +12,7 @@
 #include <QNetworkReply>
 #include <QRandomGenerator>
 #include <QScopedValueRollback>
+#include <QSet>
 #include <QHostAddress>
 #include <QUuid>
 #include <algorithm>
@@ -31,9 +32,11 @@ QVariantMap ImageInfo::toVariantMap() const
 namespace {
 constexpr int MaxJobs = 128;
 constexpr int MaxPerOrigin = 2;
+constexpr int MaxQueuedGalleryRequestsPerSource = 6;
 constexpr int RequestTimeoutMs = 12000;
 constexpr int ImageTimeoutPauseMs = 20000;
 constexpr int ImageBatchBudgetMs = 12000;
+constexpr int ImageErrorNotificationIntervalMs = 30000;
 constexpr int MaxImageRetryWaitMs = 2000;
 constexpr int DiscoveryTimeoutMs = 2500;
 constexpr int MaxRetryWaitMs = 30000;
@@ -147,10 +150,40 @@ ApiManager::~ApiManager()
 void ApiManager::fetchFromEnabledApis(int countPerApi, bool nsfw, const QString &apiId,
                                       const QStringList &tags, bool matchAll)
 {
+    enqueueImages(countPerApi, nsfw, apiId, tags, matchAll, ImageRequestMode::Append);
+}
+
+bool ApiManager::replenishGallery(int targetPerApi, bool nsfw, const QString &apiId,
+                                  const QStringList &tags, bool matchAll)
+{
+    return !m_replaceGallery
+        && enqueueImages(targetPerApi, nsfw, apiId, tags, matchAll, ImageRequestMode::Replenish);
+}
+
+bool ApiManager::enqueueImages(int countPerApi, bool nsfw, const QString &apiId, const QStringList &tags,
+                               bool matchAll, ImageRequestMode mode)
+{
     if (countPerApi <= 0)
-        return;
-    if (!m_loadingImages)
-        m_reportedImageErrors.clear();
+        return false;
+    const bool replenishing = mode == ImageRequestMode::Replenish;
+    struct Pending {
+        int images = 0;
+        int jobs = 0;
+    };
+    QHash<QString, Pending> pendingBySource;
+    if (replenishing) {
+        const auto countPending = [&pendingBySource](const Job &job) {
+            if (job.kind == Kind::Image) {
+                auto &pending = pendingBySource[job.provider.id];
+                pending.images += job.imageCount;
+                ++pending.jobs;
+            }
+        };
+        for (const auto &job : std::as_const(m_queue))
+            countPending(job);
+        for (const auto &active : std::as_const(m_active))
+            countPending(active.job);
+    }
 
     QStringList requestedTags;
     for (const auto &value : tags) {
@@ -160,14 +193,10 @@ void ApiManager::fetchFromEnabledApis(int countPerApi, bool nsfw, const QString 
         }
     }
     if ((!tags.isEmpty() && requestedTags.isEmpty()) || requestedTags.size() > 20) {
-        return;
+        return false;
     }
     const bool combined = matchAll && requestedTags.size() > 1;
     const qsizetype startingTag = requestedTags.isEmpty() ? 0 : m_tagRequestCursor % requestedTags.size();
-    if (!requestedTags.isEmpty()) {
-        m_tagRequestCursor = (startingTag + countPerApi) % requestedTags.size();
-    }
-
     struct Source {
         ApiProvider provider;
         QStringList categories;
@@ -175,6 +204,7 @@ void ApiManager::fetchFromEnabledApis(int countPerApi, bool nsfw, const QString 
         QString username;
         bool nsfw;
         int remaining;
+        int requestBudget;
         qsizetype nextTag = 0;
     };
     QList<Source> sources;
@@ -184,6 +214,16 @@ void ApiManager::fetchFromEnabledApis(int countPerApi, bool nsfw, const QString 
         if (!provider.enabled || (!apiId.isEmpty() && provider.id != apiId))
             continue;
         enabled = true;
+        int count = qMin(countPerApi, MaxJobs);
+        int requestBudget = MaxJobs;
+        if (replenishing) {
+            const int target = qMin(count, MaxQueuedGalleryRequestsPerSource * provider.maxImagesPerRequest);
+            const auto pending = pendingBySource.value(provider.id);
+            requestBudget = MaxQueuedGalleryRequestsPerSource - pending.jobs;
+            if (pending.images > target / 2 || requestBudget <= 0)
+                continue;
+            count = target - pending.images;
+        }
         const auto host = origin(QUrl(provider.baseUrl));
         const qint64 now = m_clock.elapsed();
         if (m_imageTimeoutUntil.value(host) > now || m_retryAfter.value(host) - now > MaxImageRetryWaitMs)
@@ -241,18 +281,19 @@ void ApiManager::fetchFromEnabledApis(int countPerApi, bool nsfw, const QString 
         sources.append({provider, categories, secret, username,
                         nsfw && m_settings.nsfwEnabled() && provider.supportsNsfw
                             && m_settings.isApiNsfwEnabled(provider.id),
-                        qMin(countPerApi, MaxJobs), startingTag});
+                        count, requestBudget, startingTag});
     }
 
     if (!enabled)
         errors.append(tr("No API sources enabled."));
 
     const qint64 deadline = m_clock.elapsed() + ImageBatchBudgetMs;
+    const auto previousQueueSize = m_queue.size();
     for (int i = 0; i < qMin(countPerApi, MaxJobs) && !sources.isEmpty(); ++i) {
         for (auto &source : sources) {
             if (m_queue.size() + m_active.size() >= MaxJobs)
                 break;
-            if (source.remaining == 0)
+            if (source.remaining == 0 || source.requestBudget == 0)
                 continue;
             QString category;
             QStringList queryTags;
@@ -276,6 +317,7 @@ void ApiManager::fetchFromEnabledApis(int countPerApi, bool nsfw, const QString 
                 }
             }
             source.remaining -= count;
+            --source.requestBudget;
             const QUrl url = source.provider.imageUrl(category, source.nsfw, count, queryTags);
             auto request = jsonRequest(url, source.provider.requiresAuth());
             source.provider.authorize(request, source.secret, source.username);
@@ -289,10 +331,23 @@ void ApiManager::fetchFromEnabledApis(int countPerApi, bool nsfw, const QString 
         if (m_queue.size() + m_active.size() >= MaxJobs)
             break;
     }
-    schedule();
-    updateLoading();
+    const bool enqueued = m_queue.size() > previousQueueSize;
+    if (enqueued) {
+        if (!requestedTags.isEmpty()) {
+            qsizetype tagAdvance = countPerApi;
+            if (replenishing) {
+                tagAdvance = 0;
+                for (const auto &source : std::as_const(sources))
+                    tagAdvance = qMax(tagAdvance, source.nextTag - startingTag);
+            }
+            m_tagRequestCursor = (startingTag + tagAdvance) % requestedTags.size();
+        }
+        schedule();
+        updateLoading();
+    }
     for (const auto &error : errors)
         emit requestError(error);
+    return enqueued;
 }
 
 void ApiManager::refreshGallery(int countPerApi, bool nsfw, const QString &apiId,
@@ -491,13 +546,16 @@ void ApiManager::start(Job job)
     auto *reply = m_network.get(job.request);
     reply->setReadBufferSize(MaxResponseBytes + 1);
     int timeout = RequestTimeoutMs;
+    bool limitedByProviderTimeout = false;
     if (job.kind == Kind::Discovery)
         timeout = DiscoveryTimeoutMs;
-    else if (job.kind == Kind::Image)
-        timeout = static_cast<int>(std::clamp<qint64>(job.deadlineAt - startedAt, 1,
-                                                      job.provider.imageRequestTimeoutMs));
+    else if (job.kind == Kind::Image) {
+        const auto batchTimeRemaining = job.deadlineAt - startedAt;
+        limitedByProviderTimeout = batchTimeRemaining >= job.provider.imageRequestTimeoutMs;
+        timeout = static_cast<int>(std::clamp<qint64>(batchTimeRemaining, 1, job.provider.imageRequestTimeoutMs));
+    }
     ++job.attempts;
-    m_active.insert(reply, Active{std::move(job), {}, false, false, startedAt});
+    m_active.insert(reply, Active{std::move(job), {}, false, false, startedAt, limitedByProviderTimeout});
     connect(reply, &QIODevice::readyRead, this, [this, reply] { readResponse(reply); });
     connect(reply, &QNetworkReply::finished, this, [this, reply] { finish(reply); });
     QTimer::singleShot(timeout, Qt::PreciseTimer, reply, [this, reply] {
@@ -543,8 +601,7 @@ void ApiManager::finish(QNetworkReply *reply)
     }
     const bool imageTimeout = job.kind == Kind::Image
         && (active.timedOut || error == QNetworkReply::TimeoutError);
-    if (imageTimeout && (error == QNetworkReply::TimeoutError
-                         || now - active.startedAt >= job.provider.imageRequestTimeoutMs)) {
+    if (imageTimeout && (error == QNetworkReply::TimeoutError || active.limitedByProviderTimeout)) {
         const auto host = origin(job.request.url());
         m_imageTimeoutUntil[host] = now + ImageTimeoutPauseMs;
         m_queue.removeIf([&host](const Job &pending) {
@@ -574,12 +631,11 @@ void ApiManager::finish(QNetworkReply *reply)
         const QScopedValueRollback processing(m_processingImageReplies,
                                               m_processingImageReplies + (job.kind == Kind::Image));
         if (!failure.isEmpty() && job.kind == Kind::Image) {
-            if (!m_reportedImageErrors.contains(job.provider.id)) {
+            if (reportImageError(job.provider, failure)) {
                 qCWarning(logApi).noquote() << "Image API transfer failed:" << job.provider.id << "HTTP" << status
                                            << "network" << error << "timeout" << active.timedOut
                                            << "elapsed ms" << now - active.startedAt;
             }
-            reportImageError(job.provider, failure);
         } else {
             complete(job, active.body, url, failure);
         }
@@ -634,13 +690,16 @@ void ApiManager::complete(const Job &job, const QByteArray &body, const QUrl &ur
     }
 
     if (!error.isEmpty()) {
-        if (!m_reportedImageErrors.contains(provider.id))
+        if (reportImageError(provider, error))
             qCWarning(logApi).noquote() << "Image API response rejected for" << provider.id;
-        reportImageError(provider, error);
         return;
     }
 
     if (job.generation != m_imageGeneration)
+        return;
+
+    const auto collection = ApiProvider::jsonValue(root, provider.imageListPath);
+    if (collection.isArray() && collection.toArray().isEmpty())
         return;
 
     QSet<QString> urls;
@@ -679,19 +738,23 @@ void ApiManager::complete(const Job &job, const QByteArray &body, const QUrl &ur
             break;
     }
     if (urls.isEmpty()) {
-        if (!m_reportedImageErrors.contains(provider.id))
+        const auto errorMessage = ratingRejected ? tr("The image rating does not match the requested mode.")
+                                                : tr("The response does not contain a valid image URL.");
+        if (reportImageError(provider, errorMessage))
             qCWarning(logApi).noquote() << "No usable image URL from" << provider.id << "rating mismatch" << ratingRejected;
-        reportImageError(provider, ratingRejected ? tr("The image rating does not match the requested mode.")
-                                                 : tr("The response does not contain a valid image URL."));
     }
 }
 
-void ApiManager::reportImageError(const ApiProvider &provider, const QString &error)
+bool ApiManager::reportImageError(const ApiProvider &provider, const QString &error)
 {
-    if (!m_reportedImageErrors.contains(provider.id)) {
-        m_reportedImageErrors.insert(provider.id);
-        emit requestError(tr("%1: %2").arg(provider.name, error));
-    }
+    const auto now = m_clock.elapsed();
+    auto &recentErrors = m_recentImageErrors[provider.id];
+    recentErrors.removeIf([now](const QHash<QString, qint64>::iterator &entry) { return entry.value() <= now; });
+    if (recentErrors.contains(error))
+        return false;
+    recentErrors.insert(error, now + ImageErrorNotificationIntervalMs);
+    emit requestError(tr("%1: %2").arg(provider.name, error));
+    return true;
 }
 
 void ApiManager::updateLoading()

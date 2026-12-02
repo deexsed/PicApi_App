@@ -5,7 +5,6 @@
 #include <QHash>
 #include <QNetworkAccessManager>
 #include <QNetworkRequest>
-#include <QSet>
 #include <QTimer>
 #include <QVariantMap>
 #include <functional>
@@ -55,6 +54,8 @@ public:
 
     Q_INVOKABLE void fetchFromEnabledApis(int countPerApi, bool nsfw, const QString &apiId = {},
                                           const QStringList &tags = {}, bool matchAll = false);
+    Q_INVOKABLE bool replenishGallery(int targetPerApi, bool nsfw, const QString &apiId,
+                                      const QStringList &tags, bool matchAll);
     Q_INVOKABLE void refreshGallery(int countPerApi, bool nsfw, const QString &apiId,
                                     const QStringList &tags, bool matchAll);
     bool takeGalleryReplacement();
@@ -87,6 +88,7 @@ signals:
 
 private:
     enum class Kind { Image, Tags, Discovery };
+    enum class ImageRequestMode { Append, Replenish };
     struct Job {
         Kind kind;
         QNetworkRequest request;
@@ -105,8 +107,11 @@ private:
         bool tooLarge = false;
         bool timedOut = false;
         qint64 startedAt = 0;
+        bool limitedByProviderTimeout = false;
     };
 
+    bool enqueueImages(int countPerApi, bool nsfw, const QString &apiId, const QStringList &tags,
+                       bool matchAll, ImageRequestMode mode);
     void enqueueDiscoveryProbe();
     void schedule();
     void pump();
@@ -117,7 +122,7 @@ private:
     void cancelJobs(const std::function<bool(const Job &)> &matches);
     void cancelProvider(const QString &id);
     void updateLoading();
-    void reportImageError(const ApiProvider &provider, const QString &error);
+    bool reportImageError(const ApiProvider &provider, const QString &error);
 
     SettingsManager &m_settings;
     QNetworkAccessManager m_network;
@@ -127,7 +132,7 @@ private:
     QHash<QNetworkReply *, Active> m_active;
     QHash<QString, qint64> m_retryAfter;
     QHash<QString, qint64> m_imageTimeoutUntil;
-    QSet<QString> m_reportedImageErrors;
+    QHash<QString, QHash<QString, qint64>> m_recentImageErrors;
     quint64 m_imageGeneration = 0;
     int m_processingImageReplies = 0;
     bool m_replaceGallery = false;

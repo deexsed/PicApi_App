@@ -23,6 +23,7 @@ private slots:
     void init();
     void customProviderSurvivesRestart();
     void retryAndRejectInvalidResponses();
+    void emptyImageBatchesAndRepeatedErrors();
     void nsfwRequiresGlobalAndSourcePermission();
     void disablingNsfwCancelsOutstandingRequests();
     void cancelImagesWhileTagScanContinues();
@@ -33,6 +34,7 @@ private slots:
     void selectedTagsDriveCategoryRequests();
     void slowImageOriginDoesNotHoldOtherSources_data();
     void slowImageOriginDoesNotHoldOtherSources();
+    void galleryReplenishesWithoutWaitingForSlowSource();
     void imageBatchDeadlineIncludesQueueTime();
     void refreshCompletesAfterLastResultDelivery();
 
@@ -249,6 +251,35 @@ void ApiManagerTest::retryAndRejectInvalidResponses()
     QCOMPARE(images.size(), 1);
 }
 
+void ApiManagerTest::emptyImageBatchesAndRepeatedErrors()
+{
+    const QList<QByteArray> responses{
+        "[]", "[]", R"([{"media":"file:///invalid"}])",
+        R"([{"media":"file:///invalid"}])", Image
+    };
+    int requests = 0;
+    HttpServer server([&](const auto &) {
+        return HttpServer::Response{responses.value(requests++)};
+    });
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    SettingsManager settings;
+    for (const auto &provider : ApiProvider::builtIns())
+        settings.setProviderEnabled(provider.id, false);
+    ApiManager api(settings);
+    QCOMPARE(api.saveCustomProvider(profile(server, "/image"), {}, {}), QString());
+    QSignalSpy images(&api, &ApiManager::imageReceived);
+    QSignalSpy errors(&api, &ApiManager::requestError);
+
+    for (const int expectedErrors : {0, 0, 1, 1, 1}) {
+        api.fetchFromEnabledApis(1, false);
+        QVERIFY(api.isLoading());
+        QTRY_VERIFY(!api.isLoading());
+        QCOMPARE(errors.size(), expectedErrors);
+    }
+    QCOMPARE(requests, responses.size());
+    QCOMPARE(images.size(), 1);
+}
+
 void ApiManagerTest::cancelImagesWhileTagScanContinues()
 {
     HttpServer server([](const auto &path) {
@@ -431,6 +462,41 @@ void ApiManagerTest::slowImageOriginDoesNotHoldOtherSources()
     api.fetchFromEnabledApis(1, false, imageAt(images).sourceApi);
     QTRY_COMPARE_WITH_TIMEOUT(images.size(), 7, 2500);
     QCOMPARE(fast.requests.size(), 7);
+}
+
+void ApiManagerTest::galleryReplenishesWithoutWaitingForSlowSource()
+{
+    HttpServer slow([](const auto &) { return HttpServer::Response{Image, "200 OK", {}, 3000}; });
+    int fastResponses = 0;
+    HttpServer fast([&fastResponses](const auto &) {
+        return HttpServer::Response{
+            QByteArray(R"([{"media":"/img/fast-)") + QByteArray::number(++fastResponses) + R"(.png"}])",
+            "200 OK", {}, 20};
+    });
+    QVERIFY(slow.listen(QHostAddress::LocalHost));
+    QVERIFY(fast.listen(QHostAddress::LocalHost));
+
+    SettingsManager settings;
+    for (const auto &provider : ApiProvider::builtIns())
+        settings.setProviderEnabled(provider.id, false);
+    ApiManager api(settings);
+    QCOMPARE(api.saveCustomProvider(profile(slow, "/image"), {}, {}), QString());
+    QCOMPARE(api.saveCustomProvider(profile(fast, "/image"), {}, {}), QString());
+    QSignalSpy images(&api, &ApiManager::imageReceived);
+
+    QVERIFY(api.replenishGallery(4, false, {}, {}, false));
+    QVERIFY(!api.replenishGallery(4, false, {}, {}, false));
+    QTRY_COMPARE_WITH_TIMEOUT(images.size(), 4, 1200);
+    QVERIFY(api.isLoading());
+    QVERIFY(api.replenishGallery(4, false, {}, {}, false));
+    QVERIFY(!api.replenishGallery(4, false, {}, {}, false));
+    QTRY_COMPARE_WITH_TIMEOUT(images.size(), 8, 1200);
+    QCOMPARE(fast.requests.size(), 8);
+    QCOMPARE(slow.requests.size(), 2);
+    QVERIFY(api.isLoading());
+
+    api.cancelImageRequests();
+    QVERIFY(!api.isLoading());
 }
 
 void ApiManagerTest::imageBatchDeadlineIncludesQueueTime()
