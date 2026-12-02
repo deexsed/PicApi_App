@@ -9,7 +9,15 @@
       "Images you view will appear here": "Images you view will appear here",
       "Saved locally": "Saved locally",
       "Unknown": "Unknown",
-      "No tag": "No tag"
+      "No tag": "No tag",
+      "Cancel": "Cancel",
+      "Clear history": "Clear history",
+      "Clear history?": "Clear history?",
+      "Explore gallery": "Explore gallery",
+      "Favorites": "Favorites",
+      "Hidden by content settings": "Hidden by content settings",
+      "Remove all images from your viewing history?": "Remove all images from your viewing history?",
+      "Viewed images: %1": "Viewed images: %1"
     }
   }
 }

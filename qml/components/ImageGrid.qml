@@ -1,27 +1,29 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import "../styles"
 
 GridView {
     id: grid
 
-    required property QtObject themeRef
+    required property Theme themeRef
     required property string density
     required property bool showNsfw
     required property bool autoplay
+    required property var sourceTitles
     signal imageClicked(string imageId, int index)
 
-    readonly property int gap: 14
-    readonly property int rowGap: 16
-    readonly property int captionHeight: 28
+    readonly property int gap: width < 520 ? 10 : 14
+    readonly property int rowGap: width < 520 ? 12 : 16
+    readonly property int captionHeight: 47
     readonly property int scrollbarSpace: 10
     readonly property bool nearEnd: height > 0
         && contentHeight - (contentY - originY + height) <= Math.max(height * 0.65, cellHeight)
     property int columns: 1
     property bool previewsLoading: false
     readonly property real viewportOffset: Math.max(0, contentY - originY)
-    readonly property int firstVisibleIndex: Math.floor(viewportOffset / cellHeight) * columns
-    readonly property int visibleEnd: Math.min(count, Math.ceil((viewportOffset + height) / cellHeight) * columns)
+    readonly property int firstVisibleIndex: Math.floor(viewportOffset / Math.max(1, cellHeight)) * columns
+    readonly property int visibleEnd: Math.min(count, Math.ceil((viewportOffset + height) / Math.max(1, cellHeight)) * columns)
 
     function updateVisiblePreviewStatus() {
         let waiting = false
@@ -75,7 +77,7 @@ GridView {
         const available = width - scrollbarSpace
         const nextColumns = Math.max(1, Math.floor((available + gap) / (target + gap)))
         const nextWidth = Math.floor(available / nextColumns)
-        const nextHeight = Math.round((nextWidth - gap) * 0.75) + captionHeight + rowGap
+        const nextHeight = Math.round(Math.max(1, nextWidth - gap) * 0.75) + captionHeight + rowGap
         if (columns === nextColumns && cellWidth === nextWidth && cellHeight === nextHeight)
             return
 
@@ -266,14 +268,15 @@ GridView {
             imageId: tile.imageId
             imageUrl: tile.imageUrl
             previewUrl: tile.previewUrl
-            sourceApi: tile.sourceApi
-            tag: tile.tag || (tile.tags.length > 0 ? tile.tags[0] : "")
+            sourceApi: grid.sourceTitles[tile.sourceApi] ?? tile.sourceApi
+            tag: tile.tag || tile.tags?.[0] || ""
             presented: tile.presentedId === tile.imageId
             favorite: tile.isFavorite
             concealed: tile.isNsfw && !grid.showNsfw
             loadMedia: tile.nearScreen
             inViewport: tile.onScreen
-            autoplay: grid.autoplay && !grid.moving && !middleScroll.scrolling
+            autoplay: grid.autoplay
+            scrolling: grid.moving || middleScroll.scrolling
             enabled: tile.onScreen
             onClicked: grid.imageClicked(tile.imageId, tile.index)
             onFavoriteClicked: favoriteManager.toggleFavorite(tile.imageId)

@@ -1,8 +1,11 @@
 {
   "contexts": {
     "Main": {
-      "Loading images...": "Загрузка изображений...",
-      "Please wait": "Пожалуйста, подождите"
+      "Close window": "Закрыть окно",
+      "Loading images…": "Загрузка изображений…",
+      "Maximize": "Развернуть окно",
+      "Minimize": "Свернуть окно",
+      "Restore window": "Восстановить окно"
     },
     "NavigationBar": {
       "Home": "Главная",
@@ -20,14 +23,17 @@
       "Image sources": "Источники изображений",
       "Manage sources": "Управлять",
       "%1 (disabled)": "%1 (отключён)",
-      "Play animation": "Запустить анимацию",
-      "Pause animation": "Приостановить анимацию",
       "Images": "Изображения",
       "Favorites": "Избранное",
       "Tags": "Теги",
       "Explore Gallery": "Открыть галерею",
       "Loading...": "Загрузка...",
-      "Load Images": "Загрузить"
+      "Load Images": "Загрузить",
+      "%1 of %2 active": "Активно %1 из %2",
+      "Open %1": "Открыть раздел «%1»"
+    },
+    "NotificationToast": {
+      "Dismiss notification": "Закрыть уведомление"
     }
   }
 }

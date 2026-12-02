@@ -1,14 +1,17 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
-import QtQuick.Effects
 import "pages"
 import "components"
 import "styles"
 
 ApplicationWindow {
     id: root
+
+    enum Route { Home, Gallery, Settings, Viewer, History }
+
     width: theme.windowWidth
     height: theme.windowHeight
     minimumWidth: theme.windowMinWidth
@@ -16,6 +19,8 @@ ApplicationWindow {
     visible: true
     title: Qt.application.displayName
     color: theme.background
+    font.family: theme.fontPrimary
+
     palette.window: theme.surface
     palette.windowText: theme.textPrimary
     palette.base: theme.background
@@ -27,339 +32,213 @@ ApplicationWindow {
     palette.highlight: theme.accent
     palette.highlightedText: theme.textOnAccent
     palette.link: theme.textLink
-    flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint
-    
-    // Theme instance
+    palette.mid: theme.border
+
+    readonly property bool customFrame: Qt.platform.os === "windows"
+    flags: customFrame ? Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint
+                       : Qt.Window
+    readonly property bool maximized: visibility === Window.Maximized
+    readonly property bool compactNavigation: width < theme.navBottomBreakpoint || height < 490
+    readonly property int windowControlsWidth: theme.windowControlWidth * 3
+    property int enabledSourceCount: 0
+
+    property int currentPage: Main.Home
+    property int previousPage: Main.Gallery
+    property string selectedImageId: ""
+
     Theme { id: theme }
-    
-    // Windows Aero Snap support
+
     WindowHelper {
         id: windowHelper
         window: root
-        titleBarHeight: theme.titleBarHeight
+        titleBarHeight: titleBar.height
         resizeMargin: theme.resizeHandleSize
-        controlButtonsWidth: theme.windowControlWidth * 3  // 3 buttons: minimize, maximize, close
-        Component.onCompleted: enableAeroSnap()
-    }
-    
-    // Обработка закрытия окна
-    onClosing: function(close) {
-        // Отключить native event filter перед закрытием
-        if (windowHelper) {
-            windowHelper.disableAeroSnap()
+        controlButtonsWidth: root.windowControlsWidth
+        Component.onCompleted: {
+            if (root.customFrame)
+                enableAeroSnap()
         }
-        close.accepted = true
     }
-    
-    // Current page state
-    property int currentPage: 0 // 0: Home, 1: Gallery, 2: Settings, 3: Viewer, 4: History
-    property int previousPage: 1 // Track previous page for back navigation
-    property string selectedImageId: ""
-    property int selectedImageIndex: -1
-    property bool isMaximized: false
-    readonly property bool compactNavigation: contentArea.width < theme.navBottomBreakpoint
+    onClosing: windowHelper.disableAeroSnap()
 
-    function navigateTo(index) {
-        switch (index) {
-        case 0: navigateToHome(); break
-        case 1: navigateToGallery(); break
-        case 2: navigateToSettings(); break
-        case 4: navigateToHistory(); break
-        }
+    function track(action: string, fields: var) {
+        userActionTracker?.recordUserAction(action, fields)
     }
-    
-    // Navigation functions
-    function navigateToHome() {
-        if (userActionTracker) {
-            userActionTracker.recordUserAction("Navigate to Home", {"page": "Home", "type": "PageNavigation"})
-        }
-        currentPage = 0
+
+    function navigateTo(page: int) {
+        if (page === currentPage)
+            return
+        const names = ["Home", "Gallery", "Settings", "Viewer", "History"]
+        track("Navigate to " + names[page], { page: names[page], type: "PageNavigation" })
+        currentPage = page
     }
-    
-    function navigateToGallery() {
-        if (userActionTracker) {
-            userActionTracker.recordUserAction("Navigate to Gallery", {"page": "Gallery", "type": "PageNavigation"})
-        }
-        currentPage = 1
+
+    function openSources() {
+        settingsPage.openSection("sources")
+        navigateTo(Main.Settings)
     }
-    
-    function navigateToSettings() {
-        if (userActionTracker) {
-            userActionTracker.recordUserAction("Navigate to Settings", {"page": "Settings", "type": "PageNavigation"})
-        }
-        currentPage = 2
+
+    function updateSourceCount() {
+        enabledSourceCount = settingsManager.getEnabledProviderIds().length
     }
-    
-    function navigateToHistory() {
-        if (userActionTracker) {
-            userActionTracker.recordUserAction("Navigate to History", {"page": "History", "type": "PageNavigation"})
-        }
-        currentPage = 4
-    }
-    
-    function openViewer(imageId, index) {
+
+    function openViewer(imageId: string, index: int) {
+        if (!imageId)
+            return
+        if (index >= 0)
+            imageModel.restoreForViewer(index)
+        historyManager.addToHistory(imageId)
+        const image = imageManager.getImageMetadata(imageId)
+        track("Image view opened", {
+            imageId: imageId, imageIndex: index,
+            imageUrl: image.url ?? "", sourceApi: image.sourceApi ?? "", type: "ImageView"
+        })
+        previousPage = currentPage
         selectedImageId = imageId
-        selectedImageIndex = index
-        previousPage = currentPage  // Remember where we came from
-        currentPage = 3
-        
-        // Логировать просмотр изображения
-        if (userActionTracker) {
-            var img = imageModel.getImage(index)
-            userActionTracker.recordUserAction("Image view opened", {
-                "imageId": imageId,
-                "imageIndex": index,
-                "imageUrl": img ? img.url : "",
-                "sourceApi": img ? img.sourceApi : "",
-                "type": "ImageView"
-            })
-        }
+        currentPage = Main.Viewer
     }
-    
-    function closeViewer() {
-        currentPage = previousPage  // Return to previous page
+
+    function changeViewerImage(index: int) {
+        const image = imageModel.getImageMetadata(index)
+        if (!image.id)
+            return
+        const previousIndex = imageModel.indexOf(selectedImageId)
+        imageModel.restoreForViewer(index)
+        selectedImageId = image.id
+        historyManager.addToHistory(image.id)
+        track("Image navigation in viewer", {
+            imageId: image.id, imageIndex: index, previousIndex: previousIndex,
+            direction: index > previousIndex ? "next" : "prev",
+            imageUrl: image.url, sourceApi: image.sourceApi, type: "ImageNavigation"
+        })
     }
-    
-    function toggleMaximize() {
-        windowHelper.toggleMaximize()
-        root.isMaximized = windowHelper.isMaximized()
-    }
-    
-    function refreshImages(nsfw) {
-        var nsfwEnabled = nsfw || false
-        var enabledProviders = settingsManager.getEnabledProviderIds()
-        
-        // Логировать обновление изображений
-        if (userActionTracker) {
-            userActionTracker.recordUserAction("Images refreshed", {
-                "nsfwEnabled": nsfwEnabled,
-                "providers": enabledProviders.join(","),
-                "type": "ImageRefresh"
-            })
-        }
-        
-        apiManager.refreshGallery(5, nsfwEnabled, imageModel.filterApi,
+
+    function refreshImages() {
+        track("Images refreshed", { nsfwEnabled: settingsManager.nsfwEnabled, type: "ImageRefresh" })
+        apiManager.refreshGallery(5, settingsManager.nsfwEnabled, imageModel.filterApi,
                                   imageModel.filterTags, imageModel.matchAllTags)
     }
-    
-    function loadMoreImages(nsfw) {
-        // Load more images without clearing existing ones
-        if (!apiManager.isLoading) {
-            var nsfwEnabled = nsfw || false
-            var enabledProviders = settingsManager.getEnabledProviderIds()
-            
-            // Логировать загрузку дополнительных изображений
-            if (userActionTracker) {
-                userActionTracker.recordUserAction("More images loaded", {
-                    "nsfwEnabled": nsfwEnabled,
-                    "providers": enabledProviders.join(","),
-                    "currentCount": imageModel.count,
-                    "type": "ImageLoadMore"
-                })
-            }
-            
-            apiManager.fetchFromEnabledApis(3, nsfwEnabled, imageModel.filterApi,
-                                            imageModel.filterTags, imageModel.matchAllTags)
-        }
+
+    function loadMoreImages(nsfw: bool) {
+        if (apiManager.isLoading)
+            return
+        track("More images loaded", { nsfwEnabled: nsfw, currentCount: imageModel.count, type: "ImageLoadMore" })
+        apiManager.fetchFromEnabledApis(3, nsfw, imageModel.filterApi, imageModel.filterTags, imageModel.matchAllTags)
     }
-    
-    // Track window state
-    onVisibilityChanged: function(visibility) {
-        if (visibility === Window.Minimized) {
-            isMaximized = false
-        }
-    }
-    
-    onWindowStateChanged: function(windowState) {
-        // Use WindowHelper to get accurate state on Windows
-        isMaximized = windowHelper.isMaximized()
-    }
-    
-    // Custom title bar with modern design
-    Rectangle {
+
+    header: Rectangle {
         id: titleBar
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        height: theme.titleBarHeight
-        color: theme.glass
-        z: theme.zMax
-        
-        // Shadow effect
-        layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
-        layer.effect: MultiEffect {
-            shadowEnabled: true
-            shadowColor: theme.shadowColor
-            shadowBlur: theme.shadowSm.blur
-            shadowOpacity: theme.shadowSm.opacity * theme.shadowOpacity
-            shadowVerticalOffset: theme.shadowSm.y
+        visible: root.customFrame || apiManager.isLoading || progressManager.isActive
+        implicitHeight: root.customFrame ? 42 : visible ? 32 : 0
+        color: theme.navigationSurface
+
+        MouseArea {
+            anchors.fill: parent
+            anchors.rightMargin: root.windowControlsWidth
+            enabled: root.customFrame
+            acceptedButtons: Qt.LeftButton
+            onPressed: root.startSystemMove()
+            onDoubleClicked: windowHelper.toggleMaximize()
         }
-        
-        // Bottom border with gradient
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 14
+            spacing: 8
+
+            Image {
+                visible: root.customFrame
+                Layout.preferredWidth: 21
+                Layout.preferredHeight: 21
+                source: "qrc:/qt/qml/picapiApp/resources/picapi-icon.png"
+                sourceSize: Qt.size(42, 42)
+                fillMode: Image.PreserveAspectFit
+            }
+
+            Label {
+                visible: root.customFrame
+                text: root.title
+                color: theme.textPrimary
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+            }
+
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.rightMargin: 5
+                horizontalAlignment: root.customFrame ? Text.AlignRight : Text.AlignLeft
+                text: progressManager.isActive ? progressManager.currentOperation
+                      + (progressManager.statusText ? " · " + progressManager.statusText : "")
+                      : apiManager.isLoading ? qsTr("Loading images…") : ""
+                textFormat: Text.PlainText
+                color: theme.textSecondary
+                font.pixelSize: 12
+                elide: Text.ElideRight
+            }
+
+            RowLayout {
+                visible: root.customFrame
+                spacing: 0
+
+                AppButton {
+                    themeRef: theme
+                    Layout.preferredWidth: theme.windowControlWidth
+                    Layout.fillHeight: true
+                    text: qsTr("Minimize")
+                    iconName: "minus"
+                    iconOnly: true
+                    quiet: true
+                    onClicked: root.showMinimized()
+                }
+                AppButton {
+                    themeRef: theme
+                    Layout.preferredWidth: theme.windowControlWidth
+                    Layout.fillHeight: true
+                    text: root.maximized ? qsTr("Restore window") : qsTr("Maximize")
+                    iconName: root.maximized ? "window-restore" : "square"
+                    iconOnly: true
+                    quiet: true
+                    onClicked: windowHelper.toggleMaximize()
+                }
+                AppButton {
+                    themeRef: theme
+                    Layout.preferredWidth: theme.windowControlWidth
+                    Layout.fillHeight: true
+                    text: qsTr("Close window")
+                    iconName: "close"
+                    iconOnly: true
+                    destructive: true
+                    quiet: true
+                    onClicked: root.close()
+                }
+            }
+        }
+
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: theme.separatorWidth
-            
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: theme.accent }
-                GradientStop { position: 0.15; color: theme.border }
-                GradientStop { position: 0.85; color: theme.border }
-                GradientStop { position: 1.0; color: theme.border }
-            }
-            opacity: theme.overlayOpacity * 0.5
+            height: 1
+            color: theme.border
         }
-        
-        // Drag area - startSystemMove handles Aero Snap automatically
-        MouseArea {
-            anchors.fill: parent
-            anchors.rightMargin: theme.windowControlWidth * 3
-            
-            onPressed: function(mouse) {
-                // startSystemMove works with Aero Snap even when maximized
-                // (it will restore the window first, then start dragging)
-                    root.startSystemMove()
-            }
-            
-            onDoubleClicked: root.toggleMaximize()
-        }
-        
-        RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: theme.spacingMd
-            anchors.rightMargin: 0
-            spacing: theme.spacingSm
-            
-            Image {
-                Layout.preferredWidth: theme.iconLg
-                Layout.preferredHeight: theme.iconLg
-                source: "qrc:/qt/qml/picapiApp/resources/picapi-icon.png"
-                sourceSize: Qt.size(96, 96)
-                fillMode: Image.PreserveAspectFit
-            }
-            
-            // Title
-            Text {
-                text: root.title
-                color: theme.textPrimary
-                font.pixelSize: theme.fontSizeSm
-                font.weight: theme.fontWeightBold
-                font.family: theme.fontDisplay
-                font.letterSpacing: theme.trackingWide * 8
-            }
-            
-            // Version badge
-            Rectangle {
-                Layout.preferredWidth: versionText.width + theme.spacingSm * 2
-                Layout.preferredHeight: theme.iconSm + theme.spacingXxs
-                radius: theme.radiusXs
-                color: theme.surface
-                border.width: theme.borderWidthThin
-                border.color: theme.surfaceBorder
-                
-                opacity: theme.opacityVisible
-                
-                Text {
-                    id: versionText
-                    anchors.centerIn: parent
-                    text: "v1.0"
-                    color: theme.textMuted
-                    font.pixelSize: theme.fontSizeXxs
-                    font.family: theme.fontMono
-                }
-            }
-            
-            Item { Layout.fillWidth: true }
-            
-            Item { Layout.preferredWidth: theme.spacingLg }
-            
-            // Window controls - standard Windows style
-            Row {
-                spacing: theme.spacingNone
-                
-                // Minimize
-                Rectangle {
-                    width: theme.windowControlWidth
-                    height: theme.titleBarHeight
-                    color: minHover.hovered ? theme.backgroundHover : theme.transparent
-                    
-                    Behavior on color {
-                        ColorAnimation { duration: theme.animInstant }
-                    }
-                    
-                    HoverHandler { id: minHover }
-                    TapHandler { onTapped: root.showMinimized() }
-                    
-                    Icon {
-                        anchors.centerIn: parent
-                        size: theme.iconXs
-                        source: "resources/icons/minus.svg"
-                        color: minHover.hovered ? theme.textPrimary : theme.textSecondary
-                    }
-                }
-                
-                // Maximize/Restore
-                Rectangle {
-                    width: theme.windowControlWidth
-                    height: theme.titleBarHeight
-                    color: maxHover.hovered ? theme.backgroundHover : theme.transparent
-                    
-                    Behavior on color {
-                        ColorAnimation { duration: theme.animInstant }
-                    }
-                    
-                    HoverHandler { id: maxHover }
-                    TapHandler { onTapped: root.toggleMaximize() }
-                    
-                    Icon {
-                        anchors.centerIn: parent
-                        size: theme.iconXs
-                        source: root.isMaximized ? "resources/icons/window-restore.svg" : "resources/icons/square.svg"
-                        color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
-                    }
-                }
-                
-                // Close
-                Rectangle {
-                    width: theme.windowControlWidth
-                    height: theme.titleBarHeight
-                    color: closeHover.hovered ? theme.closeButtonHover : theme.transparent
-                    
-                    Behavior on color {
-                        ColorAnimation { duration: theme.animInstant }
-                    }
-                    
-                    HoverHandler { id: closeHover }
-                    
-                    MouseArea {
-                        anchors.fill: parent
-                        acceptedButtons: Qt.LeftButton
-                        onClicked: root.close()
-                    }
-                    
-                    Icon {
-                        anchors.centerIn: parent
-                        size: theme.iconSm
-                        source: "resources/icons/close.svg"
-                        color: closeHover.hovered ? theme.closeButtonIcon : theme.textSecondary
 
-                        Behavior on color {
-                            ColorAnimation { duration: theme.animInstant }
-                        }
-                    }
-                }
-            }
+        ProgressBar {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 2
+            visible: progressManager.isActive || apiManager.isLoading
+            from: 0
+            to: 100
+            value: progressManager.isActive ? progressManager.progress : 0
+            indeterminate: apiManager.isLoading && !progressManager.isActive && theme.motionEnabled
+            Accessible.name: qsTr("Loading images…")
         }
     }
-    
+
     GridLayout {
-        id: contentArea
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: titleBar.bottom
-        anchors.bottom: parent.bottom
+        anchors.fill: parent
         rowSpacing: 0
         columnSpacing: 0
 
@@ -369,9 +248,9 @@ ApplicationWindow {
             Layout.fillWidth: root.compactNavigation
             Layout.fillHeight: !root.compactNavigation
             themeRef: theme
-            currentIndex: root.currentPage === 3 ? root.previousPage : root.currentPage
+            currentIndex: root.currentPage === Main.Viewer ? root.previousPage : root.currentPage
             compact: root.compactNavigation
-            canExpand: contentArea.width >= theme.navExpandedBreakpoint
+            canExpand: root.width >= theme.navExpandedBreakpoint
             collapsed: settingsManager.sidebarCollapsed
             onNavigate: index => root.navigateTo(index)
             onCollapseRequested: collapsed => settingsManager.sidebarCollapsed = collapsed
@@ -383,397 +262,163 @@ ApplicationWindow {
             Layout.column: root.compactNavigation ? 0 : 1
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.minimumWidth: 0
+            Layout.minimumHeight: 0
             clip: true
 
-            // Global progress indicator (visible on all pages)
-            ProgressIndicator {
-                id: globalProgressIndicator
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.margins: theme.spacingMd
-                z: theme.zNotification
-                themeRef: theme
-
-                isActive: progressManager ? progressManager.isActive : false
-                progress: progressManager ? progressManager.progress : 0
-                operationName: progressManager ? progressManager.currentOperation : ""
-                statusText: progressManager ? progressManager.statusText : ""
-
-                visible: isActive
-
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: theme.animFast
-                        easing.type: Easing.OutCubic
-                    }
-                }
-            }
-            
-            // Контейнер уведомлений
-            Column {
-                id: notificationContainer
-                anchors.top: globalProgressIndicator.visible ? globalProgressIndicator.bottom : parent.top
-                anchors.right: parent.right
-                anchors.topMargin: theme.spacingMd
-                anchors.rightMargin: theme.spacingMd
-                anchors.leftMargin: theme.spacingMd
-                spacing: theme.spacingSm
-                z: theme.zNotification + 1
-                width: Math.min(400, parent.width - theme.spacingMd * 2)
-                
-                Repeater {
-                    model: notificationManager ? notificationManager.getNotifications() : []
-                    
-                    NotificationToast {
-                        required property var modelData
-                        themeRef: theme
-                        notificationId: modelData.id
-                        notificationType: modelData.type
-                        title: modelData.title
-                        message: modelData.message
-                        duration: modelData.duration
-                        
-                        Component.onCompleted: {
-                            // Автоматически отметить как прочитанное через небольшую задержку
-                            if (notificationManager && !modelData.isRead) {
-                                Qt.callLater(function() {
-                                    notificationManager.markAsRead(modelData.id)
-                                })
-                            }
-                        }
-                    }
-                }
-            }
-            
             StackLayout {
                 anchors.fill: parent
-                currentIndex: currentPage
-                
-                // Home page with hero and sections
+                currentIndex: root.currentPage
+
                 WelcomePage {
-                    id: welcomePage
                     themeRef: theme
-                    imageCount: imageModel.count
+                    imageCount: imageModel.catalogueCount
                     favoriteCount: favoriteManager.count
                     tagCount: tagModel.count
                     loadingImages: apiManager.isLoading
+                    enabledSourceCount: root.enabledSourceCount
+                    animateArtwork: settingsManager.animateHomeArtwork
                     sourcesModel: apiModel
-                    onExploreClicked: navigateToGallery()
-                    onRefreshRequested: refreshImages(settingsManager.nsfwEnabled)
-                    onSourcesClicked: {
-                        settingsPage.openSection("sources")
-                        navigateToSettings()
+                    onExploreClicked: root.navigateTo(Main.Gallery)
+                    onRefreshRequested: root.refreshImages()
+                    onSourcesClicked: root.openSources()
+                    onSourceClicked: id => {
+                        root.openSources()
+                        settingsPage.selectSource(id)
+                    }
+                    onFavoritesClicked: {
+                        galleryPage.showFavorites()
+                        root.navigateTo(Main.Gallery)
                     }
                 }
-                
-                // Gallery page
+
                 GalleryPage {
                     id: galleryPage
                     themeRef: theme
-                    onImageClicked: function(imageId, index) {
-                        // Логировать клик по изображению в галерее
-                        if (userActionTracker) {
-                            var img = imageModel.getImage(index)
-                            userActionTracker.recordUserAction("Image clicked in gallery", {
-                                "imageId": imageId,
-                                "imageIndex": index,
-                                "imageUrl": img ? img.url : "",
-                                "sourceApi": img ? img.sourceApi : "",
-                                "type": "ImageClick"
-                            })
-                            // Логировать добавление в историю
-                            userActionTracker.recordUserAction("Image added to history", {
-                                "imageId": imageId,
-                                "imageIndex": index,
-                                "type": "HistoryAdd"
-                            })
-                        }
-                        imageModel.restoreForViewer(index)
-                        historyManager.addToHistory(imageId)
-                        root.openViewer(imageId, index)
-                    }
-                    onLoadMoreRequested: function(nsfw) { loadMoreImages(nsfw) }
+                    onImageClicked: (imageId, index) => root.openViewer(imageId, index)
+                    onLoadMoreRequested: nsfw => root.loadMoreImages(nsfw)
                     onClearRequested: {
                         apiManager.cancelImageRequests()
                         imageManager.clearAllImages()
                     }
+                    onSettingsRequested: root.openSources()
                 }
-                
-                // Settings page
+
                 SettingsPage {
                     id: settingsPage
                     themeRef: theme
                 }
-                
-                // Image viewer
+
                 ViewerPage {
-                    id: viewerPage
                     themeRef: theme
                     imageId: root.selectedImageId
-                    onCloseRequested: root.closeViewer()
-                    onNavigateImage: function(newIndex) {
-                        if (newIndex >= 0 && newIndex < imageModel.count) {
-                            var img = imageModel.getImage(newIndex)
-                            if (img && img.id) {
-                                const previousIndex = root.selectedImageIndex
-                                imageModel.restoreForViewer(newIndex)
-                                root.selectedImageId = img.id
-                                root.selectedImageIndex = newIndex
-                                
-                                // Логировать навигацию между изображениями
-                                if (userActionTracker) {
-                                    var direction = newIndex > previousIndex ? "next" : "prev"
-                                    userActionTracker.recordUserAction("Image navigation in viewer", {
-                                        "imageId": img.id,
-                                        "imageIndex": newIndex,
-                                        "previousIndex": previousIndex,
-                                        "direction": direction,
-                                        "imageUrl": img ? img.url : "",
-                                        "sourceApi": img ? img.sourceApi : "",
-                                        "type": "ImageNavigation"
-                                    })
-                                }
-                            }
-                        }
-                    }
-                    onLoadMoreRequested: function(nsfw) { 
-                        loadMoreImages(nsfw)
-                    }
+                    onCloseRequested: root.navigateTo(root.previousPage)
+                    onNavigateImage: index => root.changeViewerImage(index)
+                    onLoadMoreRequested: nsfw => root.loadMoreImages(nsfw)
                 }
-                
-                // History page
+
                 HistoryPage {
-                    id: historyPage
                     themeRef: theme
-                    onImageClicked: function(imageId, index) {
-                        // Логировать добавление в историю (если еще не добавлено)
-                        if (userActionTracker) {
-                            userActionTracker.recordUserAction("Image added to history from history page", {
-                                "imageId": imageId,
-                                "imageIndex": index,
-                                "type": "HistoryAdd"
-                            })
-                        }
-                        historyManager.addToHistory(imageId)
-                        root.openViewer(imageId, index)
-                    }
+                    onImageClicked: (imageId, index) => root.openViewer(imageId, index)
+                    onExploreClicked: root.navigateTo(Main.Gallery)
                 }
             }
-        }
-    }
-    
-    // Global loading overlay
-    Rectangle {
-        id: loadingOverlay
-        anchors.fill: parent
-        color: theme.overlay
-        opacity: apiManager.isLoading && imageModel.count === 0 ? theme.overlayOpacity : 0
-        visible: opacity > 0
-        z: theme.zMax + theme.zMax
-        
-        Behavior on opacity {
-            NumberAnimation { 
-                duration: theme.animNormal
-                easing.type: theme.easingSmooth
-            }
-        }
-        
-        Column {
-            anchors.centerIn: parent
-            spacing: theme.spacingXl
-            
-            // Animated logo
-            Item {
-                width: theme.iconXxl + theme.spacingXxl
-                height: theme.iconXxl + theme.spacingXxl
-                anchors.horizontalCenter: parent.horizontalCenter
-                
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: theme.spacing5xl + theme.spacingXs
-                    height: theme.spacing5xl + theme.spacingXs
-                    radius: width / 2
-                    color: theme.transparent
-                    
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: parent.radius
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: theme.accentGlow }
-                            GradientStop { position: 1.0; color: theme.transparent }
-                        }
-                    }
-                    
-                    SequentialAnimation on scale {
-                        loops: Animation.Infinite
-                        running: loadingOverlay.visible
-                        NumberAnimation { 
-                            to: 1.2
-                            duration: theme.animVerySlow * 2
-                            easing.type: Easing.InOutSine
-                        }
-                        NumberAnimation { 
-                            to: 1.0
-                            duration: theme.animVerySlow * 2
-                            easing.type: Easing.InOutSine
-                        }
-                    }
-                }
-                
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: theme.spacing4xl + theme.spacingSm
-                    height: theme.spacing4xl + theme.spacingSm
-                    radius: theme.radiusLg
-                    
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: theme.gradientPrimaryStart }
-                        GradientStop { position: 1.0; color: theme.gradientPrimaryEnd }
-                    }
-                    
-                    Text {
-                        anchors.centerIn: parent
-                        text: "P"
-                        color: theme.textOnAccent
-                        font.pixelSize: theme.fontSize4xl
-                        font.weight: theme.fontWeightBold
-                        font.family: theme.fontDisplay
-                    }
-                }
-            }
-            
-            LoadingIndicator {
-                anchors.horizontalCenter: parent.horizontalCenter
-                size: theme.iconXxl
-                running: loadingOverlay.visible
-                themeRef: theme
-            }
-            
+
             Column {
-                spacing: theme.spacingXs
-                anchors.horizontalCenter: parent.horizontalCenter
-                
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("Loading images...")
-                    color: theme.textPrimary
-                    font.pixelSize: theme.fontSizeLg
-                    font.family: theme.fontSecondary
-                }
-                
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("Please wait")
-                    color: theme.textMuted
-                    font.pixelSize: theme.fontSizeSm
-                    font.family: theme.fontMono
-                }
-            }
-        }
-    }
-    
-    // Resize handles - use startSystemResize for smooth resizing
-    MouseArea {
-        width: theme.resizeHandleSize
-        anchors.right: parent.right
-        anchors.top: titleBar.bottom
-        anchors.bottom: parent.bottom
-        cursorShape: Qt.SizeHorCursor
-        acceptedButtons: Qt.LeftButton
-        
-        onPressed: function(mouse) {
-            if (!root.isMaximized) {
-                root.startSystemResize(Qt.RightEdge)
-            }
-        }
-    }
-    
-    MouseArea {
-        height: theme.resizeHandleSize
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        cursorShape: Qt.SizeVerCursor
-        acceptedButtons: Qt.LeftButton
-        
-        onPressed: function(mouse) {
-            if (!root.isMaximized) {
-                root.startSystemResize(Qt.BottomEdge)
-            }
-        }
-    }
-    
-    MouseArea {
-        width: theme.resizeCornerSize
-        height: theme.resizeCornerSize
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        cursorShape: Qt.SizeFDiagCursor
-        acceptedButtons: Qt.LeftButton
-        
-        onPressed: function(mouse) {
-            if (!root.isMaximized) {
-                root.startSystemResize(Qt.BottomEdge | Qt.RightEdge)
-            }
-        }
-    }
-    
-    // Timer for auto-scanning tags
-    Timer {
-        id: autoScanTagsTimer
-        readonly property int msPerSecond: 1000
-        readonly property int secondsPerMinute: 60
-        readonly property int minutesPerHour: 60
-        readonly property int msPerHour: msPerSecond * secondsPerMinute * minutesPerHour
-        
-        interval: settingsManager.autoScanTagsInterval * msPerHour
-        repeat: true
-        running: settingsManager.autoScanTags
-        onTriggered: {
-            if (userActionTracker) {
-                userActionTracker.recordUserAction("Auto scan tags triggered", {
-                    "type": "ApiRequest"
-                })
-            }
-            scanAllApiTags()
-        }
-    }
-    
-    // Function to scan tags for all supported APIs
-    function scanAllApiTags() {
-        var providers = settingsManager.getAllProviders()
-        var msPerSecond = 1000
-        var secondsPerMinute = 60
-        var minutesPerHour = 60
-        var msPerHour = msPerSecond * secondsPerMinute * minutesPerHour
-        
-        for (var i = 0; i < providers.length; i++) {
-            var p = providers[i]
-            if (p.enabled && p.supportsTagsFetch) {
-                var lastScan = settingsManager.lastTagsScanTime(p.id)
-                var intervalMs = settingsManager.autoScanTagsInterval * msPerHour
-                // Only scan if enough time has passed
-                if (Date.now() - lastScan > intervalMs) {
-                    apiManager.fetchTags(p.id)
+                z: theme.zNotification
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: 12
+                width: Math.min(390, parent.width - 24)
+                spacing: 6
+
+                Repeater {
+                    model: notifications
+                    NotificationToast {
+                        required property int index
+                        required property string uid
+                        required property int kind
+                        required property string heading
+                        required property string detail
+                        required property int timeout
+                        width: parent.width
+                        visible: index < 3
+                        themeRef: theme
+                        notificationType: kind
+                        title: heading
+                        message: detail
+                        duration: timeout
+                        onDismissRequested: notificationManager.dismissNotification(uid)
+                        onVisibleChanged: {
+                            if (visible)
+                                notificationManager.markAsRead(uid)
+                        }
+                    }
                 }
             }
         }
     }
-    
-    // Initialize on startup
-    Component.onCompleted: {
-        // Автосканирование тегов при запуске если включено
-        if (settingsManager.autoScanTags) {
-            // Небольшая задержка перед сканированием
-            Qt.callLater(function() {
-                scanAllApiTags()
+
+    ListModel { id: notifications }
+
+    function appendNotification(entry: var, row: int) {
+        if (entry.id)
+            notifications.insert(row, {
+                uid: entry.id, kind: entry.type, heading: entry.title, detail: entry.message, timeout: entry.duration
             })
+    }
+
+    Connections {
+        target: notificationManager
+        function onNotificationAdded(id) {
+            root.appendNotification(notificationManager.getNotification(id), 0)
         }
-        
-        // Загрузить изображения при старте
+        function onNotificationDismissed(id) {
+            for (let i = 0; i < notifications.count; ++i) {
+                if (notifications.get(i).uid === id) {
+                    notifications.remove(i)
+                    break
+                }
+            }
+        }
+        function onAllNotificationsDismissed() { notifications.clear() }
+    }
+
+    Connections {
+        target: settingsManager
+        function onProviderSettingsChanged() { root.updateSourceCount() }
+        function onCustomApisChanged() { root.updateSourceCount() }
+    }
+
+    Timer {
+        readonly property int hour: 60 * 60 * 1000
+        interval: settingsManager.autoScanTagsInterval * hour
+        running: settingsManager.autoScanTags
+        repeat: true
+        onTriggered: root.scanAllApiTags()
+    }
+
+    function scanAllApiTags() {
+        const interval = settingsManager.autoScanTagsInterval * 60 * 60 * 1000
+        const now = Date.now()
+        for (const provider of settingsManager.getAllProviders()) {
+            if (provider.enabled && provider.supportsTagsFetch
+                    && now - settingsManager.lastTagsScanTime(provider.id) >= interval) {
+                apiManager.fetchTags(provider.id)
+            }
+        }
+    }
+
+    Component.onCompleted: {
+        updateSourceCount()
+        for (const item of notificationManager.getNotifications())
+            appendNotification(item, notifications.count)
+        if (settingsManager.autoScanTags)
+            Qt.callLater(scanAllApiTags)
         if (imageModel.count === 0)
-            apiManager.fetchFromEnabledApis(5, settingsManager.nsfwEnabled)
+            Qt.callLater(function() {
+                if (imageModel.count === 0 && !apiManager.isLoading)
+                    apiManager.fetchFromEnabledApis(5, settingsManager.nsfwEnabled)
+            })
     }
 }

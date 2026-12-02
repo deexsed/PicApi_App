@@ -3,14 +3,16 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "../components"
+import "../styles"
 
 Item {
     id: root
 
-    required property QtObject themeRef
+    required property Theme themeRef
     signal imageClicked(string imageId, int index)
     signal loadMoreRequested(bool nsfw)
     signal clearRequested()
+    signal settingsRequested()
 
     readonly property bool searchNsfw: settingsManager.nsfwEnabled
     property bool showNsfwImages: false
@@ -18,18 +20,31 @@ Item {
     property bool pausedAfterClear: false
 
     readonly property bool loading: apiManager.isLoading
+    readonly property bool favoritesOnly: imageModel.favoritesOnly
     readonly property bool hasFilters: imageModel.filterApi !== "" || imageModel.filterTags.length > 0
     readonly property bool canLoad: imageModel.filterApi === ""
         ? enabledSources.length > 0 : enabledSources.indexOf(imageModel.filterApi) !== -1
     property var enabledSources: settingsManager.getEnabledProviderIds()
+    readonly property var sources: {
+        const options = [{ apiId: "", name: qsTr("All sources") }]
+        const titles = Object.create(null)
+        const count = apiModel.count
+        for (let index = 0; index < count; ++index) {
+            const source = apiModel.getApi(index)
+            options.push({ apiId: source.id, name: source.name })
+            titles[source.id] = source.name
+        }
+        return { options, titles }
+    }
     readonly property bool stalled: !loading && (pausedAfterClear || requestedCount === imageModel.count)
-    readonly property string statusText: loading ? qsTr("Loading images…")
-        : !canLoad ? qsTr("Enable an image source in Settings")
+    readonly property string statusText: favoritesOnly ? "" : loading ? qsTr("Loading images…")
+        : !canLoad ? (imageModel.filterApi === "" ? qsTr("Enable an image source in Settings")
+                                                    : qsTr("The selected source is disabled"))
         : stalled && !pausedAfterClear ? qsTr("No new images in the last request")
         : ""
 
     function requestNext(manual) {
-        if (!visible || loading || !canLoad
+        if (!visible || favoritesOnly || loading || !canLoad
                 || (!manual && (stalled || !grid.nearEnd)))
             return
         pausedAfterClear = false
@@ -41,6 +56,10 @@ Item {
         requestNext(false)
     }
 
+    function showFavorites() {
+        imageModel.favoritesOnly = true
+    }
+
     onLoadingChanged: if (!loading) Qt.callLater(fillViewport)
     onVisibleChanged: {
         if (visible)
@@ -49,6 +68,8 @@ Item {
             filters.close()
     }
     onSearchNsfwChanged: {
+        if (!searchNsfw)
+            showNsfwImages = false
         requestedCount = -1
         Qt.callLater(fillViewport)
     }
@@ -78,43 +99,15 @@ Item {
         }
     }
 
-    component GalleryButton: Button {
+    component GalleryButton: AppButton {
         id: control
-
-        property bool selected: false
-        property bool prominent: false
-        property string symbol: ""
-        property string hint: ""
-        readonly property color ink: prominent ? root.themeRef.textOnAccent
-            : selected ? root.themeRef.textPrimary : root.themeRef.textSecondary
-
-        hoverEnabled: true
+        themeRef: root.themeRef
+        quiet: !primary
         implicitHeight: 38
-        implicitWidth: Math.max(38, contentItem.implicitWidth + 20)
-        padding: 0
-        spacing: 7
-        font.family: root.galleryFont
-        font.pixelSize: 13
-        font.weight: Font.DemiBold
 
-        icon.source: symbol ? "qrc:/qt/qml/picapiApp/resources/icons/" + symbol + ".svg" : ""
-        icon.width: 17
-        icon.height: 17
-        icon.color: ink
-        palette.buttonText: ink
-
-        background: Rectangle {
-            radius: root.themeRef.radiusMd
-            color: control.prominent ? (control.down ? root.themeRef.accentPressed : root.themeRef.accent)
-                : control.down || control.selected ? root.themeRef.surfaceActive
-                : control.hovered ? root.themeRef.surfaceHover : "transparent"
-            border.width: control.activeFocus ? 2 : 0
-            border.color: root.themeRef.borderFocus
-        }
-
-        ToolTip.text: hint
-        ToolTip.visible: hint !== "" && hovered
-        ToolTip.delay: 500
+        property string hint: ""
+        ToolTip.text: hint || text
+        ToolTip.visible: (iconOnly || hint !== "") && (hovered || visualFocus)
     }
 
     component PanelBackground: Rectangle {
@@ -167,50 +160,6 @@ Item {
         }
     }
 
-    component GalleryDialog: Dialog {
-        id: panel
-        parent: root
-        anchors.centerIn: parent
-        width: Math.min(root.width - 24, 360)
-        modal: true
-        padding: 18
-        spacing: 12
-        palette.window: root.themeRef.surface
-        palette.base: root.themeRef.background
-        palette.text: root.themeRef.textPrimary
-        palette.windowText: root.themeRef.textPrimary
-        palette.button: root.themeRef.surface
-        palette.buttonText: root.themeRef.textPrimary
-        palette.highlight: root.themeRef.accent
-        palette.highlightedText: root.themeRef.textOnAccent
-
-        background: Rectangle {
-            radius: root.themeRef.radiusXl
-            color: root.themeRef.surface
-            border.width: 1
-            border.color: root.themeRef.border
-        }
-
-        header: Item {
-            implicitHeight: 53
-
-            Text {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.leftMargin: panel.padding
-                anchors.rightMargin: panel.padding
-                text: panel.title
-                color: root.themeRef.textPrimary
-                font.family: root.galleryFont
-                font.pixelSize: 21
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-                Accessible.role: Accessible.Heading
-            }
-        }
-    }
-
     component GalleryField: ComboBox {
         id: control
         readonly property int optionHeight: 36
@@ -254,10 +203,10 @@ Item {
         delegate: ItemDelegate {
             id: option
             required property int index
-            required property var model
+            required property var modelData
             width: ListView.view?.width ?? implicitWidth
             implicitHeight: control.optionHeight
-            text: model[control.textRole] ?? ""
+            text: modelData[control.textRole]
             highlighted: control.highlightedIndex === index
             hoverEnabled: true
             leftPadding: 10
@@ -272,7 +221,7 @@ Item {
                 verticalAlignment: Text.AlignVCenter
             }
             background: Rectangle {
-                radius: root.themeRef.radiusSm
+                radius: root.themeRef.radiusMd
                 color: option.index === control.currentIndex ? root.themeRef.surfaceActive
                     : option.highlighted || option.hovered ? root.themeRef.surfaceHover : "transparent"
             }
@@ -296,48 +245,15 @@ Item {
         }
     }
 
-    component GallerySwitch: Switch {
-        id: control
-        padding: 0
-        spacing: 10
-        implicitHeight: Math.max(32, implicitContentHeight + 8)
-        font.family: root.galleryFont
-        font.pixelSize: 13
-
-        indicator: Rectangle {
-            id: track
-            x: control.width - width
-            y: Math.round((control.height - height) / 2)
-            width: 38
-            height: 22
-            radius: height / 2
-            color: control.checked ? root.themeRef.accent : root.themeRef.surfaceActive
-            border.width: control.activeFocus ? 2 : 0
-            border.color: root.themeRef.borderFocus
-
-            Rectangle {
-                x: 3 + (track.width - width - 6) * control.visualPosition
-                anchors.verticalCenter: parent.verticalCenter
-                width: 16
-                height: 16
-                radius: width / 2
-                color: control.checked ? root.themeRef.textOnAccent : root.themeRef.textMuted
-            }
-        }
-
-        contentItem: Text {
-            text: control.text
-            font: control.font
-            color: control.enabled ? root.themeRef.textPrimary : root.themeRef.textMuted
-            rightPadding: control.indicator.width + control.spacing
-            verticalAlignment: Text.AlignVCenter
-            wrapMode: Text.Wrap
-        }
+    component GallerySwitch: ToggleSwitch {
+        themeRef: root.themeRef
+        labeled: true
     }
 
-    readonly property string galleryFont: "Inter"
-    readonly property bool compactToolbar: width < 560
-    readonly property int pageMargin: Math.min(32, Math.max(12, Math.round(width * 0.037)))
+    readonly property string galleryFont: themeRef.fontPrimary
+    readonly property int pageMargin: themeRef.pagePadding(width)
+    readonly property bool compact: width < 640 || height < 460
+    readonly property bool iconOnlyToolbar: width < 460
 
     Rectangle {
         anchors.fill: parent
@@ -346,142 +262,150 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.pageMargin
-        anchors.bottomMargin: 12
-        spacing: root.compactToolbar ? 16 : 22
+        anchors.leftMargin: root.pageMargin
+        anchors.rightMargin: root.pageMargin
+        anchors.topMargin: root.compact ? 10 : 22
+        anchors.bottomMargin: root.compact ? 8 : 14
+        spacing: root.compact ? 10 : 15
 
-        RowLayout {
+        SectionHeading {
             Layout.fillWidth: true
-            spacing: 8
+            themeRef: root.themeRef
+            compact: root.height < 410
+            title: root.favoritesOnly ? qsTr("Favorites") : qsTr("Gallery")
+        }
 
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                spacing: 3
+        Rectangle {
+            id: toolbar
+            Layout.fillWidth: true
+            implicitHeight: tools.implicitHeight + 10
+            radius: root.themeRef.radiusLg
+            color: root.themeRef.surface
+            border.width: 1
+            border.color: root.themeRef.border
+
+            RowLayout {
+                id: tools
+                anchors.fill: parent
+                anchors.margins: 5
+                spacing: root.compact ? 2 : 5
+
+                BusyIndicator {
+                    Layout.leftMargin: 5
+                    Layout.preferredWidth: 18
+                    Layout.preferredHeight: 18
+                    padding: 0
+                    visible: running
+                    running: root.themeRef.motionEnabled && root.visible && (root.loading || grid.previewsLoading)
+                    palette.dark: root.themeRef.accent
+                    Accessible.name: qsTr("Loading images…")
+                }
 
                 Text {
                     Layout.fillWidth: true
-                    text: qsTr("Gallery")
-                    color: root.themeRef.textPrimary
-                    font.family: root.galleryFont
-                    font.pixelSize: root.compactToolbar ? 27 : 36
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: -0.7
+                    Layout.minimumWidth: 0
+                    Layout.leftMargin: 7
+                    text: qsTr("%1 images").arg(Qt.locale().toString(imageModel.count))
+                    color: root.themeRef.textSecondary
+                    font.family: root.themeRef.fontMono
+                    font.pixelSize: 12
                     elide: Text.ElideRight
-                    Accessible.role: Accessible.Heading
                 }
 
-                Row {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 18
-                    spacing: 6
+                GalleryButton {
+                    visible: root.searchNsfw
+                    text: qsTr("NSFW")
+                    iconOnly: root.iconOnlyToolbar
+                    iconName: root.showNsfwImages ? "eye" : "eye-off"
+                    hint: root.showNsfwImages ? qsTr("Hide NSFW previews") : qsTr("Show NSFW previews")
+                    Accessible.name: hint
+                    checkable: true
+                    checked: root.showNsfwImages
+                    selected: root.showNsfwImages
+                    onToggled: root.showNsfwImages = checked
+                }
 
-                    Text {
-                        width: Math.min(implicitWidth, Math.max(0, parent.width - 22))
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("%1 images").arg(Qt.locale().toString(imageModel.count))
-                        color: root.themeRef.textSecondary
-                        font.family: root.galleryFont
-                        font.pixelSize: 13
-                        elide: Text.ElideRight
-                    }
+                GalleryButton {
+                    text: qsTr("Favorites")
+                    iconName: "heart"
+                    iconOnly: true
+                    checkable: true
+                    checked: root.favoritesOnly
+                    selected: checked
+                    onToggled: imageModel.favoritesOnly = checked
+                }
 
-                    BusyIndicator {
-                        width: 16
-                        height: 16
-                        anchors.verticalCenter: parent.verticalCenter
-                        padding: 0
-                        visible: running
-                        running: root.visible && (root.loading || grid.previewsLoading)
-                        palette.dark: root.themeRef.accent
-                        Accessible.name: qsTr("Loading images…")
+                GalleryButton {
+                    id: filtersButton
+                    text: qsTr("Filters")
+                    iconOnly: root.iconOnlyToolbar
+                    iconName: "sliders"
+                    hint: root.hasFilters ? qsTr("Filters active") : qsTr("Filters")
+                    Accessible.name: hint
+                    selected: filters.opened || root.hasFilters
+                    onClicked: filters.opened ? filters.close() : filters.open()
+
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.margins: 4
+                        visible: root.hasFilters
+                        width: 6
+                        height: 6
+                        radius: 3
+                        color: root.themeRef.accent
                     }
                 }
-            }
 
-            Rectangle {
-                id: toolbar
-                implicitWidth: tools.implicitWidth + 8
-                implicitHeight: tools.implicitHeight + 8
-                color: root.themeRef.surface
-                radius: root.themeRef.radiusLg
-                border.width: 1
-                border.color: root.themeRef.border
+                GalleryButton {
+                    iconName: "layout-grid"
+                    iconOnly: true
+                    hint: qsTr("Tile size")
+                    Accessible.name: hint
+                    selected: density.opened
+                    onClicked: density.open()
 
-                RowLayout {
-                    id: tools
-                    anchors.centerIn: parent
-                    spacing: 2
+                    GalleryMenu {
+                        id: density
 
-                    GalleryButton {
-                        id: filtersButton
-                        text: root.compactToolbar ? "" : qsTr("Filters")
-                        symbol: "sliders"
-                        hint: root.hasFilters ? qsTr("Filters active") : qsTr("Filters")
-                        Accessible.name: hint
-                        selected: filters.opened || root.hasFilters
-                        onClicked: filters.opened ? filters.close() : filters.open()
-
-                        Rectangle {
-                            anchors.top: parent.top
-                            anchors.right: parent.right
-                            anchors.margins: 5
-                            visible: root.hasFilters
-                            width: 6
-                            height: 6
-                            radius: 3
-                            color: root.themeRef.accent
+                        GalleryMenuItem {
+                            text: qsTr("Small tiles")
+                            checkable: true
+                            checked: settingsManager.imageSize === "small"
+                            onTriggered: settingsManager.imageSize = "small"
+                        }
+                        GalleryMenuItem {
+                            text: qsTr("Medium tiles")
+                            checkable: true
+                            checked: settingsManager.imageSize === "normal"
+                            onTriggered: settingsManager.imageSize = "normal"
+                        }
+                        GalleryMenuItem {
+                            text: qsTr("Large tiles")
+                            checkable: true
+                            checked: settingsManager.imageSize === "large"
+                            onTriggered: settingsManager.imageSize = "large"
                         }
                     }
+                }
 
-                    GalleryButton {
-                        symbol: "layout-grid"
-                        hint: qsTr("Tile size")
-                        Accessible.name: hint
-                        selected: density.opened
-                        onClicked: density.open()
+                GalleryButton {
+                    iconName: "more"
+                    iconOnly: true
+                    hint: qsTr("Gallery actions")
+                    Accessible.name: hint
+                    enabled: imageModel.count > 0 || root.hasFilters || root.favoritesOnly
+                    selected: actions.opened
+                    onClicked: actions.open()
 
-                        GalleryMenu {
-                            id: density
+                    GalleryMenu {
+                        id: actions
 
-                            GalleryMenuItem {
-                                text: qsTr("Small tiles")
-                                checkable: true
-                                checked: settingsManager.imageSize === "small"
-                                onTriggered: settingsManager.imageSize = "small"
-                            }
-                            GalleryMenuItem {
-                                text: qsTr("Medium tiles")
-                                checkable: true
-                                checked: settingsManager.imageSize === "normal"
-                                onTriggered: settingsManager.imageSize = "normal"
-                            }
-                            GalleryMenuItem {
-                                text: qsTr("Large tiles")
-                                checkable: true
-                                checked: settingsManager.imageSize === "large"
-                                onTriggered: settingsManager.imageSize = "large"
-                            }
-                        }
-                    }
-
-                    GalleryButton {
-                        symbol: "more"
-                        hint: qsTr("Gallery actions")
-                        Accessible.name: hint
-                        enabled: imageModel.count > 0 || root.hasFilters
-                        selected: actions.opened
-                        onClicked: actions.open()
-
-                        GalleryMenu {
-                            id: actions
-
-                            GalleryMenuItem {
-                                destructive: true
-                                text: qsTr("Clear gallery")
-                                icon.source: "qrc:/qt/qml/picapiApp/resources/icons/delete.svg"
-                                onTriggered: clearDialog.open()
-                            }
+                        GalleryMenuItem {
+                            destructive: true
+                            text: qsTr("Clear gallery")
+                            icon.source: "qrc:/qt/qml/picapiApp/resources/icons/delete.svg"
+                            onTriggered: clearDialog.open()
                         }
                     }
                 }
@@ -491,13 +415,16 @@ Item {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.minimumHeight: 0
 
             ImageGrid {
                 id: grid
                 anchors.fill: parent
+                visible: imageModel.count > 0
                 themeRef: root.themeRef
                 model: imageModel
                 density: settingsManager.imageSize
+                sourceTitles: root.sources.titles
                 showNsfw: root.searchNsfw && root.showNsfwImages
                 autoplay: settingsManager.autoplayGif
                 onNearEndChanged: if (nearEnd) Qt.callLater(root.fillViewport)
@@ -505,69 +432,93 @@ Item {
                 onImageClicked: (imageId, index) => root.imageClicked(imageId, index)
             }
 
-            ColumnLayout {
-                anchors.centerIn: parent
-                width: Math.min(320, parent.width)
-                spacing: 12
+            Flickable {
+                id: emptyViewport
+                anchors.fill: parent
+                clip: true
                 visible: imageModel.count === 0
+                contentWidth: width
+                contentHeight: Math.max(height, emptyContent.implicitHeight + 16)
+                flickableDirection: Flickable.VerticalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
 
-                GalleryButton {
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: 52
-                    Layout.preferredHeight: 52
-                    symbol: root.hasFilters ? "search" : "image"
-                    icon.width: 22
-                    icon.height: 22
-                    icon.color: root.themeRef.textSecondary
-                    enabled: false
-                    opacity: 1
-                    Accessible.ignored: true
-                    background: Rectangle {
-                        radius: root.themeRef.radiusXl
-                        color: root.themeRef.surface
-                    }
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: root.loading ? qsTr("Loading images…")
-                        : root.hasFilters ? qsTr("No matching images") : qsTr("No images yet")
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    color: root.themeRef.textPrimary
-                    font.family: root.galleryFont
-                    font.pixelSize: 20
-                    font.weight: Font.DemiBold
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: !root.loading && root.statusText !== ""
-                    text: root.statusText
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    color: root.themeRef.textSecondary
-                    font.family: root.galleryFont
-                    font.pixelSize: 13
-                }
-
-                RowLayout {
-                    Layout.alignment: Qt.AlignHCenter
-                    visible: !root.loading && (root.hasFilters || (root.stalled && root.canLoad))
-                    spacing: 8
+                ColumnLayout {
+                    id: emptyContent
+                    width: Math.min(emptyViewport.width, 360)
+                    x: (emptyViewport.width - width) / 2
+                    y: (emptyViewport.contentHeight - height) / 2
+                    height: implicitHeight
+                    spacing: 10
 
                     GalleryButton {
-                        visible: root.hasFilters
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.preferredWidth: 62
+                        Layout.preferredHeight: 62
+                        iconName: root.hasFilters ? "search" : root.favoritesOnly ? "heart" : "image"
+                        iconOnly: true
+                        icon.width: 24
+                        icon.height: 24
+                        enabled: false
+                        opacity: 1
+                        Accessible.ignored: true
+                        background: Rectangle {
+                            radius: root.themeRef.radiusLg
+                            color: root.themeRef.accentSoft
+                            border.width: 1
+                            border.color: root.themeRef.surfaceBorder
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 5
+                        text: root.hasFilters ? qsTr("No matching images")
+                            : root.favoritesOnly ? qsTr("No favorite images")
+                            : root.loading ? qsTr("Loading images…") : qsTr("No images yet")
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        color: root.themeRef.textPrimary
+                        font.family: root.themeRef.fontDisplay
+                        font.pixelSize: 22
+                        font.weight: Font.DemiBold
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: !root.loading && root.statusText !== ""
+                        text: root.statusText
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        color: root.themeRef.textSecondary
+                        font.family: root.galleryFont
+                        font.pixelSize: 13
+                    }
+
+                    GalleryButton {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.maximumWidth: emptyContent.width
+                        visible: !root.loading && root.hasFilters
                         selected: true
                         text: qsTr("Reset filters")
                         onClicked: imageModel.clearFilters()
                     }
 
                     GalleryButton {
-                        visible: root.stalled && root.canLoad
-                        prominent: true
-                        text: qsTr("Load more")
-                        onClicked: root.requestNext(true)
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.maximumWidth: emptyContent.width
+                        visible: root.favoritesOnly || (!root.loading && (!root.canLoad || root.stalled))
+                        primary: true
+                        text: root.favoritesOnly ? qsTr("Show all images")
+                            : root.canLoad ? qsTr("Load more") : qsTr("Open settings")
+                        onClicked: {
+                            if (root.favoritesOnly)
+                                imageModel.favoritesOnly = false
+                            else if (root.canLoad)
+                                root.requestNext(true)
+                            else
+                                root.settingsRequested()
+                        }
                     }
                 }
             }
@@ -575,11 +526,12 @@ Item {
 
         RowLayout {
             Layout.fillWidth: true
-            visible: imageModel.count > 0 && (root.statusText !== "" || root.stalled)
+            visible: !root.favoritesOnly && imageModel.count > 0 && (root.statusText !== "" || root.stalled)
             spacing: 8
 
             Text {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 text: root.statusText
                 wrapMode: Text.Wrap
                 color: root.themeRef.textSecondary
@@ -596,9 +548,25 @@ Item {
         }
 
         ProgressBar {
+            id: downloadProgress
             Layout.fillWidth: true
             visible: imageManager.isDownloading
             value: imageManager.downloadProgress
+
+            background: Rectangle {
+                implicitHeight: 3
+                radius: 2
+                color: root.themeRef.surfaceActive
+            }
+
+            contentItem: Item {
+                Rectangle {
+                    width: downloadProgress.visualPosition * parent.width
+                    height: parent.height
+                    radius: 2
+                    color: root.themeRef.accent
+                }
+            }
         }
     }
 
@@ -606,15 +574,18 @@ Item {
         id: filters
         parent: root
         x: root.width - width - root.pageMargin
-        y: root.pageMargin + toolbar.y + toolbar.height + 8
-        width: Math.min(334, root.width - 2 * root.pageMargin)
-        height: Math.max(0, Math.min(contentItem.contentHeight + 2 * padding, root.height - y - 8))
+        y: root.height < 540 ? 8 : toolbar.y + toolbar.parent.y + toolbar.height + 8
+        width: Math.max(0, Math.min(360, root.width - 2 * root.pageMargin))
+        height: Math.max(0, Math.min(filterColumn.implicitHeight + 2 * padding, root.height - y - 8))
         padding: 14
         focus: true
         modal: true
         dim: false
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: PanelBackground {}
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: root.themeRef.motionEnabled ? 150 : 0 }
+        }
 
         property var draftTags: []
         property bool draftMatchAll: false
@@ -627,6 +598,7 @@ Item {
         function refreshSuggestions() {
             if (!visible)
                 return
+            searchDelay.stop()
             suggestions = tagModel.findTags(tagSearch.text, suggestionSources)
             tagResults.currentIndex = suggestions.length > 0 ? 0 : -1
         }
@@ -659,18 +631,27 @@ Item {
         }
 
         onClosed: {
+            searchDelay.stop()
             sources.popup.close()
             if (root.visible)
                 filtersButton.forceActiveFocus()
         }
 
+        Timer {
+            id: searchDelay
+            interval: 110
+            onTriggered: filters.refreshSuggestions()
+        }
+
         contentItem: ScrollView {
             id: filterScroll
             contentWidth: availableWidth
+            contentHeight: filterColumn.implicitHeight
             clip: true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
             ColumnLayout {
+                id: filterColumn
                 width: filterScroll.availableWidth
                 spacing: 8
 
@@ -696,7 +677,8 @@ Item {
                         }
                     }
                     GalleryButton {
-                        symbol: "close"
+                        iconName: "close"
+                        iconOnly: true
                         hint: qsTr("Close filters")
                         Accessible.name: hint
                         onClicked: filters.close()
@@ -712,12 +694,12 @@ Item {
                     id: sources
                     Layout.fillWidth: true
                     Accessible.name: qsTr("Source")
-                    model: apiModel
+                    model: root.sources.options
                     textRole: "name"
                     valueRole: "apiId"
-                    currentIndex: indexOfValue(imageModel.filterApi)
-                    displayText: currentIndex < 0 ? qsTr("All sources") : currentText
-                    onActivated: imageModel.filterApi = currentValue
+                    currentIndex: model.findIndex(option => option.apiId === imageModel.filterApi)
+                    displayText: currentIndex < 0 ? imageModel.filterApi : model[currentIndex].name
+                    onActivated: index => imageModel.filterApi = model[index].apiId
                 }
 
                 Label {
@@ -740,13 +722,25 @@ Item {
                     font.family: root.galleryFont
                     font.pixelSize: 13
                     selectByMouse: true
-                    onTextChanged: filters.refreshSuggestions()
+                    onTextChanged: if (filters.visible) searchDelay.restart()
                     onAccepted: {
+                        if (searchDelay.running)
+                            filters.refreshSuggestions()
                         if (tagResults.currentIndex >= 0)
                             filters.toggleTag(filters.suggestions[tagResults.currentIndex])
                     }
-                    Keys.onDownPressed: tagResults.incrementCurrentIndex()
-                    Keys.onUpPressed: tagResults.decrementCurrentIndex()
+                    Keys.onDownPressed: {
+                        if (searchDelay.running)
+                            filters.refreshSuggestions()
+                        else
+                            tagResults.incrementCurrentIndex()
+                    }
+                    Keys.onUpPressed: {
+                        if (searchDelay.running)
+                            filters.refreshSuggestions()
+                        else
+                            tagResults.decrementCurrentIndex()
+                    }
                     background: Rectangle {
                         radius: root.themeRef.radiusMd
                         color: root.themeRef.background
@@ -756,7 +750,8 @@ Item {
                 }
 
                 Label {
-                    visible: tagSearch.text.trim() !== "" && filters.suggestions.length === 0
+                    visible: !searchDelay.running && tagSearch.text.trim() !== ""
+                        && filters.suggestions.length === 0
                     text: qsTr("No matching tags")
                     color: root.themeRef.textSecondary
                     font.family: root.galleryFont
@@ -765,6 +760,7 @@ Item {
                 ListView {
                     id: tagResults
                     visible: filters.suggestions.length > 0
+                    enabled: !searchDelay.running
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(136, count * 34)
                     clip: true
@@ -779,7 +775,7 @@ Item {
                         width: tagResults.width - 8
                         height: 34
                         text: modelData
-                        symbol: selected ? "check" : "add"
+                        iconName: selected ? "check" : "add"
                         selected: filters.draftTags.indexOf(modelData) >= 0
                         enabled: selected || filters.draftTags.length < 20
                         Accessible.name: selected ? qsTr("Remove tag %1").arg(text) : qsTr("Add tag %1").arg(text)
@@ -808,7 +804,7 @@ Item {
                             width: Math.min(chosenTags.width, implicitWidth)
                             height: 32
                             selected: true
-                            symbol: "close"
+                            iconName: "close"
                             Accessible.name: qsTr("Remove tag %1").arg(text)
                             onClicked: filters.toggleTag(modelData)
                         }
@@ -836,7 +832,7 @@ Item {
                 GalleryButton {
                     Layout.alignment: Qt.AlignRight
                     visible: filters.draftTags.length > 0 || imageModel.filterTags.length > 0
-                    prominent: true
+                    primary: true
                     text: qsTr("Apply tags")
                     enabled: filters.draftTags.join("\n") !== Array.from(imageModel.filterTags).join("\n")
                         || (filters.draftTags.length > 1 && filters.draftMatchAll !== imageModel.matchAllTags)
@@ -882,35 +878,13 @@ Item {
         }
     }
 
-    GalleryDialog {
+    ConfirmDialog {
         id: clearDialog
+        themeRef: root.themeRef
         title: qsTr("Clear gallery?")
-
-        contentItem: ColumnLayout {
-            spacing: 16
-
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: qsTr("Remove all images from the current gallery?")
-                color: root.themeRef.textSecondary
-                font.family: root.galleryFont
-                font.pixelSize: 13
-            }
-
-            RowLayout {
-                Item { Layout.fillWidth: true }
-                GalleryButton {
-                    text: qsTr("Cancel")
-                    onClicked: clearDialog.reject()
-                }
-                GalleryButton {
-                    text: qsTr("Clear gallery")
-                    prominent: true
-                    onClicked: clearDialog.accept()
-                }
-            }
-        }
+        message: qsTr("Remove all images from the current gallery?")
+        cancelText: qsTr("Cancel")
+        confirmText: qsTr("Clear gallery")
 
         onAccepted: {
             root.pausedAfterClear = true

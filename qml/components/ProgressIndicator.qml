@@ -1,90 +1,55 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../styles"
 
-/**
- * Компонент для отображения прогресса долгих операций
- * Использует ProgressManager для получения информации о прогрессе
- */
 Rectangle {
     id: root
-    
-    required property QtObject themeRef
-    
-    property alias progress: progressBar.value
-    property alias statusText: statusLabel.text
-    property alias operationName: operationLabel.text
+
+    required property Theme themeRef
+    property real progress: 0
+    property string operationName: ""
+    property string statusText: ""
     property bool isActive: false
-    
+
     visible: isActive
-    color: themeRef.backgroundCard
+    implicitHeight: details.implicitHeight + 22
+    color: themeRef.surface
     radius: themeRef.radiusLg
-    border.width: themeRef.borderWidthNormal
     border.color: themeRef.border
-    
-    implicitWidth: themeRef.progressIndicatorWidth
-    implicitHeight: themeRef.progressIndicatorHeight
-    
+
     ColumnLayout {
+        id: details
         anchors.fill: parent
-        anchors.margins: themeRef.spacingMd
-        
-        spacing: themeRef.spacingSm
-        
-        // Название операции
-        Text {
-            id: operationLabel
+        anchors.margins: 11
+        spacing: 6
+
+        Label {
             Layout.fillWidth: true
-            color: themeRef.textPrimary
-            font.pixelSize: themeRef.fontSizeMd
-            font.weight: Font.Medium
+            text: root.operationName
+            textFormat: Text.PlainText
+            color: root.themeRef.textPrimary
+            font.weight: Font.DemiBold
             elide: Text.ElideRight
         }
-        
-        // Прогресс-бар
-        ProgressBar {
-            id: progressBar
+
+        UsageBar {
             Layout.fillWidth: true
-            from: 0
+            themeRef: root.themeRef
             to: 100
-            value: 0
-            
-            background: Rectangle {
-                implicitWidth: themeRef.progressBarWidth
-                implicitHeight: themeRef.progressBarHeight
-                color: themeRef.backgroundSecondary
-                radius: themeRef.radiusSm
-            }
-            
-            contentItem: Item {
-                implicitWidth: themeRef.progressBarWidth
-                implicitHeight: themeRef.progressBarHeight
-                
-                Rectangle {
-                    width: progressBar.visualPosition * parent.width
-                    height: parent.height
-                    radius: themeRef.radiusSm
-                    color: themeRef.accent
-                    
-            Behavior on width {
-                NumberAnimation {
-                    duration: themeRef.animFast
-                    easing.type: Easing.OutCubic
-                }
-            }
-                }
-            }
+            value: root.progress
+            Accessible.name: root.operationName
         }
-        
-        // Текст статуса
-        Text {
-            id: statusLabel
+
+        Label {
             Layout.fillWidth: true
-            color: themeRef.textSecondary
-            font.pixelSize: themeRef.fontSizeSm
+            visible: text.length > 0
+            text: root.statusText
+            textFormat: Text.PlainText
+            color: root.themeRef.textSecondary
+            font.pixelSize: 12
             elide: Text.ElideRight
         }
     }
 }
-

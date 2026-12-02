@@ -489,31 +489,11 @@ Rectangle {
                     }
                 }
                 
-                Switch {
+                ToggleSwitch {
                     id: supportsNsfwSwitch
+                    themeRef: root.themeRef
+                    text: qsTr("Supports NSFW")
                     enabled: !root.isBuiltIn
-                    Accessible.name: qsTr("Supports NSFW")
-                    
-                    indicator: Rectangle {
-                        implicitWidth: 48
-                        implicitHeight: 24
-                        x: supportsNsfwSwitch.leftPadding
-                        y: parent.height / 2 - height / 2
-                        radius: themeRef.radiusLg
-                        color: supportsNsfwSwitch.checked ? themeRef.accent : themeRef.backgroundTertiary
-                        border.color: supportsNsfwSwitch.checked ? themeRef.accent : themeRef.border
-                        
-                        Rectangle {
-                            x: supportsNsfwSwitch.checked ? parent.width - width - 2 : 2
-                            y: 2
-                            width: themeRef.iconSm
-                            height: themeRef.iconSm
-                            radius: themeRef.chipRadiusXxs
-                            color: themeRef.textOnAccent
-                            
-                            Behavior on x { NumberAnimation { duration: 150 } }
-                        }
-                    }
                 }
             }
             
@@ -759,12 +739,14 @@ Rectangle {
 
             Item { Layout.fillWidth: true }
 
-            FormButton {
+            AppButton {
+                themeRef: root.themeRef
                 text: qsTr("Cancel")
                 onClicked: root.cancelRequested()
             }
 
-            FormButton {
+            AppButton {
+                themeRef: root.themeRef
                 text: qsTr("Save")
                 primary: true
                 enabled: root.isBuiltIn || (nameField.text.trim().length > 0 && baseUrlField.text.trim().length > 0)
@@ -801,35 +783,6 @@ Rectangle {
                         root.saveRequested(config)
                 }
             }
-        }
-    }
-
-    component FormButton: Button {
-        id: button
-        property bool primary: false
-
-        implicitHeight: 36
-        horizontalPadding: 14
-        hoverEnabled: true
-
-        contentItem: Label {
-            text: button.text
-            color: button.primary ? root.themeRef.textOnAccent : root.themeRef.textPrimary
-            opacity: button.enabled ? 1 : 0.55
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            font.weight: Font.Medium
-        }
-
-        background: Rectangle {
-            radius: root.themeRef.radiusSm
-            color: button.primary ? (button.down ? root.themeRef.accentPressed
-                                 : button.hovered ? root.themeRef.accentHover : root.themeRef.accent)
-                 : button.down ? root.themeRef.surfaceActive
-                 : button.hovered ? root.themeRef.surfaceHover : root.themeRef.surface
-            opacity: button.enabled ? 1 : 0.55
-            border.width: button.visualFocus ? 2 : button.primary ? 0 : 1
-            border.color: button.visualFocus ? root.themeRef.borderFocus : root.themeRef.border
         }
     }
 

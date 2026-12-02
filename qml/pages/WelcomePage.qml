@@ -2,266 +2,291 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "../components" as Components
-import "../styles" as Styles
+import QtQuick.Window
+import "../components"
+import "../styles"
 
 Item {
     id: root
 
-    required property Styles.Theme themeRef
+    required property Theme themeRef
     required property int imageCount
     required property int favoriteCount
     required property int tagCount
+    required property int enabledSourceCount
+    required property bool animateArtwork
     required property bool loadingImages
     required property var sourcesModel
 
     signal exploreClicked()
     signal refreshRequested()
     signal sourcesClicked()
+    signal sourceClicked(string id)
+    signal favoritesClicked()
 
-    readonly property bool stacked: width < 760
-    readonly property bool narrow: width < 480
-    readonly property bool shortPortrait: narrow && height < 560
-    readonly property int gutter: narrow ? 16 : stacked ? 24 : 44
-    property bool motionPaused: false
-
-    Rectangle {
-        anchors.fill: parent
-        color: root.themeRef.background
-    }
+    readonly property int gutter: themeRef.pagePadding(width)
+    readonly property bool compact: width < 770
+    readonly property bool prioritizeActions: compact && height < 480
 
     Flickable {
         id: viewport
         anchors.fill: parent
-        clip: true
         contentWidth: width
-        contentHeight: content.y + content.height + root.gutter
-        flickableDirection: Flickable.VerticalFlick
+        contentHeight: stack.height + 2 * root.gutter
+        clip: true
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        flickableDirection: Flickable.VerticalFlick
+        ScrollBar.vertical: ScrollBar {}
 
         ColumnLayout {
-            id: content
-            width: Math.max(0, Math.min(1440, viewport.width - 2 * root.gutter))
-            x: (viewport.width - width) / 2
+            id: stack
+            width: Math.min(1380, Math.max(0, viewport.width - 2 * root.gutter))
+            x: Math.round((viewport.width - width) / 2)
             y: root.gutter
-            spacing: root.narrow ? 20 : 26
+            spacing: root.compact ? 20 : 30
 
             Rectangle {
-                id: hero
-                readonly property int inset: root.narrow ? 22 : root.stacked ? 30 : Math.round(Math.min(66, width * 0.056))
-                readonly property int artHeight: !artwork.available ? inset : root.shortPortrait
-                                                 ? Math.round(Math.max(84, Math.min(136, viewport.height * 0.31)))
-                                                 : root.narrow ? 194 : 245
-                readonly property bool artVisible: root.visible && Window.window
-                                                   && Window.window.visibility !== Window.Minimized
-                                                   && y + artwork.height > viewport.contentY - content.y
-
                 Layout.fillWidth: true
-                implicitHeight: root.stacked
-                                ? artHeight + copy.implicitHeight + inset
-                                : Math.max(Math.min(535, width * 0.47), copy.implicitHeight + 2 * inset)
-                radius: 22
-                gradient: Gradient {
-                    orientation: root.stacked ? Gradient.Vertical : Gradient.Horizontal
-                    GradientStop { position: 0.0; color: root.stacked && !artwork.visible ? root.themeRef.heroTint : root.themeRef.heroBackground }
-                    GradientStop { position: 0.5; color: root.themeRef.heroBackground }
-                    GradientStop { position: 1.0; color: !root.stacked && !artwork.visible ? root.themeRef.heroTint : root.themeRef.heroBackground }
-                }
+                implicitHeight: hero.implicitHeight + 2 * inset
+                readonly property int inset: root.width < 480 ? 13 : root.compact ? 19 : 30
+                radius: root.themeRef.radiusXl
+                color: root.themeRef.surface
+                border.color: root.themeRef.border
 
-                ShaderEffect {
-                    id: artwork
-                    width: parent.width
-                    height: root.stacked ? hero.artHeight + 40 : parent.height
-                    readonly property bool available: GraphicsInfo.api !== GraphicsInfo.Software
-                                                      && status !== ShaderEffect.Error
-                    visible: available
-                    fragmentShader: "qrc:/shaders/welcome.frag.qsb"
+                GridLayout {
+                    id: hero
+                    x: parent.inset
+                    y: parent.inset
+                    width: Math.max(0, parent.width - 2 * parent.inset)
+                    columns: root.compact ? 1 : 2
+                    columnSpacing: Math.max(20, root.gutter)
+                    rowSpacing: 20
 
-                    property real phase: 0
-                    readonly property real compact: root.stacked ? 1 : 0
-                    readonly property size viewport: Qt.size(width, height)
-                    readonly property color backgroundColor: root.themeRef.heroBackground
-                    readonly property color glowColor: root.themeRef.heroTint
-                    readonly property real lightMode: root.themeRef.isDark ? 0 : 1
+                    Item {
+                        id: photograph
+                        Layout.row: root.prioritizeActions ? 1 : 0
+                        Layout.column: root.compact ? 0 : 1
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: root.compact ? 1 : hero.width * 0.58
+                        Layout.preferredHeight: root.compact ? Math.round(Math.min(width * 0.54, 250))
+                                                            : Math.round(Math.min(510, Math.max(340, width * 0.78)))
+                        clip: true
+                        readonly property real contentTop: stack.y + hero.parent.y + hero.y + y
 
-                    NumberAnimation on phase {
-                        from: 0
-                        to: 2 * Math.PI
-                        duration: 22000
-                        loops: Animation.Infinite
-                        running: artwork.available
-                        paused: running && (root.motionPaused || !hero.artVisible || !hero.Window.window.active)
+                        Rectangle { anchors.fill: parent; color: root.themeRef.mediaCanvas }
+
+                        Image {
+                            id: artwork
+                            anchors.fill: parent
+                            fillMode: Image.PreserveAspectCrop
+                            source: "qrc:/qt/qml/picapiApp/resources/welcome-coast.jpg"
+                            asynchronous: true
+                            readonly property bool shouldPlay: root.animateArtwork && root.themeRef.motionEnabled
+                                 && photograph.visible && photograph.Window.window?.active
+                                 && viewport.contentY < photograph.contentTop + photograph.height
+                                 && viewport.contentY + viewport.height > photograph.contentTop
+
+                            onStatusChanged: {
+                                if (status === Image.Ready && root.visible && root.themeRef.motionEnabled)
+                                    reveal.start()
+                            }
+
+                            OpacityAnimator {
+                                id: reveal
+                                target: artwork
+                                from: 0
+                                to: 1
+                                duration: root.themeRef.transitionDuration
+                                easing.type: Easing.OutCubic
+                            }
+
+                            SequentialAnimation {
+                                running: artwork.shouldPlay
+                                loops: Animation.Infinite
+                                ScaleAnimator { target: artwork; from: 1; to: 1.07; duration: 9000; easing.type: Easing.InOutSine }
+                                ScaleAnimator { target: artwork; from: 1.07; to: 1; duration: 9000; easing.type: Easing.InOutSine }
+                                onRunningChanged: {
+                                    if (!running)
+                                        artwork.scale = 1
+                                }
+                            }
+                        }
+
+                        MediaCorners {
+                            anchors.fill: parent
+                            surround: root.themeRef.surface
+                            cornerRadius: root.themeRef.radiusLg
+                        }
+                    }
+
+                    ColumnLayout {
+                        id: intro
+                        Layout.row: root.compact && !root.prioritizeActions ? 1 : 0
+                        Layout.column: 0
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: root.compact ? 1 : hero.width * 0.42
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: root.prioritizeActions ? 8 : root.compact ? 11 : 17
+
+                        Label {
+                            readonly property int titleSize: root.prioritizeActions
+                                ? Math.round(Math.max(30, Math.min(42, intro.width * 0.145)))
+                                : Math.round(Math.max(34, Math.min(68, intro.width * 0.18)))
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: qsTr("Images\nin focus.")
+                            color: root.themeRef.textPrimary
+                            font.family: root.themeRef.fontDisplay
+                            font.weight: Font.DemiBold
+                            font.pixelSize: titleSize
+                            font.letterSpacing: -titleSize * 0.045
+                            lineHeight: 0.92
+                            wrapMode: Text.Wrap
+                            Accessible.role: Accessible.Heading
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 370
+                            Layout.minimumWidth: 0
+                            text: qsTr("Browse images from different sources, find them by tag, and save your favorites.")
+                            color: root.themeRef.textSecondary
+                            font.pixelSize: root.compact ? 14 : 16
+                            lineHeight: 1.14
+                            wrapMode: Text.Wrap
+                        }
+
+                        Flow {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 3
+                            spacing: 7
+
+                            AppButton {
+                                themeRef: root.themeRef
+                                text: qsTr("Explore Gallery")
+                                iconName: "layout-grid"
+                                primary: true
+                                onClicked: root.exploreClicked()
+                            }
+
+                            AppButton {
+                                themeRef: root.themeRef
+                                text: root.loadingImages ? qsTr("Loading...") : qsTr("Load Images")
+                                iconName: "refresh"
+                                enabled: !root.loadingImages
+                                onClicked: root.refreshRequested()
+                            }
+                        }
                     }
                 }
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 3
+                uniformCellWidths: true
+                columnSpacing: root.compact ? 6 : 10
+                Metric {
+                    title: qsTr("Images")
+                    value: root.imageCount
+                    symbol: "image"
+                    opensPage: true
+                    onActivated: root.exploreClicked()
+                }
+                Metric {
+                    title: qsTr("Favorites")
+                    value: root.favoriteCount
+                    symbol: "heart"
+                    opensPage: true
+                    onActivated: root.favoritesClicked()
+                }
+                Metric {
+                    title: qsTr("Tags")
+                    value: root.tagCount
+                    symbol: "tag"
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: sourceSection.implicitHeight + 2 * inset
+                readonly property int inset: root.width < 480 ? 12 : 20
+                radius: root.themeRef.radiusLg
+                color: root.themeRef.surface
+                border.color: root.themeRef.border
 
                 ColumnLayout {
-                    id: copy
-                    x: hero.inset
-                    y: root.stacked ? hero.artHeight : (parent.height - height) / 2
-                    width: root.stacked ? parent.width - 2 * x : Math.min(560, parent.width * 0.53 - x)
-                    height: implicitHeight
-                    spacing: root.shortPortrait ? 8 : root.narrow ? 12 : 16
-
-                    Label {
-                        readonly property int titlePixelSize: root.shortPortrait ? 34 : root.narrow ? 42 : root.stacked ? 54
-                                                               : Math.round(Math.min(88, copy.width * 0.155))
-                        Layout.fillWidth: true
-                        text: qsTr("Images\nin focus.")
-                        color: root.themeRef.textPrimary
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: -titlePixelSize * 0.04
-                        font.pixelSize: titlePixelSize
-                        lineHeight: 0.92
-                        wrapMode: Text.Wrap
-                    }
-
-                    Label {
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: 380
-                        text: qsTr("Browse images from different sources, find them by tag, and save your favorites.")
-                        color: root.themeRef.textSecondary
-                        font.pixelSize: root.narrow ? 15 : 17
-                        lineHeight: 1.24
-                        wrapMode: Text.Wrap
-                    }
+                    id: sourceSection
+                    x: parent.inset
+                    y: parent.inset
+                    width: Math.max(0, parent.width - 2 * parent.inset)
+                    spacing: 12
 
                     GridLayout {
-                        id: actions
-                        readonly property bool vertical: copy.width < 350
-                        Layout.fillWidth: vertical
-                        Layout.topMargin: 5
-                        columns: vertical ? 1 : 2
-                        columnSpacing: 10
-                        rowSpacing: 8
-
-                        HeroButton {
-                            Layout.fillWidth: actions.vertical
-                            primary: true
-                            text: qsTr("Explore Gallery")
-                            iconName: "chevron-right"
-                            onClicked: root.exploreClicked()
-                        }
-
-                        HeroButton {
-                            Layout.fillWidth: actions.vertical
-                            text: qsTr("Load Images")
-                            iconName: "refresh"
-                            onClicked: root.refreshRequested()
-                        }
-                    }
-                }
-
-                HeroButton {
-                    anchors.top: parent.top
-                    anchors.right: parent.right
-                    anchors.margins: 12
-                    visible: artwork.visible
-                    iconOnly: true
-                    text: root.motionPaused ? qsTr("Play animation") : qsTr("Pause animation")
-                    iconName: root.motionPaused ? "play" : "pause"
-                    onClicked: root.motionPaused = !root.motionPaused
-                }
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: hero.radius
-                    color: "transparent"
-                    border.color: root.themeRef.border
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: root.narrow ? 8 : 14
-
-                Metric { number: root.imageCount; label: qsTr("Images"); iconName: "file-image" }
-                Metric { number: root.favoriteCount; label: qsTr("Favorites"); iconName: "star" }
-                Metric { number: root.tagCount; label: qsTr("Tags"); iconName: "tag" }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                visible: apiRepeater.count > 0
-                spacing: 10
-
-                RowLayout {
-                    Layout.fillWidth: true
-
-                    Label {
                         Layout.fillWidth: true
-                        text: qsTr("Image sources")
-                        color: root.themeRef.textPrimary
-                        font.pixelSize: root.narrow ? 16 : 19
-                        font.weight: Font.DemiBold
-                        wrapMode: Text.Wrap
-                    }
+                        columns: sourceSection.width < 410 ? 1 : 2
+                        columnSpacing: 14
+                        rowSpacing: 7
 
-                    Button {
-                        id: manageSources
-                        text: qsTr("Manage sources")
-                        implicitHeight: 44
-                        onClicked: root.sourcesClicked()
-
-                        contentItem: Label {
-                            text: manageSources.text
-                            color: root.themeRef.textSecondary
-                            font.pixelSize: 13
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-
-                        background: Rectangle {
-                            radius: 8
-                            color: manageSources.down || manageSources.hovered
-                                   ? root.themeRef.surfaceHover : "transparent"
-                            border.width: manageSources.visualFocus ? 2 : 0
-                            border.color: root.themeRef.textPrimary
-                        }
-                    }
-                }
-
-                Flow {
-                    id: sources
-                    Layout.fillWidth: true
-                    spacing: 8
-
-                    Repeater {
-                        id: apiRepeater
-                        model: root.sourcesModel
-
-                        delegate: Rectangle {
-                            id: sourceChip
-                            required property var model
-                            readonly property bool sourceEnabled: model.enabled
-                            width: Math.min(sources.width, sourceName.implicitWidth + 38)
-                            height: 34
-                            radius: 8
-                            color: root.themeRef.surface
-                            border.color: root.themeRef.border
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: sourceEnabled ? sourceName.text
-                                             : qsTr("%1 (disabled)").arg(sourceName.text)
-
-                            Rectangle {
-                                x: 12
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 6
-                                height: 6
-                                radius: 3
-                                color: sourceChip.sourceEnabled ? root.themeRef.success : "transparent"
-                                border.color: sourceChip.sourceEnabled ? root.themeRef.success : root.themeRef.textMuted
-                            }
-
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 3
                             Label {
-                                id: sourceName
-                                x: 24
-                                width: Math.max(0, parent.width - x - 12)
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: sourceChip.model.name
-                                color: sourceChip.sourceEnabled ? root.themeRef.textPrimary : root.themeRef.textSecondary
+                                Layout.fillWidth: true
+                                text: qsTr("Image sources")
+                                color: root.themeRef.textPrimary
+                                font.pixelSize: 21
+                                font.weight: Font.DemiBold
+                                wrapMode: Text.Wrap
+                                Accessible.role: Accessible.Heading
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("%1 of %2 active").arg(root.enabledSourceCount).arg(apiRepeater.count)
+                                color: root.themeRef.textSecondary
                                 font.pixelSize: 13
-                                elide: Text.ElideRight
+                            }
+                        }
+
+                        AppButton {
+                            themeRef: root.themeRef
+                            text: qsTr("Manage sources")
+                            iconName: "settings"
+                            quiet: true
+                            onClicked: root.sourcesClicked()
+                        }
+                    }
+
+                    UsageBar {
+                        Layout.fillWidth: true
+                        themeRef: root.themeRef
+                        to: Math.max(1, apiRepeater.count)
+                        value: root.enabledSourceCount
+                        Accessible.name: qsTr("Image sources")
+                    }
+
+                    Flow {
+                        id: sourceChips
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Repeater {
+                            id: apiRepeater
+                            model: root.sourcesModel
+
+                            AppButton {
+                                required property var model
+                                themeRef: root.themeRef
+                                width: Math.min(implicitWidth, sourceChips.width)
+                                implicitHeight: 35
+                                iconName: model.enabled ? "check" : "circle"
+                                text: model.name
+                                Accessible.name: model.enabled ? text : qsTr("%1 (disabled)").arg(text)
+                                selected: model.enabled
+                                onClicked: root.sourceClicked(model.id)
                             }
                         }
                     }
@@ -270,110 +295,67 @@ Item {
         }
     }
 
-    component HeroButton: Button {
-        id: action
-        property bool primary: false
-        property bool iconOnly: false
-        required property string iconName
-        readonly property color foreground: primary ? root.themeRef.textOnAccent : root.themeRef.textPrimary
-
-        implicitWidth: iconOnly ? 44 : contentItem.implicitWidth + 36
-        implicitHeight: iconOnly ? 44 : 50
-        opacity: enabled ? 1 : 0.62
-        padding: iconOnly ? 8 : 14
-        ToolTip.visible: iconOnly && (hovered || visualFocus)
-        ToolTip.text: text
-
-        contentItem: Item {
-            implicitWidth: buttonContent.implicitWidth
-            implicitHeight: buttonContent.implicitHeight
-
-            RowLayout {
-                id: buttonContent
-                anchors.centerIn: parent
-                width: Math.min(implicitWidth, parent.width)
-                spacing: 8
-
-                Label {
-                    visible: !action.iconOnly
-                    text: action.text
-                    color: action.foreground
-                    font.pixelSize: 14
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                    Layout.maximumWidth: Math.max(0, action.availableWidth - 26)
-                }
-
-                Components.Icon {
-                    source: "resources/icons/" + action.iconName + ".svg"
-                    color: action.foreground
-                    size: 16
-                }
-            }
-        }
-
-        background: Rectangle {
-            radius: 11
-            color: action.primary
-                   ? action.down ? root.themeRef.accentPressed : action.hovered ? root.themeRef.accentHover : root.themeRef.accent
-                   : action.down ? root.themeRef.surfaceActive : action.hovered ? root.themeRef.surfaceHover : root.themeRef.surface
-            border.width: action.visualFocus ? 2 : 1
-            border.color: action.visualFocus ? root.themeRef.borderFocus : action.primary ? "transparent" : root.themeRef.border
-        }
-    }
-
-    component Metric: Rectangle {
+    component Metric: Control {
         id: metric
-        required property int number
-        required property string label
-        required property string iconName
+
+        required property string title
+        required property int value
+        required property string symbol
+        property bool opensPage: false
+        signal activated()
 
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        Layout.preferredWidth: 1
-        implicitHeight: Math.max(root.narrow ? 100 : 104, metricContent.implicitHeight + 24)
-        color: root.themeRef.surface
-        border.color: root.themeRef.border
-        radius: 14
+        Layout.fillHeight: true
+        padding: root.width < 480 ? 8 : 14
+        implicitHeight: measurements.implicitHeight + 2 * padding
 
-        GridLayout {
-            id: metricContent
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.leftMargin: root.narrow ? 8 : 18
-            anchors.rightMargin: anchors.leftMargin
-            columns: root.narrow ? 1 : 2
-            columnSpacing: 12
-            rowSpacing: 3
+        background: Rectangle {
+            radius: root.themeRef.radiusLg
+            color: root.themeRef.surface
+            border.color: root.themeRef.border
+        }
 
-            Components.Icon {
-                size: root.narrow ? 15 : 20
+        contentItem: ColumnLayout {
+            id: measurements
+            spacing: 5
+            Icon {
+                size: 17
+                source: "resources/icons/" + metric.symbol + ".svg"
                 color: root.themeRef.accent
-                source: "resources/icons/" + metric.iconName + ".svg"
             }
-
-            ColumnLayout {
+            Label {
                 Layout.fillWidth: true
-                spacing: 1
-
-                Label {
-                    Layout.fillWidth: true
-                    text: Number(metric.number).toLocaleString(Qt.locale(), "f", 0)
-                    color: root.themeRef.textPrimary
-                    font.pixelSize: root.narrow ? 22 : 30
-                    font.weight: Font.DemiBold
-                    wrapMode: Text.WrapAnywhere
-                }
-
-                Label {
-                    Layout.fillWidth: true
-                    text: metric.label
-                    color: root.themeRef.textSecondary
-                    font.pixelSize: root.width < 350 ? 11 : root.narrow ? 12 : 14
-                    wrapMode: Text.Wrap
-                }
+                Layout.minimumWidth: 0
+                text: Number(metric.value).toLocaleString(Qt.locale(), "f", 0)
+                color: root.themeRef.textPrimary
+                font.family: root.themeRef.fontMono
+                font.pixelSize: root.width < 480 ? 20 : 26
+                elide: Text.ElideRight
             }
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: metric.title
+                color: root.themeRef.textSecondary
+                font.pixelSize: root.width < 480 ? 12 : 13
+                elide: Text.ElideRight
+            }
+        }
+
+        Button {
+            anchors.fill: parent
+            visible: metric.opensPage
+            text: qsTr("Open %1").arg(metric.title)
+            display: AbstractButton.IconOnly
+            contentItem: Item {}
+            background: Rectangle {
+                radius: root.themeRef.radiusLg
+                color: parent.down ? root.themeRef.accentMuted : "transparent"
+                border.width: parent.hovered || parent.visualFocus ? 1 : 0
+                border.color: root.themeRef.accent
+            }
+            onClicked: metric.activated()
         }
     }
 }

@@ -20,10 +20,12 @@ Item {
     property double lastScan: 0
     property var pendingTags: []
     property var bulkTags: []
-    property int confirmationAction: -1
+    enum Confirmation { ClearSaved, ClearTemporary, RemoveSource, ClearAll }
+    property int confirmationAction: SettingsPage.ClearSaved
 
     readonly property bool wide: width >= 900
-    readonly property int gutter: width < 520 ? 16 : 28
+    readonly property bool short: height < 410
+    readonly property int gutter: themeRef.pagePadding(width)
     readonly property var sections: [
         { id: "general", name: qsTr("General"), icon: "sliders" },
         { id: "sources", name: qsTr("Sources"), icon: "layers" },
@@ -126,19 +128,17 @@ Item {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.topMargin: root.gutter
-        anchors.bottomMargin: root.gutter
+        anchors.topMargin: root.short ? 10 : root.gutter
+        anchors.bottomMargin: root.short ? 6 : root.gutter
         width: Math.min(1136, parent.width - 2 * root.gutter)
-        spacing: root.wide ? 22 : 12
+        spacing: root.wide ? 22 : root.short ? 8 : 12
 
-        Controls.Label {
+        Components.SectionHeading {
             Layout.fillWidth: true
-            text: qsTr("Settings")
-            color: root.themeRef.textPrimary
-            font.family: root.themeRef.fontFamily
-            font.pixelSize: root.wide ? 32 : 26
-            font.weight: Font.DemiBold
-            Accessible.role: Accessible.Heading
+            themeRef: root.themeRef
+            title: qsTr("Settings")
+            compact: root.short
+            description: root.short ? "" : qsTr("Manage appearance, image sources, and local storage.")
         }
 
         GridLayout {
@@ -147,7 +147,7 @@ Item {
             Layout.fillHeight: true
             columns: root.wide ? 2 : 1
             columnSpacing: 24
-            rowSpacing: 14
+            rowSpacing: root.short ? 8 : 14
 
             Rectangle {
                 Layout.alignment: Qt.AlignTop
@@ -315,6 +315,32 @@ Item {
                                 }
                             }
                         }
+                    }
+                }
+
+                SettingRow {
+                    id: reduceMotion
+                    title: qsTr("Reduce motion")
+                    subtitle: root.themeRef.systemReducedMotion ? qsTr("Reduced motion is enabled in your system settings.")
+                              : qsTr("Limit interface animation and automatic GIF playback.")
+                    alignCompactRight: true
+                    control: SwitchControl {
+                        text: reduceMotion.title
+                        checked: settingsManager.reducedMotion
+                        onToggled: settingsManager.reducedMotion = checked
+                    }
+                }
+
+                SettingRow {
+                    id: animateHome
+                    title: qsTr("Animate home artwork")
+                    subtitle: qsTr("Slowly zoom the cover while Home is visible.")
+                    alignCompactRight: true
+                    control: SwitchControl {
+                        text: animateHome.title
+                        checked: settingsManager.animateHomeArtwork
+                        enabled: root.themeRef.motionEnabled
+                        onToggled: settingsManager.animateHomeArtwork = checked
                     }
                 }
 
@@ -648,7 +674,7 @@ Item {
                         iconName: "delete"
                         outlined: true
                         destructive: true
-                        onClicked: root.confirm(2)
+                        onClicked: root.confirm(SettingsPage.RemoveSource)
                     }
                 }
             }
@@ -659,45 +685,124 @@ Item {
         id: storagePage
 
         ColumnLayout {
+            id: storage
             spacing: 18
+            property var overview: ({})
+            property bool reading: false
+            property bool pending: false
+
+            function scheduleRead() {
+                if (!visible)
+                    return
+                if (reading)
+                    pending = true
+                else
+                    refreshTimer.restart()
+            }
+
+            Component.onCompleted: scheduleRead()
+            onVisibleChanged: scheduleRead()
+            Timer {
+                id: refreshTimer
+                interval: 120
+                onTriggered: {
+                    if (storage.visible) {
+                        storage.reading = true
+                        cacheManager.requestCacheOverview()
+                    }
+                }
+            }
+
+            Connections {
+                target: cacheManager
+                function onDiskCacheSizeChanged() { storage.scheduleRead() }
+                function onTemporaryCacheSizeChanged() { storage.scheduleRead() }
+                function onCacheOverviewReady(result) {
+                    storage.overview = result
+                    storage.reading = false
+                    if (storage.pending) {
+                        storage.pending = false
+                        storage.scheduleRead()
+                    }
+                }
+            }
 
             SettingsGroup {
                 title: qsTr("Cache")
 
                 SettingRow {
                     title: qsTr("Saved images")
-                    subtitle: qsTr("%1 images · %2 MB").arg(imageManager.cachedCount)
-                        .arg(Number(cacheManager.diskCacheSizeMB).toLocaleString(Qt.locale(), "f", 2))
+                    subtitle: root.cacheSummary(storage.overview.savedCount, storage.overview.savedMiB)
                     control: ActionButton {
-                        text: qsTr("Clear")
+                        text: qsTr("Clear saved images")
                         iconName: "delete"
                         outlined: true
                         destructive: true
-                        enabled: !progressManager.isActive
-                        onClicked: root.confirm(0)
+                        enabled: !progressManager.isActive && storage.overview.savedCount > 0
+                        onClicked: root.confirm(SettingsPage.ClearSaved)
                     }
+                }
+
+                Components.UsageBar {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: 12
+                    visible: storage.overview.savedLimitMiB !== undefined
+                    themeRef: root.themeRef
+                    to: Math.max(1, storage.overview.savedLimitMiB ?? 1)
+                    value: storage.overview.savedMiB ?? 0
+                    Accessible.name: qsTr("Saved cache usage")
                 }
 
                 SettingRow {
                     title: qsTr("Gallery cache")
-                    subtitle: qsTr("%1 images · %2 MB").arg(cacheManager.temporaryCacheCount)
-                        .arg(Number(cacheManager.temporaryCacheSizeMB).toLocaleString(Qt.locale(), "f", 2))
+                    subtitle: root.cacheSummary(storage.overview.temporaryCount, storage.overview.temporaryMiB)
                     control: ActionButton {
-                        text: qsTr("Clear")
+                        text: qsTr("Clear gallery cache")
                         iconName: "delete"
                         outlined: true
                         destructive: true
-                        enabled: !progressManager.isActive
-                        onClicked: root.confirm(1)
+                        enabled: !progressManager.isActive && storage.overview.temporaryCount > 0
+                        onClicked: root.confirm(SettingsPage.ClearTemporary)
                     }
+                }
+
+                Components.UsageBar {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: 12
+                    visible: storage.overview.temporaryLimitMiB !== undefined
+                    themeRef: root.themeRef
+                    to: Math.max(1, storage.overview.temporaryLimitMiB ?? 1)
+                    value: storage.overview.temporaryMiB ?? 0
+                    Accessible.name: qsTr("Gallery cache usage")
                 }
 
                 SettingRow {
                     title: qsTr("Total loaded")
-                    subtitle: String(imageManager.totalCount)
+                    subtitle: Number(imageModel.catalogueCount).toLocaleString(Qt.locale(), "f", 0)
+                }
+
+                SettingRow {
+                    title: qsTr("Clear all caches")
+                    subtitle: qsTr("Delete saved copies and temporary previews.")
+                    control: ActionButton {
+                        text: qsTr("Clear all")
+                        iconName: "delete"
+                        outlined: true
+                        destructive: true
+                        enabled: !progressManager.isActive && (storage.overview.savedCount > 0
+                                                              || storage.overview.temporaryCount > 0)
+                        onClicked: root.confirm(SettingsPage.ClearAll)
+                    }
                 }
             }
         }
+    }
+
+    function cacheSummary(count: var, capacity: var): string {
+        if (count === undefined)
+            return qsTr("Reading cache…")
+        return qsTr("Images: %1 · %2 MB").arg(Number(count).toLocaleString(Qt.locale(), "f", 0))
+                                       .arg(Number(capacity).toLocaleString(Qt.locale(), "f", 2))
     }
 
     property bool allowNsfw: false
@@ -707,66 +812,29 @@ Item {
         confirmation.open()
     }
 
-    Controls.Dialog {
+    Components.ConfirmDialog {
         id: confirmation
-        parent: root
-        anchors.centerIn: parent
-        width: Math.min(408, root.width - 24)
-        padding: 16
-        modal: true
-        title: root.confirmationAction === 2 ? qsTr("Remove source") : qsTr("Clear cache")
-
-        background: Rectangle {
-            radius: root.themeRef.radiusLg
-            color: root.themeRef.surface
-            border.color: root.themeRef.border
-        }
-
-        header: Controls.Label {
-            text: confirmation.title
-            padding: 16
-            wrapMode: Text.Wrap
-            font.pixelSize: 18
-            font.weight: Font.DemiBold
-            color: root.themeRef.textPrimary
-        }
-
-        contentItem: Controls.Label {
-            text: root.confirmationAction === 2 ? qsTr("Remove %1 from your image sources?").arg(root.provider.name ?? "")
-                  : root.confirmationAction === 0 ? qsTr("Delete local copies of cached images?")
-                  : qsTr("Delete temporary previews from the gallery cache?")
-            width: confirmation.availableWidth
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            color: root.themeRef.textSecondary
-        }
-
-        footer: RowLayout {
-            spacing: 8
-            Item { Layout.fillWidth: true }
-            ActionButton {
-                text: qsTr("Cancel")
-                outlined: true
-                onClicked: confirmation.reject()
-            }
-            ActionButton {
-                Layout.rightMargin: 16
-                Layout.bottomMargin: 12
-                text: root.confirmationAction === 2 ? qsTr("Remove") : qsTr("Clear")
-                destructive: true
-                outlined: true
-                onClicked: confirmation.accept()
-            }
-        }
+        themeRef: root.themeRef
+        title: root.confirmationAction === SettingsPage.RemoveSource ? qsTr("Remove source") : qsTr("Clear cache")
+        message: root.confirmationAction === SettingsPage.RemoveSource
+                     ? qsTr("Remove %1 from your image sources?").arg(root.provider.name ?? "")
+                 : root.confirmationAction === SettingsPage.ClearSaved ? qsTr("Delete local copies of cached images?")
+                 : root.confirmationAction === SettingsPage.ClearTemporary ? qsTr("Delete temporary previews from the gallery cache?")
+                 : qsTr("Delete all locally saved images and gallery previews?")
+        cancelText: qsTr("Cancel")
+        confirmText: root.confirmationAction === SettingsPage.RemoveSource ? qsTr("Remove") : qsTr("Clear")
 
         onAccepted: {
-            if (root.confirmationAction === 0) {
+            if (root.confirmationAction === SettingsPage.ClearSaved) {
                 root.track("Database cache clear requested")
-                imageManager.clearCache()
-            } else if (root.confirmationAction === 1) {
+                cacheManager.clearDiskCacheAsync()
+            } else if (root.confirmationAction === SettingsPage.ClearTemporary) {
                 root.track("Temporary cache clear requested")
                 imageManager.clearTemporaryCache()
-            } else {
+            } else if (root.confirmationAction === SettingsPage.ClearAll) {
+                root.track("All cache cleanup requested")
+                imageManager.clearCache()
+            } else if (root.confirmationAction === SettingsPage.RemoveSource) {
                 for (let index = 0; index < apiModel.count; ++index) {
                     if (apiModel.getApi(index).id === root.sourceId) {
                         root.track("API removed", { apiId: root.sourceId })
@@ -905,100 +973,15 @@ Item {
         }
     }
 
-    component ActionButton: Controls.Button {
-        id: button
-        property string iconName: ""
-        property bool selected: false
-        property bool primary: false
+    component ActionButton: Components.AppButton {
+        themeRef: root.themeRef
         property bool outlined: false
-        property bool destructive: false
-        property bool alignLeft: false
-
-        readonly property color foreground: primary ? root.themeRef.textOnAccent
-            : destructive ? root.themeRef.error
-            : selected ? root.themeRef.accent : root.themeRef.textPrimary
-
-        hoverEnabled: true
-        implicitHeight: 36
-        leftPadding: 10
-        rightPadding: 10
-
-        contentItem: Item {
-            implicitWidth: buttonRow.implicitWidth
-            implicitHeight: buttonRow.implicitHeight
-            opacity: button.enabled ? 1 : 0.55
-
-            RowLayout {
-                id: buttonRow
-                anchors.verticalCenter: parent.verticalCenter
-                x: button.alignLeft ? 0 : (parent.width - width) / 2
-                width: Math.min(implicitWidth, parent.width)
-                spacing: 7
-
-                Components.Icon {
-                    visible: !!button.iconName
-                    source: button.iconName ? "resources/icons/" + button.iconName + ".svg" : ""
-                    color: button.foreground
-                    size: 16
-                }
-
-                Controls.Label {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    visible: !!button.text
-                    text: button.text
-                    textFormat: Text.PlainText
-                    color: button.foreground
-                    font.pixelSize: 13
-                    font.weight: button.selected || button.primary ? Font.DemiBold : Font.Medium
-                    elide: Text.ElideRight
-                }
-            }
-        }
-
-        background: Rectangle {
-            radius: root.themeRef.radiusSm
-            color: button.primary ? (button.down ? root.themeRef.accentPressed
-                                    : button.hovered ? root.themeRef.accentHover : root.themeRef.accent)
-                 : button.down ? root.themeRef.surfaceActive
-                 : button.selected ? root.themeRef.accentMuted
-                 : button.hovered && button.destructive ? root.themeRef.errorMuted
-                 : button.hovered ? root.themeRef.surfaceHover : "transparent"
-            border.width: button.visualFocus ? 2 : button.outlined ? 1 : 0
-            border.color: button.visualFocus ? root.themeRef.borderFocus
-                        : button.selected ? root.themeRef.accent : root.themeRef.border
-        }
+        quiet: !outlined
+        implicitHeight: 38
     }
 
-    component SwitchControl: Controls.Switch {
-        id: toggle
-        hoverEnabled: true
-        implicitWidth: 48
-        implicitHeight: 36
-        padding: 0
-        contentItem: Item {}
-
-        indicator: Rectangle {
-            x: 2
-            y: (toggle.height - height) / 2
-            implicitWidth: 42
-            implicitHeight: 24
-            radius: height / 2
-            color: toggle.checked ? root.themeRef.accent
-                                  : toggle.down || toggle.hovered ? root.themeRef.surfaceActive : root.themeRef.backgroundSecondary
-            border.width: toggle.visualFocus ? 2 : 1
-            border.color: toggle.visualFocus ? root.themeRef.borderFocus
-                        : toggle.checked ? root.themeRef.accent : root.themeRef.textMuted
-
-            Rectangle {
-                x: toggle.checked ? parent.width - width - 4 : 4
-                anchors.verticalCenter: parent.verticalCenter
-                width: 16
-                height: 16
-                radius: height / 2
-                color: toggle.checked ? root.themeRef.textOnAccent : root.themeRef.textSecondary
-            }
-        }
+    component SwitchControl: Components.ToggleSwitch {
+        themeRef: root.themeRef
     }
 
     component ChoiceBox: Controls.ComboBox {
@@ -1039,7 +1022,7 @@ Item {
         }
 
         background: Rectangle {
-            radius: root.themeRef.radiusSm
+            radius: root.themeRef.radiusMd
             color: choice.down ? root.themeRef.surfaceActive
                  : choice.hovered ? root.themeRef.surfaceHover : root.themeRef.background
             border.width: choice.visualFocus ? 2 : 1
@@ -1078,7 +1061,7 @@ Item {
                 onClicked: row.openRequested()
 
                 background: Rectangle {
-                    radius: root.themeRef.radiusSm
+                    radius: root.themeRef.radiusMd
                     color: openButton.down ? root.themeRef.surfaceActive
                          : openButton.hovered ? root.themeRef.surfaceHover : "transparent"
                     border.width: openButton.visualFocus ? 2 : 0

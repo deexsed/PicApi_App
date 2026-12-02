@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2 Network Concurrent Sql ShaderTools)
+find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2 Network Concurrent Sql)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -92,11 +92,6 @@ qt_add_executable(picapiApp
     ${HEADERS}
 )
 
-qt_add_shaders(picapiApp home_shaders
-    PREFIX "/"
-    FILES shaders/welcome.frag
-)
-
 qt_add_qml_module(picapiApp
     URI picapiApp
     VERSION 1.0
@@ -112,18 +107,21 @@ qt_add_qml_module(picapiApp
         qml/components/ImageGrid.qml
         qml/components/ApiEditor.qml
         qml/components/NavigationBar.qml
+        qml/components/AppButton.qml
+        qml/components/SectionHeading.qml
+        qml/components/ViewerInspector.qml
+        qml/components/UsageBar.qml
+        qml/components/ConfirmDialog.qml
+        qml/components/ToggleSwitch.qml
+        qml/components/MediaCorners.qml
         qml/components/LoadingIndicator.qml
-        qml/components/SearchBar.qml
         qml/components/Icon.qml
         qml/components/ProgressIndicator.qml
-        qml/components/ImageLoadingOverlay.qml
         qml/components/NotificationToast.qml
         qml/styles/Theme.qml
-        qml/styles/ThemeColors.qml
-        qml/styles/themes/DarkTheme.qml
-        qml/styles/themes/LightTheme.qml
     RESOURCES
         resources/picapi-icon.png
+        resources/welcome-coast.jpg
         resources/icons/home.svg
         resources/icons/settings.svg
         resources/icons/search.svg

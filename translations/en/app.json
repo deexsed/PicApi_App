@@ -1,8 +1,11 @@
 {
   "contexts": {
     "Main": {
-      "Loading images...": "Loading images...",
-      "Please wait": "Please wait"
+      "Close window": "Close window",
+      "Loading images…": "Loading images…",
+      "Maximize": "Maximize",
+      "Minimize": "Minimize",
+      "Restore window": "Restore window"
     },
     "NavigationBar": {
       "Home": "Home",
@@ -20,14 +23,17 @@
       "Image sources": "Image sources",
       "Manage sources": "Manage sources",
       "%1 (disabled)": "%1 (disabled)",
-      "Play animation": "Play animation",
-      "Pause animation": "Pause animation",
       "Images": "Images",
       "Favorites": "Favorites",
       "Tags": "Tags",
       "Explore Gallery": "Explore Gallery",
       "Loading...": "Loading...",
-      "Load Images": "Load Images"
+      "Load Images": "Load Images",
+      "%1 of %2 active": "%1 of %2 active",
+      "Open %1": "Open %1"
+    },
+    "NotificationToast": {
+      "Dismiss notification": "Dismiss notification"
     }
   }
 }
