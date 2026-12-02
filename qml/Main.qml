@@ -185,6 +185,7 @@ ApplicationWindow {
 
     header: Rectangle {
         id: titleBar
+        clip: true
         visible: !root.viewerFullscreen && (root.customFrame || apiManager.isLoading || progressManager.isActive)
         implicitHeight: root.customFrame ? 42 : visible ? 32 : 0
         color: theme.navigationSurface
@@ -280,17 +281,18 @@ ApplicationWindow {
             color: theme.border
         }
 
-        ProgressBar {
+        UsageBar {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 2
+            themeRef: theme
+            cornerRadius: 0
             visible: progressManager.isActive || apiManager.isLoading
-            from: 0
             to: 100
             value: progressManager.isActive ? progressManager.progress : 0
-            indeterminate: apiManager.isLoading && !progressManager.isActive && theme.motionEnabled
-            Accessible.name: qsTr("Loading images…")
+            indeterminate: apiManager.isLoading && !progressManager.isActive
+            Accessible.name: progressManager.isActive ? progressManager.currentOperation : qsTr("Loading images…")
         }
     }
 

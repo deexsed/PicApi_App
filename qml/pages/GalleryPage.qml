@@ -546,26 +546,12 @@ Item {
             }
         }
 
-        ProgressBar {
-            id: downloadProgress
+        UsageBar {
             Layout.fillWidth: true
+            implicitHeight: 3
+            themeRef: root.themeRef
             visible: imageManager.isDownloading
             value: imageManager.downloadProgress
-
-            background: Rectangle {
-                implicitHeight: 3
-                radius: 2
-                color: root.themeRef.surfaceActive
-            }
-
-            contentItem: Item {
-                Rectangle {
-                    width: downloadProgress.visualPosition * parent.width
-                    height: parent.height
-                    radius: 2
-                    color: root.themeRef.accent
-                }
-            }
         }
     }
 
