@@ -1,6 +1,6 @@
 {
   "contexts": {
-    "HistoryPage": {
+    "CollectionPage": {
       "History": "History",
       "Your recently viewed images": "Your recently viewed images",
       "images": "images",
@@ -17,7 +17,17 @@
       "Favorites": "Favorites",
       "Hidden by content settings": "Hidden by content settings",
       "Remove all images from your viewing history?": "Remove all images from your viewing history?",
-      "Viewed images: %1": "Viewed images: %1"
+      "Viewed images: %1": "Viewed images: %1",
+      "Images you marked as favorites": "Images you marked as favorites",
+      "No favorites yet": "No favorites yet",
+      "Mark an image with a heart to find it here.": "Mark an image with a heart to find it here.",
+      "Search by source or tag": "Search by source or tag",
+      "Clear search": "Clear search",
+      "Images: %1": "Images: %1",
+      "Image unavailable": "Image unavailable",
+      "Remove from favorites": "Remove from favorites",
+      "Remove from history": "Remove from history",
+      "No matching images": "No matching images"
     }
   }
 }

@@ -1,6 +1,6 @@
 {
   "contexts": {
-    "HistoryPage": {
+    "CollectionPage": {
       "History": "История",
       "Your recently viewed images": "Недавно просмотренные изображения",
       "images": "изображений",
@@ -17,7 +17,17 @@
       "Favorites": "Избранное",
       "Hidden by content settings": "Скрыто настройками контента",
       "Remove all images from your viewing history?": "Удалить все записи о просмотренных изображениях?",
-      "Viewed images: %1": "Просмотрено изображений: %1"
+      "Viewed images: %1": "Просмотрено изображений: %1",
+      "Images you marked as favorites": "Отмеченные вами изображения",
+      "No favorites yet": "В избранном пока пусто",
+      "Mark an image with a heart to find it here.": "Нажмите на сердечко у изображения, чтобы добавить его сюда.",
+      "Search by source or tag": "Поиск по источнику или тегу",
+      "Clear search": "Очистить поиск",
+      "Images: %1": "Изображений: %1",
+      "Image unavailable": "Изображение недоступно",
+      "Remove from favorites": "Удалить из избранного",
+      "Remove from history": "Удалить из истории",
+      "No matching images": "Подходящих изображений нет"
     }
   }
 }

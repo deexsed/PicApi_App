@@ -370,7 +370,7 @@ Item {
                         Accessible.name: qsTr("Image size")
                         model: [
                             { value: "small", label: qsTr("Small") },
-                            { value: "medium", label: qsTr("Medium") },
+                            { value: "normal", label: qsTr("Medium") },
                             { value: "large", label: qsTr("Large") }
                         ]
                         settingValue: settingsManager.imageSize

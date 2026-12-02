@@ -1,6 +1,8 @@
 {
   "contexts": {
     "ViewerPage": {
+      "Full screen": "Full screen",
+      "Exit full screen": "Exit full screen",
       "Unknown source": "Unknown source",
       "Unknown": "Unknown",
       "%1 × %2 px": "%1 × %2 px",

@@ -17,9 +17,13 @@ GridView {
     readonly property int rowGap: width < 520 ? 12 : 16
     readonly property int captionHeight: 47
     readonly property int scrollbarSpace: 10
-    readonly property bool nearEnd: height > 0
-        && contentHeight - (contentY - originY + height) <= Math.max(height * 0.65, cellHeight)
+    readonly property real prefetchDistance: Math.max(height * 2, cellHeight * 4,
+        Math.min(height * 6, Math.max(0, verticalVelocity, middleScroll.velocity) * 1.25))
+    readonly property bool needsMoreImages: height > 0
+        && contentHeight - (viewportOffset + height) <= prefetchDistance
+    readonly property int prefetchImagesPerSource: Math.max(4, Math.min(16, columns * 2))
     property int columns: 1
+    property bool keyboardSelection: false
     property bool previewsLoading: false
     readonly property real viewportOffset: Math.max(0, contentY - originY)
     readonly property int firstVisibleIndex: Math.floor(viewportOffset / Math.max(1, cellHeight)) * columns
@@ -65,6 +69,8 @@ GridView {
     function resetPosition() {
         middleScroll.engaged = false
         cancelFlick()
+        currentIndex = -1
+        keyboardSelection = false
         positionViewAtBeginning()
     }
 
@@ -108,17 +114,38 @@ GridView {
     boundsBehavior: Flickable.StopAtBounds
     keyNavigationEnabled: false
     currentIndex: -1
+    activeFocusOnTab: true
     focus: true
 
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Escape && middleScroll.engaged) {
             middleScroll.engaged = false
             event.accepted = true
-        } else if (event.key === Qt.Key_Home) {
-            resetPosition()
+        } else if (count > 0 && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(event.key)) {
+            const step = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1
+                       : event.key === Qt.Key_Up ? -columns : columns
+            currentIndex = currentIndex < 0 ? Math.min(firstVisibleIndex, count - 1)
+                : Math.max(0, Math.min(count - 1, currentIndex + step))
+            keyboardSelection = true
+            positionViewAtIndex(currentIndex, GridView.Contain)
+            event.accepted = true
+        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && currentIndex >= 0) {
+            const image = model.getImageMetadata(currentIndex)
+            if (image.id)
+                imageClicked(image.id, currentIndex)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Home && count > 0) {
+            middleScroll.engaged = false
+            currentIndex = 0
+            keyboardSelection = true
+            positionViewAtBeginning()
             event.accepted = true
         } else if (event.key === Qt.Key_End) {
             middleScroll.engaged = false
+            if (count > 0) {
+                currentIndex = count - 1
+                keyboardSelection = true
+            }
             positionViewAtEnd()
             event.accepted = true
         }
@@ -278,8 +305,24 @@ GridView {
             autoplay: grid.autoplay
             scrolling: grid.moving || middleScroll.scrolling
             enabled: tile.onScreen
-            onClicked: grid.imageClicked(tile.imageId, tile.index)
-            onFavoriteClicked: favoriteManager.toggleFavorite(tile.imageId)
+            onClicked: {
+                grid.currentIndex = tile.index
+                grid.keyboardSelection = false
+                grid.imageClicked(tile.imageId, tile.index)
+            }
+            onFavoriteClicked: {
+                imageModel.restoreForViewer(tile.index)
+                favoriteManager.toggleFavorite(tile.imageId)
+            }
+        }
+
+        Rectangle {
+            anchors.fill: card
+            visible: grid.activeFocus && grid.keyboardSelection && grid.currentIndex === tile.index
+            color: "transparent"
+            radius: grid.themeRef.radiusLg
+            border.width: 2
+            border.color: grid.themeRef.borderFocus
         }
     }
 }

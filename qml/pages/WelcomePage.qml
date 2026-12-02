@@ -26,7 +26,7 @@ Item {
 
     readonly property int gutter: themeRef.pagePadding(width)
     readonly property bool compact: width < 770
-    readonly property bool prioritizeActions: compact && height < 480
+    readonly property bool prioritizeActions: compact && height < 640
 
     Flickable {
         id: viewport

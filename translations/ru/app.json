@@ -1,6 +1,8 @@
 {
   "contexts": {
     "Main": {
+      "Image saved": "Изображение сохранено",
+      "Unable to save image": "Не удалось сохранить изображение",
       "Close window": "Закрыть окно",
       "Loading images…": "Загрузка изображений…",
       "Maximize": "Развернуть окно",
@@ -15,7 +17,8 @@
       "Light Mode": "Светлая тема",
       "Dark Mode": "Тёмная тема",
       "Collapse sidebar": "Свернуть панель",
-      "Expand sidebar": "Развернуть панель"
+      "Expand sidebar": "Развернуть панель",
+      "Favorites": "Избранное"
     },
     "WelcomePage": {
       "Images\nin focus.": "Изображения\nв фокусе.",

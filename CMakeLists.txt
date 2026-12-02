@@ -101,7 +101,7 @@ qt_add_qml_module(picapiApp
         qml/pages/GalleryPage.qml
         qml/pages/SettingsPage.qml
         qml/pages/ViewerPage.qml
-        qml/pages/HistoryPage.qml
+        qml/pages/CollectionPage.qml
         qml/components/ImageCard.qml
         qml/components/MediaSource.qml
         qml/components/ImageGrid.qml

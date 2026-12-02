@@ -1,6 +1,8 @@
 {
   "contexts": {
     "ViewerPage": {
+      "Full screen": "Полноэкранный режим",
+      "Exit full screen": "Выйти из полноэкранного режима",
       "Unknown source": "Неизвестный источник",
       "Unknown": "Неизвестно",
       "%1 × %2 px": "%1 × %2 пикс.",

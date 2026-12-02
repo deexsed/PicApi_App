@@ -1,6 +1,8 @@
 {
   "contexts": {
     "Main": {
+      "Image saved": "Image saved",
+      "Unable to save image": "Unable to save image",
       "Close window": "Close window",
       "Loading images…": "Loading images…",
       "Maximize": "Maximize",
@@ -15,7 +17,8 @@
       "Light Mode": "Light Mode",
       "Dark Mode": "Dark Mode",
       "Collapse sidebar": "Collapse sidebar",
-      "Expand sidebar": "Expand sidebar"
+      "Expand sidebar": "Expand sidebar",
+      "Favorites": "Favorites"
     },
     "WelcomePage": {
       "Images\nin focus.": "Images\nin focus.",

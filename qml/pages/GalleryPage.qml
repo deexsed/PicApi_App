@@ -10,7 +10,6 @@ Item {
 
     required property Theme themeRef
     signal imageClicked(string imageId, int index)
-    signal loadMoreRequested(bool nsfw)
     signal clearRequested()
     signal settingsRequested()
 
@@ -25,39 +24,39 @@ Item {
     readonly property bool canLoad: imageModel.filterApi === ""
         ? enabledSources.length > 0 : enabledSources.indexOf(imageModel.filterApi) !== -1
     property var enabledSources: settingsManager.getEnabledProviderIds()
-    readonly property var sources: {
+    readonly property var sourceOptions: {
         const options = [{ apiId: "", name: qsTr("All sources") }]
-        const titles = Object.create(null)
         const count = apiModel.count
         for (let index = 0; index < count; ++index) {
             const source = apiModel.getApi(index)
             options.push({ apiId: source.id, name: source.name })
-            titles[source.id] = source.name
         }
-        return { options, titles }
+        return options
     }
     readonly property bool stalled: !loading && (pausedAfterClear || requestedCount === imageModel.count)
-    readonly property string statusText: favoritesOnly ? "" : loading ? qsTr("Loading images…")
+    readonly property string statusText: favoritesOnly ? ""
         : !canLoad ? (imageModel.filterApi === "" ? qsTr("Enable an image source in Settings")
                                                     : qsTr("The selected source is disabled"))
         : stalled && !pausedAfterClear ? qsTr("No new images in the last request")
         : ""
 
     function requestNext(manual) {
-        if (!visible || favoritesOnly || loading || !canLoad
-                || (!manual && (stalled || !grid.nearEnd)))
+        if (!visible || favoritesOnly || !canLoad
+                || (!manual && (pausedAfterClear || stalled || !grid.needsMoreImages)))
             return
         pausedAfterClear = false
-        requestedCount = imageModel.count
-        loadMoreRequested(searchNsfw)
+        const enqueued = apiManager.replenishGallery(grid.prefetchImagesPerSource, searchNsfw,
+                                                     imageModel.filterApi, imageModel.filterTags, imageModel.matchAllTags)
+        if (enqueued || !loading)
+            requestedCount = imageModel.count
+        if (enqueued) {
+            userActionTracker?.recordUserAction("More images loaded",
+                { nsfwEnabled: searchNsfw, currentCount: imageModel.count, type: "ImageLoadMore" })
+        }
     }
 
     function fillViewport() {
         requestNext(false)
-    }
-
-    function showFavorites() {
-        imageModel.favoritesOnly = true
     }
 
     onLoadingChanged: if (!loading) Qt.callLater(fillViewport)
@@ -424,10 +423,10 @@ Item {
                 themeRef: root.themeRef
                 model: imageModel
                 density: settingsManager.imageSize
-                sourceTitles: root.sources.titles
+                sourceTitles: apiModel.sourceNames
                 showNsfw: root.searchNsfw && root.showNsfwImages
                 autoplay: settingsManager.autoplayGif
-                onNearEndChanged: if (nearEnd) Qt.callLater(root.fillViewport)
+                onNeedsMoreImagesChanged: if (needsMoreImages) Qt.callLater(root.fillViewport)
                 onCountChanged: Qt.callLater(root.fillViewport)
                 onImageClicked: (imageId, index) => root.imageClicked(imageId, index)
             }
@@ -694,7 +693,7 @@ Item {
                     id: sources
                     Layout.fillWidth: true
                     Accessible.name: qsTr("Source")
-                    model: root.sources.options
+                    model: root.sourceOptions
                     textRole: "name"
                     valueRole: "apiId"
                     currentIndex: model.findIndex(option => option.apiId === imageModel.filterApi)

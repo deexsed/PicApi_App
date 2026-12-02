@@ -10,7 +10,7 @@ import "styles"
 ApplicationWindow {
     id: root
 
-    enum Route { Home, Gallery, Settings, Viewer, History }
+    enum Route { Home, Gallery, Settings, Viewer, History, Favorites }
 
     width: theme.windowWidth
     height: theme.windowHeight
@@ -45,8 +45,30 @@ ApplicationWindow {
     property int currentPage: Main.Home
     property int previousPage: Main.Gallery
     property string selectedImageId: ""
+    property var viewerCollectionIds: null
+
+    readonly property bool viewerFullscreen: visibility === Window.FullScreen
+    property bool restoreMaximized: false
 
     Theme { id: theme }
+
+    function toggleViewerFullscreen() {
+        if (viewerFullscreen) {
+            if (restoreMaximized)
+                showMaximized()
+            else
+                showNormal()
+        } else if (currentPage === Main.Viewer) {
+            restoreMaximized = maximized
+            showFullScreen()
+        }
+    }
+
+    Shortcut {
+        sequence: "F11"
+        enabled: root.currentPage === Main.Viewer
+        onActivated: root.toggleViewerFullscreen()
+    }
 
     WindowHelper {
         id: windowHelper
@@ -61,6 +83,16 @@ ApplicationWindow {
     }
     onClosing: windowHelper.disableAeroSnap()
 
+    Connections {
+        target: imageManager
+        function onImageSaved(imageId, path) {
+            notificationManager.showSuccess(qsTr("Image saved"), path)
+        }
+        function onExportFailed(imageId, error) {
+            notificationManager.showError(qsTr("Unable to save image"), error)
+        }
+    }
+
     function track(action: string, fields: var) {
         userActionTracker?.recordUserAction(action, fields)
     }
@@ -68,8 +100,10 @@ ApplicationWindow {
     function navigateTo(page: int) {
         if (page === currentPage)
             return
-        const names = ["Home", "Gallery", "Settings", "Viewer", "History"]
+        const names = ["Home", "Gallery", "Settings", "Viewer", "History", "Favorites"]
         track("Navigate to " + names[page], { page: names[page], type: "PageNavigation" })
+        if (viewerFullscreen && page !== Main.Viewer)
+            toggleViewerFullscreen()
         currentPage = page
     }
 
@@ -85,8 +119,14 @@ ApplicationWindow {
     function openViewer(imageId: string, index: int) {
         if (!imageId)
             return
+        if (currentPage !== Main.History && currentPage !== Main.Favorites)
+            viewerCollectionIds = null
         if (index >= 0)
             imageModel.restoreForViewer(index)
+        else if (currentPage === Main.Favorites)
+            favoriteManager.restoreImage(imageId)
+        else if (currentPage === Main.History)
+            historyManager.restoreImage(imageId)
         historyManager.addToHistory(imageId)
         const image = imageManager.getImageMetadata(imageId)
         track("Image view opened", {
@@ -96,6 +136,20 @@ ApplicationWindow {
         previousPage = currentPage
         selectedImageId = imageId
         currentPage = Main.Viewer
+    }
+
+    function openCollectionImage(imageId: string, navigationIds: var) {
+        viewerCollectionIds = navigationIds
+        openViewer(imageId, -1)
+    }
+
+    function changeCollectionImage(imageId: string) {
+        const collection = previousPage === Main.Favorites ? favoriteManager : historyManager
+        const entry = collection.getEntry(imageId)
+        if (!entry.url || (entry.isNsfw && !settingsManager.nsfwEnabled) || !collection.restoreImage(imageId))
+            return
+        selectedImageId = imageId
+        historyManager.addToHistory(imageId)
     }
 
     function changeViewerImage(index: int) {
@@ -128,7 +182,7 @@ ApplicationWindow {
 
     header: Rectangle {
         id: titleBar
-        visible: root.customFrame || apiManager.isLoading || progressManager.isActive
+        visible: !root.viewerFullscreen && (root.customFrame || apiManager.isLoading || progressManager.isActive)
         implicitHeight: root.customFrame ? 42 : visible ? 32 : 0
         color: theme.navigationSurface
 
@@ -243,6 +297,7 @@ ApplicationWindow {
         columnSpacing: 0
 
         NavigationBar {
+            visible: !root.viewerFullscreen
             Layout.row: root.compactNavigation ? 1 : 0
             Layout.column: 0
             Layout.fillWidth: root.compactNavigation
@@ -259,7 +314,7 @@ ApplicationWindow {
         Item {
             id: mainContent
             Layout.row: 0
-            Layout.column: root.compactNavigation ? 0 : 1
+            Layout.column: root.compactNavigation || root.viewerFullscreen ? 0 : 1
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumWidth: 0
@@ -287,16 +342,13 @@ ApplicationWindow {
                         settingsPage.selectSource(id)
                     }
                     onFavoritesClicked: {
-                        galleryPage.showFavorites()
-                        root.navigateTo(Main.Gallery)
+                        root.navigateTo(Main.Favorites)
                     }
                 }
 
                 GalleryPage {
-                    id: galleryPage
                     themeRef: theme
                     onImageClicked: (imageId, index) => root.openViewer(imageId, index)
-                    onLoadMoreRequested: nsfw => root.loadMoreImages(nsfw)
                     onClearRequested: {
                         apiManager.cancelImageRequests()
                         imageManager.clearAllImages()
@@ -311,15 +363,28 @@ ApplicationWindow {
 
                 ViewerPage {
                     themeRef: theme
+                    fullscreen: root.viewerFullscreen
+                    onFullscreenRequested: root.toggleViewerFullscreen()
                     imageId: root.selectedImageId
+                    collectionIds: root.viewerCollectionIds
+                    collectionManager: root.previousPage === Main.Favorites ? favoriteManager : historyManager
                     onCloseRequested: root.navigateTo(root.previousPage)
                     onNavigateImage: index => root.changeViewerImage(index)
+                    onNavigateCollectionImage: imageId => root.changeCollectionImage(imageId)
                     onLoadMoreRequested: nsfw => root.loadMoreImages(nsfw)
                 }
 
-                HistoryPage {
+                CollectionPage {
                     themeRef: theme
-                    onImageClicked: (imageId, index) => root.openViewer(imageId, index)
+                    favorites: false
+                    onImageClicked: (imageId, ids) => root.openCollectionImage(imageId, ids)
+                    onExploreClicked: root.navigateTo(Main.Gallery)
+                }
+
+                CollectionPage {
+                    themeRef: theme
+                    favorites: true
+                    onImageClicked: (imageId, ids) => root.openCollectionImage(imageId, ids)
                     onExploreClicked: root.navigateTo(Main.Gallery)
                 }
             }

@@ -20,6 +20,7 @@ Rectangle {
     readonly property var destinations: [
         { index: 0, label: qsTr("Home"), symbol: "home" },
         { index: 1, label: qsTr("Gallery"), symbol: "layout-grid" },
+        { index: 5, label: qsTr("Favorites"), symbol: "heart" },
         { index: 4, label: qsTr("History"), symbol: "clock" },
         { index: 2, label: qsTr("Settings"), symbol: "settings" }
     ]

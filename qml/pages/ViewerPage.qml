@@ -10,7 +10,10 @@ FocusScope {
     id: root
 
     required property Styles.Theme themeRef
+    property bool fullscreen: false
     property string imageId
+    property var collectionIds: null
+    property var collectionManager: null
     property int imageIndex: -1
     property var imageInfo: null
     property bool gifPlaying: settingsManager.autoplayGif && themeRef.motionEnabled
@@ -31,15 +34,29 @@ FocusScope {
     readonly property int inset: width >= 720 ? 24 : width >= 420 ? 14 : 8
     readonly property int controlSize: width < 420 ? 40 : 44
     readonly property string imageUrl: imageInfo?.url ?? ""
-    readonly property string sourceName: imageInfo?.sourceApi || qsTr("Unknown source")
+    readonly property string sourceName: {
+        const source = imageInfo?.sourceApi
+        return source ? apiModel.sourceNames[source] || source : qsTr("Unknown source")
+    }
     readonly property var tags: imageInfo?.tags?.length ? imageInfo.tags : imageInfo?.tag ? [imageInfo.tag] : []
     readonly property bool animated: media.ready ? media.animated : !!imageInfo?.isGif
     readonly property Image currentImage: animated ? animatedImage : stillImage
     readonly property bool imageReady: media.ready && currentImage.status === Image.Ready
     readonly property bool imageBusy: media.loading || currentImage.status === Image.Loading
     readonly property bool imageFailed: media.failed || currentImage.status === Image.Error
-    readonly property bool canGoPrevious: imageModel.count > (imageIndex < 0 ? 0 : 1)
-    readonly property bool canGoNext: !!imageId && (imageIndex < imageModel.count - 1 || !apiManager.isLoading)
+    readonly property var orderedCollectionIds: {
+        if (collectionIds === null || !collectionManager)
+            return null
+        const retained = new Set(collectionManager.imageIds)
+        return collectionIds.filter(id => id === imageId || retained.has(id))
+    }
+    readonly property int collectionIndex: orderedCollectionIds?.indexOf(imageId) ?? -1
+    readonly property int displayIndex: orderedCollectionIds === null ? imageIndex : collectionIndex
+    readonly property int displayCount: orderedCollectionIds === null ? imageModel.count : orderedCollectionIds.length
+    readonly property bool canGoPrevious: orderedCollectionIds === null
+        ? imageModel.count > (imageIndex < 0 ? 0 : 1) : collectionIndex > 0
+    readonly property bool canGoNext: !!imageId && (orderedCollectionIds === null
+        ? !pendingNextFrom : collectionIndex >= 0 && collectionIndex + 1 < displayCount)
     readonly property string format: {
         if (animated)
             return "GIF"
@@ -51,7 +68,9 @@ FocusScope {
         ? qsTr("%1 × %2 px").arg(currentImage.sourceSize.width).arg(currentImage.sourceSize.height) : ""
 
     signal closeRequested()
+    signal fullscreenRequested()
     signal navigateImage(int newIndex)
+    signal navigateCollectionImage(string imageId)
     signal loadMoreRequested(bool nsfw)
 
     focus: true
@@ -104,13 +123,22 @@ FocusScope {
     }
 
     function navigatePrevious() {
-        if (canGoPrevious)
+        if (!canGoPrevious)
+            return
+        if (orderedCollectionIds !== null)
+            navigateCollectionImage(orderedCollectionIds[collectionIndex - 1])
+        else
             navigateImage(imageIndex > 0 ? imageIndex - 1 : imageModel.count - 1)
     }
 
     function navigateNext() {
         if (!imageId)
             return
+        if (orderedCollectionIds !== null) {
+            if (canGoNext)
+                navigateCollectionImage(orderedCollectionIds[collectionIndex + 1])
+            return
+        }
         const next = imageIndex + 1
         if (next >= imageModel.count) {
             pendingNextFrom = imageId
@@ -127,13 +155,16 @@ FocusScope {
     }
 
     function completePendingNavigation() {
-        if (apiManager.isLoading || !pendingNextFrom)
-            return
         const from = pendingNextFrom
-        pendingNextFrom = ""
+        if (!from || !visible || imageId !== from)
+            return
         const index = imageModel.indexOf(from)
-        if (visible && imageId === from && (index >= 0 || pendingFromOutsideGallery) && index + 1 < imageModel.count)
+        if ((index >= 0 || pendingFromOutsideGallery) && index + 1 < imageModel.count) {
+            pendingNextFrom = ""
             navigateImage(index + 1)
+        } else if (!apiManager.isLoading) {
+            pendingNextFrom = ""
+        }
     }
 
     function togglePlayback(action) {
@@ -212,6 +243,10 @@ FocusScope {
         root.navigateNext()
     }
     Keys.onEscapePressed: {
+        if (root.fullscreen) {
+            root.fullscreenRequested()
+            return
+        }
         root.track("Keyboard navigation: close viewer", "ViewerClose", { key: "Escape" })
         root.closeRequested()
     }
@@ -232,7 +267,8 @@ FocusScope {
     Timer {
         id: slideshow
         interval: settingsManager.slideshowInterval * 1000
-        running: root.visible && settingsManager.slideshowEnabled && root.imageIndex >= 0 && !saveDialog.visible
+        running: root.visible && settingsManager.slideshowEnabled && root.displayIndex >= 0
+                 && (root.orderedCollectionIds === null || root.canGoNext) && !saveDialog.visible
         repeat: true
         onTriggered: root.navigateNext()
     }
@@ -240,6 +276,8 @@ FocusScope {
     Connections {
         target: imageModel
         function onCountChanged() {
+            if (root.pendingNextFrom)
+                Qt.callLater(root.completePendingNavigation)
             if (root.visible && root.imageId &&
                 (root.imageIndex !== imageModel.indexOf(root.imageId) || !root.imageUrl)) {
                 root.refreshImage()
@@ -394,6 +432,12 @@ FocusScope {
                     root.track("Image opened in browser", "ImageOpenExternal")
                     Qt.openUrlExternally(root.imageUrl)
                 }
+            }
+
+            ViewerButton {
+                iconName: root.fullscreen ? "window-restore" : "square"
+                text: root.fullscreen ? qsTr("Exit full screen") : qsTr("Full screen")
+                onClicked: root.fullscreenRequested()
             }
 
             ViewerButton {
@@ -621,7 +665,7 @@ FocusScope {
                                 Layout.preferredWidth: 72
                                 horizontalAlignment: Text.AlignHCenter
                                 text: root.pendingNextFrom ? qsTr("Loading…")
-                                      : root.imageIndex >= 0 ? qsTr("%1 / %2").arg(root.imageIndex + 1).arg(imageModel.count)
+                                      : root.displayIndex >= 0 ? qsTr("%1 / %2").arg(root.displayIndex + 1).arg(root.displayCount)
                                       : "—"
                                 color: root.themeRef.textPrimary
                                 elide: Text.ElideRight
@@ -663,7 +707,7 @@ FocusScope {
                                       ? qsTr("Stop slideshow (%1 s)").arg(settingsManager.slideshowInterval)
                                       : qsTr("Start slideshow")
                                 selected: settingsManager.slideshowEnabled
-                                enabled: root.imageIndex >= 0
+                                enabled: root.displayIndex >= 0
                                 onClicked: {
                                     const enabled = !settingsManager.slideshowEnabled
                                     root.track("Slideshow toggled in viewer", "SettingsChange", { enabled: enabled })

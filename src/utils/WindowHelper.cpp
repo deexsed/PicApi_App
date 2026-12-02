@@ -155,6 +155,9 @@ bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message,
     if (msg->hwnd != hwnd || !m_window)
         return false;
 
+    if (m_window->visibility() == QWindow::FullScreen)
+        return false;
+
     const qreal scale = m_window->devicePixelRatio();
     switch (msg->message) {
     case WM_NCCALCSIZE:
