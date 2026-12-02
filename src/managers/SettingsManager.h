@@ -18,6 +18,9 @@ class SettingsManager : public ISettingsManager
     Q_PROPERTY(QString imageSize READ imageSize WRITE setImageSize NOTIFY imageSizeChanged)
     Q_PROPERTY(QString theme READ theme WRITE setTheme NOTIFY themeChanged)
     Q_PROPERTY(bool sidebarCollapsed READ sidebarCollapsed WRITE setSidebarCollapsed NOTIFY sidebarCollapsedChanged)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
+    Q_PROPERTY(bool systemReducedMotion READ systemReducedMotion NOTIFY systemReducedMotionChanged)
+    Q_PROPERTY(bool animateHomeArtwork READ animateHomeArtwork WRITE setAnimateHomeArtwork NOTIFY animateHomeArtworkChanged)
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
     Q_PROPERTY(bool autoplayGif READ autoplayGif WRITE setAutoplayGif NOTIFY autoplayGifChanged)
     Q_PROPERTY(bool slideshowEnabled READ slideshowEnabled WRITE setSlideshowEnabled NOTIFY slideshowEnabledChanged)
@@ -56,6 +59,12 @@ public:
 
     bool sidebarCollapsed() const;
     void setSidebarCollapsed(bool collapsed);
+    bool reducedMotion() const;
+    void setReducedMotion(bool reduced);
+    bool systemReducedMotion() const { return m_systemReducedMotion; }
+    void setSystemReducedMotion(bool reduced);
+    bool animateHomeArtwork() const;
+    void setAnimateHomeArtwork(bool animate);
     
     QString language() const override;
     void setLanguage(const QString &language) override;
@@ -188,6 +197,9 @@ signals:
     void imageSizeChanged();
     void themeChanged();
     void sidebarCollapsedChanged();
+    void reducedMotionChanged();
+    void systemReducedMotionChanged();
+    void animateHomeArtworkChanged();
     void languageChanged(const QString &language);
     void autoplayGifChanged();
     void slideshowEnabledChanged();
@@ -207,6 +219,7 @@ signals:
     void memoryLimitMBChanged();
     
 private:
+    bool m_systemReducedMotion = false;
     void saveCustomApis(const QVariantList &apis);
     void migrateSettings();  // Миграция настроек при изменении версии
     

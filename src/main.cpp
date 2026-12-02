@@ -5,6 +5,10 @@
 #include <QtQml>
 #include <QQuickStyle>
 #include <QStandardPaths>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+#include <QAccessibilityHints>
+#include <QStyleHints>
+#endif
 
 #include "managers/ApiManager.h"
 #include "managers/ImageManager.h"
@@ -26,6 +30,7 @@
 #include "models/ImageModel.h"
 #include "models/TagModel.h"
 #include "providers/ImageProvider.h"
+#include "providers/IconProvider.h"
 #include "utils/WindowHelper.h"
 #include "utils/NetworkAccessManagerFactory.h"
 
@@ -132,6 +137,14 @@ int main(int argc, char *argv[])
     imageManager.restoreCachedGallery(settingsManager.getEnabledProviderIds());
     cacheManager.enforceTemporaryCacheLimitsAsync();
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    const auto *accessibility = QGuiApplication::styleHints()->accessibility();
+    const auto updateMotionPreference = [&settingsManager](Qt::MotionPreference preference) {
+        settingsManager.setSystemReducedMotion(preference == Qt::MotionPreference::ReducedMotion);
+    };
+    updateMotionPreference(accessibility->motionPreference());
+    QObject::connect(accessibility, &QAccessibilityHints::motionPreferenceChanged, &settingsManager, updateMotionPreference);
+#endif
     QQmlApplicationEngine engine;
     
     // QQmlApplicationEngine takes ownership of the factory
@@ -143,6 +156,7 @@ int main(int argc, char *argv[])
     ImageProvider *imageProvider = new ImageProvider(serviceLocator.imageManager());
     imageProvider->setLockManager(serviceLocator.lockManager());
     engine.addImageProvider("cached", imageProvider);
+    engine.addImageProvider("icon", new IconProvider);
     
     if (serviceLocator.resourceManager()) {
         serviceLocator.resourceManager()->registerImageManager(serviceLocator.imageManager());

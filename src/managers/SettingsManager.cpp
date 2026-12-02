@@ -145,6 +145,43 @@ void SettingsManager::setTheme(const QString &theme)
     }
 }
 
+bool SettingsManager::reducedMotion() const
+{
+    return m_settings->value(QStringLiteral("ui/reducedMotion"), false).toBool();
+}
+
+void SettingsManager::setReducedMotion(bool reduced)
+{
+    if (reducedMotion() == reduced)
+        return;
+
+    m_settings->setValue(QStringLiteral("ui/reducedMotion"), reduced);
+    emit reducedMotionChanged();
+}
+
+void SettingsManager::setSystemReducedMotion(bool reduced)
+{
+    if (m_systemReducedMotion == reduced)
+        return;
+
+    m_systemReducedMotion = reduced;
+    emit systemReducedMotionChanged();
+}
+
+bool SettingsManager::animateHomeArtwork() const
+{
+    return m_settings->value(QStringLiteral("ui/animateHomeArtwork"), false).toBool();
+}
+
+void SettingsManager::setAnimateHomeArtwork(bool animate)
+{
+    if (animateHomeArtwork() == animate)
+        return;
+
+    m_settings->setValue(QStringLiteral("ui/animateHomeArtwork"), animate);
+    emit animateHomeArtworkChanged();
+}
+
 bool SettingsManager::sidebarCollapsed() const
 {
     return m_settings->value(QStringLiteral("ui/sidebarCollapsed"), false).toBool();

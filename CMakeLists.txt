@@ -40,6 +40,7 @@ set(SOURCES
     src/models/TagModel.cpp
     src/providers/ApiProvider.cpp
     src/providers/ImageProvider.cpp
+    src/providers/IconProvider.cpp
     src/utils/WindowHelper.cpp
 )
 
@@ -80,6 +81,7 @@ set(HEADERS
     src/models/TagModel.h
     src/providers/ApiProvider.h
     src/providers/ImageProvider.h
+    src/providers/IconProvider.h
     src/utils/ImagePreview.h
     src/utils/WindowHelper.h
     src/utils/NetworkAccessManagerFactory.h
