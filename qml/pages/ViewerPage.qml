@@ -1,199 +1,211 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
-import QtQuick.Effects
-import "../components"
+import "../components" as Components
+import "../styles" as Styles
 
-Item {
+FocusScope {
     id: root
-    
-    required property QtObject themeRef
+
+    required property Styles.Theme themeRef
     property string imageId: ""
     property int imageIndex: -1
     property var imageInfo: null
     property bool gifPlaying: settingsManager.autoplayGif
+    property bool desktopDetailsOpen: true
+    property bool compactDetailsOpen: false
+    property real zoom: 1
+    property string pendingNextFrom: ""
 
-    MediaSource {
+    readonly property bool wide: width >= 900
+    readonly property bool detailsOpen: wide ? desktopDetailsOpen : compactDetailsOpen
+    readonly property int inset: width >= 720 ? 24 : width >= 420 ? 16 : 8
+    readonly property string imageUrl: imageInfo?.url ?? ""
+    readonly property string sourceName: imageInfo?.sourceApi || qsTr("Unknown source")
+    readonly property var tags: imageInfo?.tags?.length ? imageInfo.tags : imageInfo?.tag ? [imageInfo.tag] : []
+    readonly property bool animated: media.ready ? media.animated : !!imageInfo?.isGif
+    readonly property Image currentImage: animated ? animatedImage : stillImage
+    readonly property bool imageReady: media.ready && currentImage.status === Image.Ready
+    readonly property string format: {
+        if (animated)
+            return "GIF"
+        const path = imageUrl.replace(/^https?:\/\/[^/?#]+/i, "").split(/[?#]/, 1)[0]
+        const match = path.match(/\.([a-z0-9]{2,5})$/i)
+        return match ? match[1].toUpperCase() : qsTr("Unknown")
+    }
+    readonly property string dimensions: imageReady
+        ? qsTr("%1 × %2 px").arg(currentImage.sourceSize.width).arg(currentImage.sourceSize.height) : ""
+
+    signal closeRequested()
+    signal navigateImage(int newIndex)
+    signal loadMoreRequested(bool nsfw)
+
+    focus: true
+
+    function refreshImage() {
+        imageIndex = visible && imageId ? imageModel.indexOf(imageId) : -1
+        imageInfo = !visible || !imageId ? null : imageIndex >= 0
+                  ? imageModel.getImage(imageIndex) : imageManager.getImageInfo(imageId)
+    }
+
+    function track(action, type, details) {
+        userActionTracker?.recordUserAction(action, Object.assign({
+            imageId: imageId,
+            imageIndex: imageIndex,
+            imageUrl: imageUrl,
+            sourceApi: imageInfo?.sourceApi ?? "",
+            type: type
+        }, details))
+    }
+
+    function setDetails(open) {
+        if (wide)
+            desktopDetailsOpen = open
+        else
+            compactDetailsOpen = open
+    }
+
+    function navigatePrevious() {
+        if (imageModel.count > 1)
+            navigateImage(imageIndex > 0 ? imageIndex - 1 : imageModel.count - 1)
+    }
+
+    function navigateNext() {
+        if (!imageId)
+            return
+        const next = imageIndex + 1
+        if (next >= imageModel.count) {
+            pendingNextFrom = imageId
+            if (!apiManager.isLoading) {
+                loadMoreRequested(settingsManager.nsfwEnabled)
+                Qt.callLater(completePendingNavigation)
+            }
+            return
+        }
+        if (next >= imageModel.count - 3 && !apiManager.isLoading)
+            loadMoreRequested(settingsManager.nsfwEnabled)
+        navigateImage(next)
+    }
+
+    function completePendingNavigation() {
+        if (apiManager.isLoading || !pendingNextFrom)
+            return
+        const from = pendingNextFrom
+        pendingNextFrom = ""
+        const next = imageModel.indexOf(from) + 1
+        if (visible && imageId === from && next < imageModel.count)
+            navigateImage(next)
+    }
+
+    function togglePlayback(action) {
+        gifPlaying = !gifPlaying
+        track(action, "ImageView", { playing: gifPlaying })
+    }
+
+    function resetZoom() {
+        viewport.cancelFlick()
+        zoom = 1
+        viewport.contentX = 0
+        viewport.contentY = 0
+    }
+
+    function zoomAt(value, x, y) {
+        const next = Math.max(1, Math.min(4, value))
+        if (!imageReady || next === zoom)
+            return
+        viewport.cancelFlick()
+        const fromCenterX = viewport.contentX + x - viewport.contentWidth / 2
+        const fromCenterY = viewport.contentY + y - viewport.contentHeight / 2
+        const ratio = next / zoom
+        zoom = next
+        const newWidth = Math.max(viewport.width, currentImage.paintedWidth * next)
+        const newHeight = Math.max(viewport.height, currentImage.paintedHeight * next)
+        viewport.contentX = Math.max(0, Math.min(newWidth - viewport.width, newWidth / 2 + fromCenterX * ratio - x))
+        viewport.contentY = Math.max(0, Math.min(newHeight - viewport.height, newHeight / 2 + fromCenterY * ratio - y))
+    }
+
+    function zoomCentered(value) {
+        zoomAt(value, viewport.width / 2, viewport.height / 2)
+    }
+
+    onImageIdChanged: {
+        pendingNextFrom = ""
+        gifPlaying = settingsManager.autoplayGif
+        refreshImage()
+        resetZoom()
+        if (slideshow.running)
+            slideshow.restart()
+    }
+    onVisibleChanged: {
+        refreshImage()
+        if (visible)
+            forceActiveFocus()
+        else {
+            compactDetailsOpen = false
+            pendingNextFrom = ""
+        }
+    }
+    Component.onCompleted: refreshImage()
+
+    Keys.onLeftPressed: {
+        if (!root.wide && root.detailsOpen)
+            return
+        root.track("Keyboard navigation: previous image", "ImageNavigation", { key: "Left" })
+        root.navigatePrevious()
+    }
+    Keys.onRightPressed: {
+        if (!root.wide && root.detailsOpen)
+            return
+        root.track("Keyboard navigation: next image", "ImageNavigation", { key: "Right" })
+        root.navigateNext()
+    }
+    Keys.onEscapePressed: {
+        if (!root.wide && root.detailsOpen) {
+            root.setDetails(false)
+            detailsButton.forceActiveFocus()
+        } else {
+            root.track("Keyboard navigation: close viewer", "ViewerClose", { key: "Escape" })
+            root.closeRequested()
+        }
+    }
+    Keys.onSpacePressed: {
+        if (root.animated && root.imageReady && (root.wide || !root.detailsOpen))
+            root.togglePlayback("Keyboard navigation: GIF play/pause")
+    }
+
+    Components.MediaSource {
         id: media
         imageId: root.imageId
+        imageUrl: root.imageUrl
         active: root.visible
         highPriority: true
     }
 
-    function updateImageInfo() {
-        if (!visible || !imageId) {
-            imageIndex = -1
-            imageInfo = null
-            return
-        }
-        imageIndex = imageModel.indexOf(imageId)
-        const info = imageIndex >= 0 ? imageModel.getImage(imageIndex)
-                                    : imageManager.getImageInfo(imageId)
-        imageInfo = info && info.url ? info : null
-    }
-
-    readonly property bool hasImageInfo: imageInfo !== null
-    readonly property var imageTags: {
-        if (!hasImageInfo) return []
-        var info = imageInfo
-        if (info.tags && info.tags.length > 0) {
-            return info.tags
-        } else if (info.tag) {
-            return [info.tag]
-        }
-        return []
-    }
-    readonly property var imageTagsPreview: {
-        if (imageTags.length === 0) return []
-        return imageTags.slice(0, 4)
-    }
-    readonly property bool imageIsGif: media.ready ? media.animated : hasImageInfo && imageInfo.isGif
-    readonly property bool imageIsFavorite: hasImageInfo && imageInfo.isFavorite
-    readonly property bool imageIsCached: media.ready || (hasImageInfo && imageInfo.isCached)
-    readonly property bool imageIsNsfw: hasImageInfo && imageInfo.isNsfw
-    readonly property string imageSourceApi: hasImageInfo && imageInfo.sourceApi ? imageInfo.sourceApi : ""
-    readonly property string imageUrl: hasImageInfo && imageInfo.url ? imageInfo.url : ""
-    readonly property int imageTimestamp: hasImageInfo && imageInfo.timestamp ? imageInfo.timestamp : 0
-    
-    signal closeRequested()
-    signal navigateImage(int newIndex)
-    signal loadMoreRequested(bool nsfw)  // Сигнал для подгрузки новых изображений
-    
-    Rectangle {
-        anchors.fill: parent
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: themeRef.background }
-            GradientStop { position: 1.0; color: themeRef.backgroundSecondary }
-        }
-    }
-    
-    focus: true
-    Keys.onLeftPressed: {
-        if (userActionTracker) {
-            userActionTracker.recordUserAction("Keyboard navigation: previous image", {
-                "imageId": root.imageId,
-                "imageIndex": root.imageIndex,
-                "key": "Left",
-                "type": "ImageNavigation"
-            })
-        }
-        navigatePrev()
-    }
-    Keys.onRightPressed: {
-        if (userActionTracker) {
-            userActionTracker.recordUserAction("Keyboard navigation: next image", {
-                "imageId": root.imageId,
-                "imageIndex": root.imageIndex,
-                "key": "Right",
-                "type": "ImageNavigation"
-            })
-        }
-        navigateNext()
-    }
-    Keys.onEscapePressed: {
-        if (userActionTracker) {
-            userActionTracker.recordUserAction("Keyboard navigation: close viewer", {
-                "imageId": root.imageId,
-                "imageIndex": root.imageIndex,
-                "key": "Escape",
-                "type": "ViewerClose"
-            })
-        }
-        closeRequested()
-    }
-    Keys.onSpacePressed: {
-        if (imageIsGif) {
-            var newValue = !animatedMainImage.playing
-            if (userActionTracker) {
-                userActionTracker.recordUserAction("Keyboard navigation: GIF play/pause", {
-                    "imageId": root.imageId,
-                    "imageIndex": root.imageIndex,
-                    "key": "Space",
-                    "playing": newValue,
-                    "type": "ImageView"
-                })
-            }
-            root.gifPlaying = newValue
-        }
-    }
-    
-    function navigatePrev() {
-        const currentIdx = imageIndex
-        
-        var newIndex
-        if (currentIdx > 0) {
-            newIndex = currentIdx - 1
-        } else {
-            newIndex = imageModel.count - 1
-        }
-        navigateImage(newIndex)
-    }
-    
-    function navigateNext() {
-        const currentIdx = imageIndex
-        
-        var newIndex
-        if (currentIdx < imageModel.count - 1) {
-            newIndex = currentIdx + 1
-            
-            if (currentIdx + 1 >= imageModel.count - 3 && !apiManager.isLoading) {
-                var nsfwEnabled = settingsManager.nsfwEnabled || false
-                root.loadMoreRequested(nsfwEnabled)
-            }
-        } else {
-            var nsfwEnabled = settingsManager.nsfwEnabled || false
-            root.loadMoreRequested(nsfwEnabled)
-            return
-        }
-        navigateImage(newIndex)
-    }
-    
     Timer {
-        id: slideshowTimer
+        id: slideshow
         interval: settingsManager.slideshowInterval * 1000
-        running: root.visible && settingsManager.slideshowEnabled && root.imageIndex >= 0
+        running: root.visible && settingsManager.slideshowEnabled && root.imageIndex >= 0 && !saveDialog.visible
         repeat: true
         onTriggered: root.navigateNext()
-    }
-    
-    onImageIdChanged: {
-        gifPlaying = settingsManager.autoplayGif
-        updateImageInfo()
-        resetView()
-    }
-
-    onVisibleChanged: updateImageInfo()
-    Component.onCompleted: updateImageInfo()
-
-    function resetView() {
-        if (slideshowTimer && slideshowTimer.running)
-            slideshowTimer.restart()
-        if (mainImage) mainImage.scale = 1.0
-        if (animatedMainImage) animatedMainImage.scale = 1.0
-        if (flickable) {
-            flickable.contentX = 0
-            flickable.contentY = 0
-        }
     }
 
     Connections {
         target: imageModel
-
-        function onCountChanged() { root.updateImageInfo() }
-        function onModelReset() { root.updateImageInfo() }
+        function onCountChanged() { root.refreshImage() }
+        function onModelReset() { root.refreshImage() }
         function onDataChanged(topLeft, bottomRight, roles) {
             if (root.imageIndex >= topLeft.row && root.imageIndex <= bottomRight.row)
-                root.updateImageInfo()
+                root.refreshImage()
         }
     }
 
     Connections {
         target: favoriteManager
-
         function onFavoriteToggled(imageId, isFavorite) {
             if (imageId === root.imageId && root.imageIndex < 0)
-                root.updateImageInfo()
+                root.refreshImage()
         }
     }
 
@@ -202,1205 +214,700 @@ Item {
         function onAutoplayGifChanged() { root.gifPlaying = settingsManager.autoplayGif }
     }
 
+    Connections {
+        target: apiManager
+        function onIsLoadingChanged() {
+            if (!apiManager.isLoading && root.pendingNextFrom)
+                Qt.callLater(root.completePendingNavigation)
+        }
+    }
+
     FolderDialog {
         id: saveDialog
         title: qsTr("Select folder to save image")
+        property string targetId
+        property bool targetAnimated
+
         onAccepted: {
-            var folder = selectedFolder.toString().replace("file:///", "")
-            var ext = root.imageIsGif ? ".gif" : ".png"
-            var filename = root.imageId + ext
-            var fullPath = folder + "/" + filename
-            if (userActionTracker) {
-                userActionTracker.recordUserAction("Image saved to file", {
-                    "imageId": root.imageId,
-                    "imageIndex": root.imageIndex,
-                    "filePath": fullPath,
-                    "imageUrl": root.imageInfo ? root.imageInfo.url : "",
-                    "sourceApi": root.imageInfo ? root.imageInfo.sourceApi : "",
-                    "type": "ImageSave"
-                })
-            }
-            imageManager.saveImageToFile(root.imageId, fullPath)
+            imageManager.saveImageToFolder(targetId, selectedFolder, targetAnimated)
         }
     }
-    
-    ColumnLayout {
+
+    Rectangle {
         anchors.fill: parent
-        spacing: themeRef.spacingNone
-        
-        Rectangle {
-            id: headerBar
+        color: root.themeRef.background
+    }
+
+    ColumnLayout {
+        id: layout
+        anchors.fill: parent
+        anchors.margins: root.inset
+        spacing: root.width >= 720 ? 16 : 8
+
+        RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: themeRef.headerHeight
-            color: themeRef.glass
-            border.width: themeRef.borderWidthThin
-            border.color: themeRef.glassBorder
-            
-            Rectangle {
-                anchors.fill: parent
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: themeRef.accentGlow }
-                    GradientStop { position: 0.3; color: themeRef.transparent }
-                    GradientStop { position: 1.0; color: themeRef.transparent }
-                }
-                opacity: themeRef.opacityLow
-            }
-            
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: themeRef.separatorWidth
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: themeRef.accent }
-                    GradientStop { position: 0.5; color: themeRef.border }
-                    GradientStop { position: 1.0; color: themeRef.transparent }
+            spacing: root.width >= 520 ? 8 : 2
+
+            ViewerButton {
+                iconName: "back"
+                text: qsTr("Back")
+                onClicked: {
+                    root.track("Viewer closed", "ViewerClose")
+                    root.closeRequested()
                 }
             }
-            
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: themeRef.pageMargin
-                anchors.rightMargin: themeRef.pageMargin
-                spacing: themeRef.spacingMd
-                
-                Rectangle {
-                    id: closeButton
-                    Layout.preferredWidth: themeRef.buttonHeightMd
-                    Layout.preferredHeight: themeRef.buttonHeightMd
-                    radius: themeRef.radiusMd
-                    color: closeHover.hovered ? themeRef.surfaceHover : themeRef.transparent
-                    border.width: closeHover.hovered ? themeRef.borderWidthThin : themeRef.borderWidthNone
-                    border.color: themeRef.accent
-                    
-                    HoverHandler { id: closeHover }
-                    TapHandler { 
-                        onTapped: {
-                            if (userActionTracker) {
-                                userActionTracker.recordUserAction("Viewer closed", {
-                                    "imageId": root.imageId,
-                                    "imageIndex": root.imageIndex,
-                                    "imageUrl": root.imageUrl,
-                                    "sourceApi": root.imageSourceApi,
-                                    "type": "ViewerClose"
-                                })
-                            }
-                            root.closeRequested()
-                        }
-                    }
-                    
-                    Icon {
-                        anchors.centerIn: parent
-                        size: themeRef.iconMd
-                        source: "resources/icons/back.svg"
-                        color: closeHover.hovered ? themeRef.accent : themeRef.textPrimary
-                    }
-                    
-                    scale: closeHover.hovered ? themeRef.scaleHover : 1.0
-                    Behavior on scale {
-                        NumberAnimation { 
-                            duration: themeRef.animFast
-                            easing.type: themeRef.easingSmooth
-                        }
-                    }
-                    Behavior on color {
-                        ColorAnimation { duration: themeRef.animFast }
-                    }
+
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.leftMargin: root.width >= 520 ? 4 : 0
+                text: root.sourceName
+                color: root.themeRef.textPrimary
+                font.family: root.themeRef.fontFamily
+                font.pixelSize: root.width >= 520 ? 22 : 16
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                Accessible.role: Accessible.Heading
+            }
+
+            ViewerButton {
+                iconName: "heart"
+                text: root.imageInfo?.isFavorite ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+                selected: !!root.imageInfo?.isFavorite
+                selectedColor: root.themeRef.ruby
+                selectedBackground: root.themeRef.rubyMuted
+                enabled: !!root.imageUrl
+                onClicked: {
+                    const wasFavorite = !!root.imageInfo?.isFavorite
+                    favoriteManager.toggleFavorite(root.imageId)
+                    root.track("Favorite toggled in viewer", "FavoriteToggle",
+                               { wasFavorite: wasFavorite, isFavorite: !wasFavorite })
                 }
-                
-                Rectangle { 
-                    width: themeRef.separatorWidth
-                    height: themeRef.buttonHeightSm
-                    color: themeRef.border
-                    opacity: themeRef.opacityMuted
+            }
+
+            ViewerButton {
+                iconName: "download"
+                text: qsTr("Save image")
+                enabled: !!root.imageUrl
+                onClicked: {
+                    root.track("Save image dialog opened", "ImageSave")
+                    saveDialog.targetId = root.imageId
+                    saveDialog.targetAnimated = root.animated
+                    saveDialog.open()
                 }
-                
-                Column {
-                    Layout.fillWidth: true
-                    Layout.maximumWidth: parent.width
-                    spacing: themeRef.spacingXs
-                    
-                    Text {
-                        width: parent.width
-                        text: root.imageSourceApi || qsTr("Unknown source")
-                        color: themeRef.textPrimary
-                        font.pixelSize: themeRef.fontSizeMd
-                        font.bold: true
-                        font.family: themeRef.fontSecondary
-                        elide: Text.ElideRight
-                    }
-                    
-                    Flow {
-                        width: parent.width
-                        spacing: themeRef.spacingXs
-                        visible: root.imageTagsPreview.length > 0
-                        
-                        Repeater {
-                            model: root.imageTagsPreview
-                            
-                            Rectangle {
-                                height: themeRef.tagHeightSm
-                                width: Math.min(
-                                    Math.max(tagViewText.implicitWidth + themeRef.spacingSm, 40),
-                                    parent ? parent.width * 0.3 : 100
-                                )
-                                radius: themeRef.radiusXs
-                                color: themeRef.accentMuted
-                                border.width: themeRef.borderWidthThin
-                                border.color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.3)
-                                clip: true
-                                
-                                Text {
-                                    id: tagViewText
-                                    anchors.centerIn: parent
-                                    text: modelData
-                                    color: themeRef.accent
-                                    font.pixelSize: themeRef.fontSizeXxs
-                                    font.family: themeRef.fontMono
-                                    elide: Text.ElideRight
-                                    width: parent.width - themeRef.spacingXs * 2
-                                }
-                            }
-                        }
-                    }
+            }
+
+            ViewerButton {
+                iconName: "external-link"
+                text: qsTr("Open in browser")
+                enabled: !!root.imageUrl
+                onClicked: {
+                    root.track("Image opened in browser", "ImageOpenExternal")
+                    Qt.openUrlExternally(root.imageUrl)
                 }
-                
-                Rectangle {
-                    Layout.preferredWidth: counterRow.implicitWidth + themeRef.spacingMd
-                    Layout.preferredHeight: themeRef.buttonHeightSm
-                    radius: themeRef.radiusMd
-                    color: themeRef.surface
-                    border.width: themeRef.borderWidthThin
-                    border.color: themeRef.border
-                    
-                    Row {
-                        id: counterRow
-                        anchors.centerIn: parent
-                        spacing: themeRef.spacingXs
-                        
-                        Text {
-                            text: (root.imageIndex + 1).toString()
-                            color: themeRef.accent
-                            font.pixelSize: themeRef.fontSizeMd
-                            font.bold: true
-                            font.family: themeRef.fontMono
-                        }
-                        
-                        Text {
-                            text: "/" + imageModel.count
-                            color: themeRef.textMuted
-                            font.pixelSize: themeRef.fontSizeMd
-                            font.family: themeRef.fontMono
-                        }
-                    }
-                }
-                
-                Rectangle { 
-                    width: themeRef.separatorWidth
-                    height: themeRef.buttonHeightSm
-                    color: themeRef.border
-                    opacity: themeRef.opacityMuted
-                }
-                
-                Row {
-                    spacing: themeRef.spacingXs
-                    
-                    Rectangle {
-                        id: favoriteButton
-                        width: themeRef.buttonHeightMd
-                        height: themeRef.buttonHeightMd
-                        radius: themeRef.radiusMd
-                        color: favViewHover.hovered ? themeRef.rubyMuted : 
-                               (root.imageIsFavorite ? themeRef.rubyMuted : themeRef.surface)
-                        border.width: root.imageIsFavorite ? themeRef.borderWidthNormal : themeRef.borderWidthThin
-                        border.color: root.imageIsFavorite ? themeRef.ruby : themeRef.border
-                        
-                        HoverHandler { id: favViewHover }
-                        TapHandler { 
-                            onTapped: {
-                                var isFavorite = root.imageIsFavorite
-                                favoriteManager.toggleFavorite(root.imageId)
-                                if (userActionTracker) {
-                                    userActionTracker.recordUserAction("Favorite toggled in viewer", {
-                                        "imageId": root.imageId,
-                                        "imageIndex": root.imageIndex,
-                                        "wasFavorite": isFavorite,
-                                        "isFavorite": !isFavorite,
-                                        "imageUrl": root.imageInfo ? root.imageInfo.url : "",
-                                        "sourceApi": root.imageInfo ? root.imageInfo.sourceApi : "",
-                                        "type": "FavoriteToggle"
-                                    })
-                                }
-                            }
-                        }
-                        
-                        Icon {
-                            anchors.centerIn: parent
-                            size: themeRef.iconSm
-                            source: "resources/icons/heart.svg"
-                            color: root.imageIsFavorite ? themeRef.ruby : themeRef.textSecondary
-                        }
-                        
-                        scale: favViewHover.hovered ? themeRef.scaleHover : 1.0
-                        Behavior on scale {
-                            NumberAnimation { 
-                                duration: themeRef.animFast
-                                easing.type: themeRef.easingSmooth
-                            }
-                        }
-                        Behavior on color {
-                            ColorAnimation { duration: themeRef.animFast }
-                        }
-                    }
-                    
-                    Rectangle {
-                        id: saveButton
-                        width: themeRef.buttonHeightMd
-                        height: themeRef.buttonHeightMd
-                        radius: themeRef.radiusMd
-                        color: downloadViewHover.hovered ? themeRef.accentMuted : themeRef.surface
-                        border.width: themeRef.borderWidthThin
-                        border.color: downloadViewHover.hovered ? themeRef.accent : themeRef.border
-                        
-                        HoverHandler { id: downloadViewHover }
-                        TapHandler { 
-                            onTapped: {
-                                if (userActionTracker) {
-                                    userActionTracker.recordUserAction("Save image dialog opened", {
-                                        "imageId": root.imageId,
-                                        "imageIndex": root.imageIndex,
-                                        "imageUrl": root.imageInfo ? root.imageInfo.url : "",
-                                        "sourceApi": root.imageInfo ? root.imageInfo.sourceApi : "",
-                                        "type": "ImageSave"
-                                    })
-                                }
-                                saveDialog.open()
-                            }
-                        }
-                        
-                        Icon {
-                            anchors.centerIn: parent
-                            size: themeRef.iconSm
-                            source: "resources/icons/save.svg"
-                            color: downloadViewHover.hovered ? themeRef.accent : themeRef.textSecondary
-                        }
-                        
-                        ToolTip {
-                            visible: downloadViewHover.hovered
-                            text: qsTr("Save image")
-                            delay: themeRef.tooltipDelay
-                        }
-                        
-                        scale: downloadViewHover.hovered ? themeRef.scaleHover : 1.0
-                        Behavior on scale {
-                            NumberAnimation { 
-                                duration: themeRef.animFast
-                                easing.type: themeRef.easingSmooth
-                            }
-                        }
-                    }
-                    
-                    Rectangle {
-                        id: openButton
-                        width: themeRef.buttonHeightMd
-                        height: themeRef.buttonHeightMd
-                        radius: themeRef.radiusMd
-                        color: openHover.hovered ? themeRef.surfaceHover : themeRef.surface
-                        border.width: themeRef.borderWidthThin
-                        border.color: themeRef.border
-                        
-                        HoverHandler { id: openHover }
-                        TapHandler { 
-                            onTapped: {
-                                if (root.imageUrl) {
-                                    if (userActionTracker) {
-                                        userActionTracker.recordUserAction("Image opened in browser", {
-                                            "imageId": root.imageId,
-                                            "imageIndex": root.imageIndex,
-                                            "imageUrl": root.imageInfo.url,
-                                            "sourceApi": root.imageInfo.sourceApi,
-                                            "type": "ImageOpenExternal"
-                                        })
-                                    }
-                                    Qt.openUrlExternally(root.imageInfo.url)
-                                }
-                            }
-                        }
-                        
-                        Icon {
-                            anchors.centerIn: parent
-                            size: themeRef.iconSm
-                            source: "resources/icons/external-link.svg"
-                            color: themeRef.textSecondary
-                        }
-                        
-                        ToolTip {
-                            visible: openHover.hovered
-                            text: qsTr("Open in browser")
-                            delay: themeRef.tooltipDelay
-                        }
-                        
-                        scale: openHover.hovered ? themeRef.scaleHover : 1.0
-                        Behavior on scale {
-                            NumberAnimation { 
-                                duration: themeRef.animFast
-                                easing.type: themeRef.easingSmooth
-                            }
-                        }
-                    }
-                    
-                    Rectangle {
-                        id: slideshowButton
-                        width: themeRef.buttonHeightMd
-                        height: themeRef.buttonHeightMd
-                        radius: themeRef.radiusMd
-                        color: settingsManager.slideshowEnabled ? themeRef.accent : 
-                               (slideshowHover.hovered ? themeRef.surfaceHover : themeRef.surface)
-                        border.width: settingsManager.slideshowEnabled ? themeRef.borderWidthNone : themeRef.borderWidthThin
-                        border.color: themeRef.border
-                        
-                        HoverHandler { id: slideshowHover }
-                        TapHandler { 
-                            onTapped: {
-                                var newValue = !settingsManager.slideshowEnabled
-                                if (userActionTracker) {
-                                    userActionTracker.recordUserAction("Slideshow toggled in viewer", {
-                                        "enabled": newValue,
-                                        "type": "SettingsChange"
-                                    })
-                                }
-                                settingsManager.slideshowEnabled = newValue
-                            }
-                        }
-                        
-                        Icon {
-                            anchors.centerIn: parent
-                            size: themeRef.iconSm
-                            source: settingsManager.slideshowEnabled ? "resources/icons/pause.svg" : "resources/icons/slideshow.svg"
-                            color: settingsManager.slideshowEnabled ? themeRef.textOnAccent : themeRef.textSecondary
-                        }
-                        
-                        scale: slideshowHover.hovered ? themeRef.scaleHover : 1.0
-                        Behavior on scale {
-                            NumberAnimation { 
-                                duration: themeRef.animFast
-                                easing.type: themeRef.easingSmooth
-                            }
-                        }
-                        Behavior on color {
-                            ColorAnimation { duration: themeRef.animFast }
-                        }
-                    }
+            }
+
+            ViewerButton {
+                id: detailsButton
+                iconName: "info"
+                text: qsTr("Image Information")
+                selected: root.detailsOpen
+                onClicked: {
+                    root.setDetails(!root.detailsOpen)
+                    if (!root.wide && root.detailsOpen)
+                        closeDetails.forceActiveFocus()
                 }
             }
         }
-        
-        RowLayout {
+
+        Item {
+            id: workspace
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: themeRef.spacingNone
-            
-            Item {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                
+
+            ColumnLayout {
+                id: viewingArea
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: root.wide && root.detailsOpen ? details.left : parent.right
+                anchors.rightMargin: root.wide && root.detailsOpen ? 16 : 0
+                enabled: root.wide || !root.detailsOpen
+                spacing: root.width >= 720 ? 12 : 8
+
                 Rectangle {
-                    id: prevNavArea
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: themeRef.badgeSizeLg
-                    color: prevHover.hovered ? themeRef.overlayBlackMedium : themeRef.transparent
-                    visible: imageModel.count > 1  // Всегда показываем, если есть больше одного изображения
-                    z: themeRef.zFixed
-                    
-                    Behavior on color {
-                        ColorAnimation { 
-                            duration: themeRef.animNormal
-                            easing.type: themeRef.easingSmooth
-                        }
-                    }
-                    
-                    HoverHandler { id: prevHover }
-                    TapHandler { onTapped: root.navigatePrev() }
-                    
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: themeRef.buttonHeightLg
-                        height: themeRef.buttonHeightLg
-                        radius: themeRef.buttonHeightLg / 2
-                        color: prevHover.hovered ? themeRef.surface : themeRef.transparent
-                        border.width: prevHover.hovered ? themeRef.borderWidthThin : themeRef.borderWidthNone
-                        border.color: themeRef.border
-                        
-                        Icon {
-                            anchors.centerIn: parent
-                            size: themeRef.iconLg
-                            source: prevHover.hovered ? "resources/icons/skip-back.svg" : "resources/icons/chevron-left.svg"
-                            color: themeRef.textPrimary
-                        }
-                        
-                        opacity: prevHover.hovered ? themeRef.opacityFull : themeRef.opacityMuted
-                        Behavior on opacity {
-                            NumberAnimation { 
-                                duration: themeRef.animFast
-                                easing.type: themeRef.easingSmooth
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: root.themeRef.radiusLg
+                    color: root.themeRef.mediaCanvas
+                    border.color: root.themeRef.border
+
+                    Flickable {
+                        id: viewport
+                        anchors.fill: parent
+                        anchors.margins: root.inset
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        interactive: root.zoom > 1
+                        contentWidth: Math.max(width, root.currentImage.paintedWidth * root.zoom)
+                        contentHeight: Math.max(height, root.currentImage.paintedHeight * root.zoom)
+                        onWidthChanged: returnToBounds()
+                        onHeightChanged: returnToBounds()
+
+                        Item {
+                            width: viewport.contentWidth
+                            height: viewport.contentHeight
+
+                            Image {
+                                id: stillImage
+                                anchors.centerIn: parent
+                                width: viewport.width
+                                height: viewport.height
+                                scale: root.zoom
+                                visible: !root.animated
+                                source: media.ready && !media.animated ? media.source.toString() + "/full" : ""
+                                asynchronous: true
+                                cache: false
+                                fillMode: Image.PreserveAspectFit
+                            }
+
+                            AnimatedImage {
+                                id: animatedImage
+                                anchors.centerIn: parent
+                                width: viewport.width
+                                height: viewport.height
+                                scale: root.zoom
+                                visible: root.animated
+                                playing: root.visible && root.animated && root.gifPlaying
+                                source: media.ready && media.animated ? media.source : ""
+                                asynchronous: true
+                                cache: false
+                                fillMode: Image.PreserveAspectFit
                             }
                         }
-                        Behavior on color {
-                            ColorAnimation { duration: themeRef.animFast }
-                        }
                     }
-                }
-                
-                Rectangle {
-                    id: nextNavArea
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: themeRef.badgeSizeLg
-                    color: nextHover.hovered ? themeRef.overlayBlackMedium : themeRef.transparent
-                    visible: imageModel.count > 1  // Всегда показываем, если есть больше одного изображения
-                    z: themeRef.zFixed
-                    
-                    Behavior on color {
-                        ColorAnimation { 
-                            duration: themeRef.animNormal
-                            easing.type: themeRef.easingSmooth
-                        }
-                    }
-                    
-                    HoverHandler { id: nextHover }
-                    TapHandler { onTapped: root.navigateNext() }
-                    
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: themeRef.buttonHeightLg
-                        height: themeRef.buttonHeightLg
-                        radius: themeRef.buttonHeightLg / 2
-                        color: nextHover.hovered ? themeRef.surface : themeRef.transparent
-                        border.width: nextHover.hovered ? themeRef.borderWidthThin : themeRef.borderWidthNone
-                        border.color: themeRef.border
-                        
-                        Icon {
-                            anchors.centerIn: parent
-                            size: themeRef.iconLg
-                            source: nextHover.hovered ? "resources/icons/skip-forward.svg" : "resources/icons/chevron-right.svg"
-                            color: themeRef.textPrimary
-                        }
-                        
-                        opacity: nextHover.hovered ? themeRef.opacityFull : themeRef.opacityMuted
-                        Behavior on opacity {
-                            NumberAnimation { 
-                                duration: themeRef.animFast
-                                easing.type: themeRef.easingSmooth
-                            }
-                        }
-                        Behavior on color {
-                            ColorAnimation { duration: themeRef.animFast }
-                        }
-                    }
-                }
-            
-                Flickable {
-                    id: flickable
-                    anchors.fill: parent
-                    anchors.margins: themeRef.spacingLg
-                    contentWidth: Math.max(imageContainer.width, width)
-                    contentHeight: Math.max(imageContainer.height, height)
-                    clip: true
-                    
+
                     Item {
-                        id: imageContainer
-                        width: Math.max(currentImage.paintedWidth * currentImage.scale, flickable.width)
-                        height: Math.max(currentImage.paintedHeight * currentImage.scale, flickable.height)
-                        
-                        property bool isGif: root.imageIsGif
-                        property Item currentImage: isGif ? animatedMainImage : mainImage
-                        
-                        Image {
-                            id: mainImage
-                            anchors.centerIn: parent
-                            source: media.ready && !media.animated ? media.source.toString() + "/full" : ""
-                            cache: false
-                            fillMode: Image.PreserveAspectFit
-                            width: flickable.width
-                            height: flickable.height
-                            asynchronous: true
-                            visible: !imageContainer.isGif
-                            
-                            property real minScale: 1.0
-                            property real maxScale: 4.0
-                            
-                            Behavior on scale {
-                                NumberAnimation { 
-                                    duration: themeRef.animNormal
-                                    easing.type: themeRef.easingSmooth
-                                }
-                            }
-                            
-                            TapHandler {
-                                onDoubleTapped: mainImage.scale = mainImage.scale > 1 ? 1 : 2
-                            }
-                            
-                            PinchHandler {
-                                target: mainImage
-                                minimumScale: mainImage.minScale
-                                maximumScale: mainImage.maxScale
-                            }
-                            
-                            WheelHandler {
-                                onWheel: function(event) {
-                                    var delta = event.angleDelta.y / 120
-                                    var newScale = mainImage.scale + delta * 0.2
-                                    mainImage.scale = Math.max(mainImage.minScale, Math.min(mainImage.maxScale, newScale))
-                                }
-                            }
-                            
+                        anchors.fill: viewport
 
+                        TapHandler {
+                            enabled: root.imageReady
+                            exclusiveSignals: TapHandler.SingleTap | TapHandler.DoubleTap
+                            onSingleTapped: {
+                                if (root.animated)
+                                    root.togglePlayback("GIF play/pause toggled")
+                            }
+                            onDoubleTapped: (point) => root.zoomAt(root.zoom > 1 ? 1 : 2,
+                                                                     point.position.x, point.position.y)
                         }
-                        
-                        AnimatedImage {
-                            id: animatedMainImage
-                            anchors.centerIn: parent
-                            source: media.ready && media.animated ? media.source : ""
-                            cache: false
-                            fillMode: Image.PreserveAspectFit
-                            width: flickable.width
-                            height: flickable.height
-                            asynchronous: true
-                            visible: imageContainer.isGif
-                            playing: root.visible && imageContainer.isGif && root.gifPlaying
-                            
-                            property real minScale: 1.0
-                            property real maxScale: 4.0
-                            
-                            Behavior on scale {
-                                NumberAnimation { 
-                                    duration: themeRef.animNormal
-                                    easing.type: themeRef.easingSmooth
-                                }
-                            }
-                            
-                            TapHandler {
-                                onDoubleTapped: animatedMainImage.scale = animatedMainImage.scale > 1 ? 1 : 2
-                                onTapped: {
-                                    var newValue = !animatedMainImage.playing
-                                    if (userActionTracker) {
-                                        userActionTracker.recordUserAction("GIF play/pause toggled", {
-                                            "imageId": root.imageId,
-                                            "playing": newValue,
-                                            "type": "ImageView"
-                                        })
-                                    }
-                                    root.gifPlaying = newValue
-                                }
-                            }
-                            
-                            PinchHandler {
-                                target: animatedMainImage
-                                minimumScale: animatedMainImage.minScale
-                                maximumScale: animatedMainImage.maxScale
-                            }
-                            
-                            WheelHandler {
-                                onWheel: function(event) {
-                                    var delta = event.angleDelta.y / 120
-                                    var newScale = animatedMainImage.scale + delta * 0.2
-                                    animatedMainImage.scale = Math.max(animatedMainImage.minScale, Math.min(animatedMainImage.maxScale, newScale))
-                                }
-                            }
-                            
 
+                        WheelHandler {
+                            target: null
+                            enabled: root.imageReady
+                            onWheel: (event) => {
+                                const delta = event.angleDelta.y || event.pixelDelta.y
+                                if (delta)
+                                    root.zoomAt(root.zoom * Math.pow(1.2, delta / 120), event.x, event.y)
+                            }
+                        }
+
+                        PinchHandler {
+                            id: pinch
+                            target: null
+                            enabled: root.imageReady
+                            property real initialZoom: 1
+                            onActiveChanged: {
+                                if (active)
+                                    initialZoom = root.zoom
+                            }
+                            onActiveScaleChanged: {
+                                if (active)
+                                    root.zoomAt(initialZoom * activeScale, centroid.position.x, centroid.position.y)
+                            }
+                        }
+                    }
+
+                    Components.LoadingIndicator {
+                        anchors.centerIn: parent
+                        size: 32
+                        showGlow: false
+                        running: media.loading || root.currentImage.status === Image.Loading
+                        visible: running
+                        themeRef: root.themeRef
+                    }
+
+                    Column {
+                        anchors.centerIn: parent
+                        width: Math.max(0, parent.width - 2 * root.inset)
+                        spacing: 10
+                        visible: media.failed || root.currentImage.status === Image.Error || !root.imageId
+
+                        Components.Icon {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            source: "resources/icons/" + (root.imageId ? "warning" : "image") + ".svg"
+                            size: 24
+                            color: root.imageId ? root.themeRef.error : root.themeRef.textMuted
+                        }
+
+                        Label {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            text: root.imageId ? qsTr("Failed to load image") : qsTr("No image selected")
+                            color: root.themeRef.textSecondary
                         }
                     }
                 }
-                
-                Row {
-                    anchors.bottom: parent.bottom
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.bottomMargin: themeRef.spacingXl
-                    spacing: themeRef.spacingMd
-                    z: themeRef.zSticky
-                    
-                    Rectangle {
-                        width: playPauseRow.width + themeRef.spacingLg
-                        height: themeRef.inputHeightSm
-                        radius: themeRef.radiusMd
-                        color: themeRef.glass
-                        border.width: themeRef.borderWidthThin
-                        border.color: themeRef.glassBorder
-                        visible: imageContainer.isGif
-                        opacity: animatedMainImage.playing ? themeRef.opacityFull : themeRef.opacityMuted
-                        
-                        Behavior on opacity {
-                            NumberAnimation { 
-                                duration: themeRef.animNormal
-                                easing.type: themeRef.easingSmooth
-                            }
-                        }
-                        
-                        Row {
-                            id: playPauseRow
-                            anchors.centerIn: parent
-                            spacing: themeRef.spacingSm
-                            
-                            Rectangle {
-                                width: themeRef.dotSize
-                                height: themeRef.dotSize
-                                radius: themeRef.dotRadius
-                                color: animatedMainImage.playing ? themeRef.success : themeRef.warning
-                                anchors.verticalCenter: parent.verticalCenter
-                                
-                                Behavior on color {
-                                    ColorAnimation { duration: themeRef.animFast }
-                                }
-                            }
-                            
-                            Text {
-                                text: animatedMainImage.playing ? qsTr("Playing") : qsTr("Paused")
-                                color: themeRef.textPrimary
-                                font.pixelSize: themeRef.fontSizeSm
-                                font.family: themeRef.fontMono
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                        }
-                    }
-                    
-                    Rectangle {
-                        width: slideshowRow.width + themeRef.spacingLg
-                        height: themeRef.inputHeightSm
-                        radius: themeRef.radiusMd
-                        color: themeRef.accentMuted
-                        border.width: themeRef.borderWidthThin
-                        border.color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.3)
-                        visible: settingsManager.slideshowEnabled
-                        opacity: settingsManager.slideshowEnabled ? themeRef.opacityFull : themeRef.opacityDisabled
-                        
-                        Behavior on opacity {
-                            NumberAnimation { 
-                                duration: themeRef.animNormal
-                                easing.type: themeRef.easingSmooth
-                            }
-                        }
-                        
-                        Row {
-                            id: slideshowRow
-                            anchors.centerIn: parent
-                            spacing: themeRef.spacingSm
-                            
-                            Icon {
-                                size: themeRef.iconSm
-                                source: "resources/icons/play.svg"
-                                color: themeRef.accent
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                            
-                            Text {
-                                text: qsTr("Slideshow") + ": " + settingsManager.slideshowInterval + "s"
-                                color: themeRef.accent
-                                font.pixelSize: themeRef.fontSizeSm
-                                font.family: themeRef.fontMono
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                        }
-                    }
-                }
-                
-                LoadingIndicator {
-                    anchors.centerIn: parent
-                    size: themeRef.iconXxl
-                    running: media.loading || (imageContainer.isGif
-                             ? animatedMainImage.status === AnimatedImage.Loading
-                             : mainImage.status === Image.Loading)
-                    visible: running
-                    themeRef: root.themeRef
-                }
-                
-                Column {
-                    anchors.centerIn: parent
-                    spacing: themeRef.spacingMd
-                    visible: media.failed || (imageContainer.isGif
-                             ? animatedMainImage.status === AnimatedImage.Error
-                             : mainImage.status === Image.Error)
-                    opacity: visible ? themeRef.opacityFull : themeRef.opacityDisabled
-                    
-                    Behavior on opacity {
-                        NumberAnimation { 
-                            duration: themeRef.animNormal
-                            easing.type: themeRef.easingSmooth
-                        }
-                    }
-                    
-                    Icon {
-                        size: themeRef.iconXxl
-                        source: "resources/icons/warning.svg"
-                        color: themeRef.error
-                        anchors.horizontalCenter: parent.horizontalCenter
-                    }
-                    
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: qsTr("Failed to load image")
-                        color: themeRef.textSecondary
-                        font.pixelSize: themeRef.fontSizeLg
-                        font.family: themeRef.fontSecondary
-                    }
-                }
-            }
-            
-            Rectangle {
-                Layout.preferredWidth: themeRef.separatorWidth
-                Layout.fillHeight: true
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: themeRef.accent }
-                    GradientStop { position: 0.1; color: themeRef.border }
-                    GradientStop { position: 0.9; color: themeRef.border }
-                    GradientStop { position: 1.0; color: themeRef.transparent }
-                }
-                opacity: themeRef.opacityMuted
-            }
-            
-            Rectangle {
-                Layout.preferredWidth: themeRef.viewerInfoPanelWidth
-                Layout.maximumWidth: parent.width * 0.4
-                Layout.minimumWidth: 200
-                Layout.fillHeight: true
-                color: themeRef.glass
-                border.width: themeRef.borderWidthThin
-                border.color: themeRef.glassBorder
-                clip: true
-                
-                ScrollView {
-                    anchors.fill: parent
-                    anchors.margins: themeRef.spacingLg
-                    contentWidth: availableWidth
-                    clip: true
-                    
-                    ScrollBar.vertical: ScrollBar {
-                        policy: ScrollBar.AsNeeded
-                        
-                        background: Rectangle {
-                            implicitWidth: themeRef.scrollbarWidth
-                            color: themeRef.transparent
-                        }
-                        
-                        contentItem: Rectangle {
-                            implicitWidth: themeRef.scrollbarWidth
-                            radius: themeRef.scrollbarWidth / 2
-                            color: parent.hovered ? themeRef.scrollbarHandleHover : themeRef.scrollbarHandle
-                            opacity: parent.active ? themeRef.opacityFull : themeRef.opacityMuted
-                            
-                            Behavior on opacity {
-                                NumberAnimation { duration: themeRef.animFast }
-                            }
-                        }
-                    }
-                    
-                    ColumnLayout {
-                        width: parent.width
-                        spacing: themeRef.spacingXl
-                        
-                        RowLayout {
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: transport.implicitHeight + 8
+                    color: root.themeRef.surface
+                    radius: root.themeRef.radiusMd
+                    border.color: root.themeRef.border
+
+                    GridLayout {
+                        id: transport
+                        readonly property bool stacked: width < 365
+                        readonly property bool threeGroups: width >= 600
+                        x: 6
+                        y: 4
+                        width: parent.width - 12
+                        columns: stacked ? 1 : threeGroups ? 3 : 2
+                        columnSpacing: 4
+                        rowSpacing: 2
+
+                        Item {
                             Layout.fillWidth: true
-                            spacing: themeRef.spacingSm
-                            
-                            Icon {
-                                Layout.alignment: Qt.AlignVCenter
-                                size: themeRef.iconMd
-                                source: "resources/icons/info.svg"
-                                color: themeRef.accent
-                            }
-                            
-                            Text {
-                                Layout.fillWidth: true
-                                text: qsTr("Image Information")
-                                color: themeRef.textPrimary
-                                font.pixelSize: themeRef.fontSizeLg
-                                font.bold: true
-                                font.family: themeRef.fontDisplay
+                            Layout.fillHeight: true
+                            Layout.minimumWidth: playbackControls.implicitWidth
+                            Layout.preferredWidth: playbackControls.implicitWidth
+                            Layout.horizontalStretchFactor: 1
+                            visible: transport.threeGroups
+
+                            Label {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                verticalAlignment: Text.AlignVCenter
+                                visible: root.imageReady
+                                text: root.format + "  ·  " + root.dimensions
+                                color: root.themeRef.textSecondary
+                                font.pixelSize: 12
                                 elide: Text.ElideRight
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 2
                             }
                         }
-                        
-                        Rectangle {
+
+                        RowLayout {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.column: transport.threeGroups ? 1 : 0
+                            Layout.fillWidth: !transport.stacked && !transport.threeGroups
+                            spacing: 2
+
+                            Item { Layout.fillWidth: true; visible: !transport.stacked && !transport.threeGroups }
+
+                            ViewerButton {
+                                iconName: "chevron-left"
+                                text: qsTr("Previous image")
+                                enabled: imageModel.count > 1
+                                onClicked: root.navigatePrevious()
+                            }
+
+                            Label {
+                                Layout.minimumWidth: 60
+                                Layout.preferredWidth: Math.max(60, implicitWidth + 8)
+                                horizontalAlignment: Text.AlignHCenter
+                                text: root.imageIndex >= 0 ? qsTr("%1 / %2").arg(root.imageIndex + 1).arg(imageModel.count) : "—"
+                                color: root.themeRef.textPrimary
+                                font.family: root.themeRef.fontMono
+                                font.pixelSize: 12
+                            }
+
+                            ViewerButton {
+                                iconName: "chevron-right"
+                                text: qsTr("Next image")
+                                enabled: !!root.imageId && (root.imageIndex < imageModel.count - 1 || !apiManager.isLoading)
+                                onClicked: root.navigateNext()
+                            }
+
+                            Item { Layout.fillWidth: true; visible: !transport.stacked && !transport.threeGroups }
+                        }
+
+                        RowLayout {
+                            id: playbackControls
+                            Layout.row: transport.stacked ? 1 : 0
+                            Layout.column: transport.stacked ? 0 : transport.threeGroups ? 2 : 1
+                            Layout.alignment: transport.stacked ? Qt.AlignHCenter : Qt.AlignRight
+                            Layout.fillWidth: transport.threeGroups
+                            Layout.horizontalStretchFactor: transport.threeGroups ? 1 : -1
+                            spacing: 2
+
+                            Item { Layout.fillWidth: true; visible: transport.threeGroups }
+
+                            ViewerButton {
+                                iconName: root.gifPlaying ? "pause" : "play"
+                                text: root.gifPlaying ? qsTr("Pause GIF") : qsTr("Play GIF")
+                                visible: root.animated
+                                enabled: root.imageReady
+                                onClicked: root.togglePlayback("GIF play/pause toggled")
+                            }
+
+                            ViewerButton {
+                                iconName: "slideshow"
+                                text: settingsManager.slideshowEnabled
+                                      ? qsTr("Stop slideshow (%1 s)").arg(settingsManager.slideshowInterval)
+                                      : qsTr("Start slideshow")
+                                selected: settingsManager.slideshowEnabled
+                                enabled: root.imageIndex >= 0
+                                onClicked: {
+                                    const enabled = !settingsManager.slideshowEnabled
+                                    root.track("Slideshow toggled in viewer", "SettingsChange", { enabled: enabled })
+                                    settingsManager.slideshowEnabled = enabled
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: 1
+                                Layout.preferredHeight: 18
+                                Layout.leftMargin: 4
+                                Layout.rightMargin: 4
+                                color: root.themeRef.divider
+                            }
+
+                            ViewerButton {
+                                iconName: "minus"
+                                text: qsTr("Zoom out")
+                                enabled: root.imageReady && root.zoom > 1
+                                onClicked: root.zoomCentered(root.zoom / 1.25)
+                            }
+
+                            ViewerButton {
+                                showText: true
+                                text: Math.round(root.zoom * 100) + "%"
+                                Accessible.name: qsTr("Reset zoom")
+                                ToolTip.text: Accessible.name
+                                enabled: root.imageReady
+                                onClicked: root.resetZoom()
+                            }
+
+                            ViewerButton {
+                                iconName: "add"
+                                text: qsTr("Zoom in")
+                                enabled: root.imageReady && root.zoom < 4
+                                onClicked: root.zoomCentered(root.zoom * 1.25)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                visible: !root.wide && root.detailsOpen
+                color: Qt.rgba(root.themeRef.overlay.r, root.themeRef.overlay.g, root.themeRef.overlay.b, 0.38)
+                TapHandler { onTapped: { root.setDetails(false); detailsButton.forceActiveFocus() } }
+            }
+
+            Rectangle {
+                id: details
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                width: Math.min(parent.width, root.wide ? root.themeRef.viewerInfoPanelWidth : 340)
+                visible: root.detailsOpen
+                color: root.themeRef.surface
+                radius: root.themeRef.radiusLg
+                border.color: root.themeRef.border
+
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.AllButtons
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 0
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 16
+                        Layout.rightMargin: 8
+                        Layout.topMargin: 8
+                        Layout.bottomMargin: 8
+                        spacing: 4
+
+                        Label {
                             Layout.fillWidth: true
-                            height: themeRef.separatorWidth
-                            gradient: Gradient {
-                                orientation: Gradient.Horizontal
-                                GradientStop { position: 0.0; color: themeRef.accent }
-                                GradientStop { position: 0.5; color: themeRef.border }
-                                GradientStop { position: 1.0; color: themeRef.transparent }
-                            }
-                            opacity: themeRef.opacityDisabled
+                            text: qsTr("Image Information")
+                            wrapMode: Text.Wrap
+                            color: root.themeRef.textPrimary
+                            font.family: root.themeRef.fontFamily
+                            font.pixelSize: 16
+                            font.weight: Font.DemiBold
+                            Accessible.role: Accessible.Heading
                         }
-                        
+
+                        ViewerButton {
+                            id: closeDetails
+                            iconName: "close"
+                            text: qsTr("Close information")
+                            onClicked: {
+                                root.setDetails(false)
+                                detailsButton.forceActiveFocus()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: root.themeRef.divider
+                    }
+
+                    Flickable {
+                        id: detailsScroll
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        contentWidth: width
+                        contentHeight: metadata.height + 32
+                        flickableDirection: Flickable.VerticalFlick
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
                         ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: themeRef.spacingMd
-                            
-                            Text {
-                                text: qsTr("Basic Information")
-                                color: themeRef.textMuted
-                                font.pixelSize: themeRef.fontSizeSm
-                                font.bold: true
-                                font.family: themeRef.fontSecondary
-                            }
-                            
-                            InfoCard {
-                                Layout.fillWidth: true
-                                themeRef: root.themeRef
+                            id: metadata
+                            x: 16
+                            y: 16
+                            width: detailsScroll.width - 32
+                            spacing: 12
+
+                            MetadataRow {
                                 label: qsTr("Format")
-                                value: {
-                                    if (!root.imageInfo) return qsTr("Unknown")
-                                    if (root.imageIsGif) return "GIF"
-                                    if (root.imageInfo.url) {
-                                        var ext = root.imageInfo.url.split('.').pop().split('?')[0].toUpperCase()
-                                        return ext || qsTr("Unknown")
-                                    }
-                                    return qsTr("Unknown")
-                                }
-                                valueColor: root.imageIsGif ? themeRef.tertiary : themeRef.textPrimary
+                                value: root.format
+                                visible: !!root.imageUrl
                             }
-                            
-                            InfoCard {
-                                Layout.fillWidth: true
-                                themeRef: root.themeRef
-                                label: qsTr("Source")
-                                value: root.imageSourceApi || qsTr("Unknown")
+
+                            MetadataRow {
+                                label: qsTr("Dimensions")
+                                value: root.dimensions
+                                visible: !!value
                             }
-                            
-                            InfoCard {
-                                Layout.fillWidth: true
-                                themeRef: root.themeRef
+
+                            MetadataRow {
+                                label: qsTr("Status")
+                                value: media.ready || root.imageInfo?.isCached ? qsTr("Cached") : qsTr("Not cached")
+                                visible: !!root.imageUrl
+                            }
+
+                            MetadataRow {
+                                label: qsTr("Age rating")
+                                value: "18+"
+                                visible: !!root.imageInfo?.isNsfw
+                            }
+
+                            MetadataRow {
+                                label: qsTr("Loaded")
+                                value: root.imageInfo?.timestamp > 0
+                                     ? Qt.formatDateTime(new Date(root.imageInfo.timestamp * 1000), Locale.ShortFormat) : ""
+                                visible: !!value
+                            }
+
+                            MetadataRow {
                                 label: qsTr("Image ID")
-                                value: root.imageId || qsTr("Unknown")
-                                valueColor: themeRef.textMuted
+                                value: root.imageId
+                                visible: !!value
                             }
-                        }
-                        
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: themeRef.spacingMd
-                            
-                            Text {
-                                text: qsTr("Status")
-                                color: themeRef.textMuted
-                                font.pixelSize: themeRef.fontSizeSm
-                                font.bold: true
-                                font.family: themeRef.fontSecondary
-                            }
-                            
-                            Flow {
+
+                            Rectangle {
                                 Layout.fillWidth: true
-                                spacing: themeRef.spacingSm
-                                
-                                StatusBadge {
-                                    text: root.imageIsCached ? qsTr("Cached") : qsTr("Not cached")
-                                    color: root.imageIsCached ? themeRef.success : themeRef.warning
-                                    backgroundColor: root.imageIsCached ? themeRef.successMuted : themeRef.warningMuted
-                                    themeRef: root.themeRef
-                                }
-                                
-                                StatusBadge {
-                                    visible: root.imageIsFavorite
-                                    text: qsTr("Favorite")
-                                    color: themeRef.ruby
-                                    backgroundColor: themeRef.rubyMuted
-                                    icon: "resources/icons/heart.svg"
-                                    themeRef: root.themeRef
-                                }
-                                
-                                StatusBadge {
-                                    visible: root.imageIsNsfw
-                                    text: "18+"
-                                    color: themeRef.error
-                                    backgroundColor: themeRef.errorMuted
-                                    themeRef: root.themeRef
-                                }
-                                
-                                StatusBadge {
-                                    visible: root.imageIsGif
-                                    text: "GIF"
-                                    color: themeRef.tertiary
-                                    backgroundColor: themeRef.tertiaryMuted
-                                    themeRef: root.themeRef
-                                }
+                                Layout.topMargin: 4
+                                Layout.preferredHeight: 1
+                                visible: !!root.imageUrl
+                                color: root.themeRef.divider
                             }
-                        }
-                        
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: themeRef.spacingXs
-                            visible: root.imageTags.length > 0
-                            
-                            Text {
-                                text: qsTr("Tags")
-                                color: themeRef.textMuted
-                                font.pixelSize: themeRef.fontSizeSm
-                                font.bold: true
-                                font.family: themeRef.fontSecondary
-                            }
-                            
-                            Flow {
+
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: themeRef.spacingSm
-                                
-                                Repeater {
-                                    model: root.imageTags
-                                    
-                                    Rectangle {
-                                        height: themeRef.buttonHeightXxs
-                                        radius: themeRef.radiusSm
-                                        color: themeRef.surface
-                                        border.width: themeRef.borderWidthThin
-                                        border.color: themeRef.border
-                                        
-                                        Text {
-                                            id: tagItemText
-                                            anchors.left: parent.left
-                                            anchors.leftMargin: themeRef.spacingSm
-                                            anchors.right: parent.right
-                                            anchors.rightMargin: themeRef.spacingSm
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: modelData
-                                            color: themeRef.textPrimary
-                                            font.pixelSize: themeRef.fontSizeXs
-                                            font.family: themeRef.fontMono
-                                            elide: Text.ElideRight
-                                            width: parent.width - themeRef.spacingSm * 2
-                                        }
-                                        
-                                        width: Math.min(
-                                            Math.max(tagItemText.implicitWidth + themeRef.spacingMd, 60),
-                                            parent ? parent.width - themeRef.spacingSm : 200
-                                        )
-                                    }
+                                visible: root.tags.length > 0
+                                spacing: 8
+
+                                Label {
+                                    text: qsTr("Tags")
+                                    color: root.themeRef.textPrimary
+                                    font.weight: Font.DemiBold
                                 }
-                            }
-                        }
-                        
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: themeRef.spacingXs
-                            visible: root.imageTimestamp > 0
-                            
-                            Text {
-                                text: qsTr("Loaded")
-                                color: themeRef.textMuted
-                                font.pixelSize: themeRef.fontSizeSm
-                                font.family: themeRef.fontMono
-                            }
-                            
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: themeRef.spacingSm
-                                
-                                Icon {
-                                    Layout.alignment: Qt.AlignVCenter
-                                    size: themeRef.iconSm
-                                    source: "resources/icons/calendar.svg"
-                                    color: themeRef.textMuted
-                                }
-                                
-                                Text {
+
+                                Flow {
+                                    id: tagFlow
                                     Layout.fillWidth: true
-                                    text: {
-                                        if (root.imageTimestamp <= 0) return ""
-                                        var date = new Date(root.imageTimestamp * 1000)
-                                        return Qt.formatDateTime(date, "dd.MM.yyyy HH:mm")
+                                    Layout.preferredHeight: implicitHeight
+                                    spacing: 5
+
+                                    Repeater {
+                                        model: root.tags
+                                        delegate: Rectangle {
+                                            id: tagChip
+                                            required property string modelData
+                                            width: Math.min(tagLabel.implicitWidth + 16, tagFlow.width)
+                                            height: 26
+                                            radius: root.themeRef.radiusSm
+                                            color: root.themeRef.backgroundSecondary
+                                            border.color: root.themeRef.border
+
+                                            Label {
+                                                id: tagLabel
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 8
+                                                anchors.rightMargin: 8
+                                                verticalAlignment: Text.AlignVCenter
+                                                elide: Text.ElideRight
+                                                text: tagChip.modelData
+                                                textFormat: Text.PlainText
+                                                color: root.themeRef.textSecondary
+                                                font.pixelSize: 12
+                                            }
+                                        }
                                     }
-                                    color: themeRef.textSecondary
-                                    font.pixelSize: themeRef.fontSizeSm
-                                    font.family: themeRef.fontMono
-                                    elide: Text.ElideRight
                                 }
                             }
-                        }
-                        
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: themeRef.spacingXs
-                            visible: root.imageUrl.length > 0
-                            
-                            RowLayout {
+
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: themeRef.spacingSm
-                                
-                                Text {
-                                    text: qsTr("URL")
-                                    color: themeRef.textMuted
-                                    font.pixelSize: themeRef.fontSizeSm
-                                    font.family: themeRef.fontMono
-                                }
-                                
-                                Item { Layout.fillWidth: true }
-                                
-                                Rectangle {
-                                    Layout.preferredWidth: themeRef.buttonIconSizeXs
-                                    Layout.preferredHeight: themeRef.buttonIconSizeXs
-                                    radius: themeRef.radiusSm
-                                    color: copyUrlHover.hovered ? themeRef.surfaceHover : themeRef.transparent
-                                    border.width: copyUrlHover.hovered ? themeRef.borderWidthThin : themeRef.borderWidthNone
-                                    border.color: themeRef.border
-                                    
-                                    HoverHandler { id: copyUrlHover }
-                                    TapHandler {
-                                        onTapped: {
+                                visible: !!root.imageUrl
+                                spacing: 4
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("URL")
+                                        color: root.themeRef.textPrimary
+                                        font.weight: Font.DemiBold
+                                    }
+
+                                    ViewerButton {
+                                        id: copyButton
+                                        iconName: copyFeedback.running ? "check" : "copy"
+                                        text: copyFeedback.running ? qsTr("URL copied") : qsTr("Copy URL")
+                                        onClicked: {
                                             urlText.selectAll()
                                             urlText.copy()
                                             urlText.deselect()
+                                            copyFeedback.restart()
                                         }
-                                    }
-                                    
-                                    Icon {
-                                        anchors.centerIn: parent
-                                        size: themeRef.iconSm
-                                        source: "resources/icons/copy.svg"
-                                        color: copyUrlHover.hovered ? themeRef.accent : themeRef.textMuted
-                                    }
-                                    
-                                    ToolTip {
-                                        visible: copyUrlHover.hovered
-                                        text: qsTr("Copy URL")
-                                        delay: themeRef.tooltipDelay
-                                    }
-                                    
-                                    scale: copyUrlHover.hovered ? themeRef.scaleHover : 1.0
-                                    Behavior on scale {
-                                        NumberAnimation { 
-                                            duration: themeRef.animFast
-                                            easing.type: themeRef.easingSmooth
+
+                                        Timer { id: copyFeedback; interval: 1500 }
+                                        Connections {
+                                            target: root
+                                            function onImageIdChanged() { copyFeedback.stop() }
                                         }
                                     }
                                 }
-                            }
-                            
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: Math.max(60, urlText.implicitHeight + themeRef.spacingMd)
-                                Layout.maximumWidth: parent.width
-                                radius: themeRef.radiusSm
-                                color: themeRef.surface
-                                border.width: themeRef.borderWidthThin
-                                border.color: themeRef.border
-                                clip: true
-                                
-                                TextEdit {
-                                    id: urlText
-                                    anchors.fill: parent
-                                    anchors.margins: themeRef.spacingSm
-                                    text: root.imageUrl
-                                    color: themeRef.textMuted
-                                    font.pixelSize: themeRef.fontSizeXs
-                                    font.family: themeRef.fontMono
-                                    wrapMode: TextEdit.Wrap
-                                    readOnly: true
-                                    selectByMouse: true
-                                    width: parent.width - themeRef.spacingSm * 2
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: urlText.implicitHeight + 20
+                                    radius: root.themeRef.radiusMd
+                                    color: root.themeRef.backgroundSecondary
+                                    border.color: root.themeRef.border
+
+                                    TextEdit {
+                                        id: urlText
+                                        x: 10
+                                        y: 10
+                                        width: parent.width - 20
+                                        text: root.imageUrl
+                                        textFormat: TextEdit.PlainText
+                                        readOnly: true
+                                        selectByMouse: true
+                                        wrapMode: TextEdit.WrapAnywhere
+                                        color: root.themeRef.textSecondary
+                                        selectionColor: root.themeRef.accent
+                                        selectedTextColor: root.themeRef.textOnAccent
+                                        font.pixelSize: 12
+                                        Accessible.name: qsTr("URL")
+                                    }
                                 }
                             }
                         }
-                        
-                        Item { Layout.fillHeight: true }
                     }
                 }
             }
         }
     }
-    
-    component InfoCard: Rectangle {
-        id: infoCard
-        Layout.preferredHeight: infoCardContent.implicitHeight + themeRef.spacingMd * 2
-        radius: themeRef.radiusMd
-        color: themeRef.surface
-        border.width: themeRef.borderWidthThin
-        border.color: themeRef.border
-        
-        required property QtObject themeRef
-        property string label: ""
-        property string value: ""
-        property color valueColor: themeRef.textPrimary
-        
-        ColumnLayout {
-            id: infoCardContent
-            anchors.fill: parent
-            anchors.margins: themeRef.spacingMd
-            spacing: themeRef.spacingXs
-            width: parent.width - themeRef.spacingMd * 2
-            
-            Text {
-                Layout.fillWidth: true
-                text: infoCard.label
-                color: themeRef.textMuted
-                font.pixelSize: themeRef.fontSizeSm
-                font.family: themeRef.fontMono
-                elide: Text.ElideRight
+
+    component ViewerButton: Button {
+        id: control
+        property string iconName: ""
+        property bool showText: false
+        property bool selected: false
+        property color selectedColor: root.themeRef.accent
+        property color selectedBackground: root.themeRef.accentMuted
+
+        implicitWidth: showText ? 52 : root.width < 420 ? 36 : 40
+        implicitHeight: root.width < 420 ? 36 : 40
+        padding: 0
+        hoverEnabled: true
+        Accessible.name: text
+        ToolTip.visible: hovered || visualFocus
+        ToolTip.delay: root.themeRef.tooltipDelay
+        ToolTip.text: text
+
+        contentItem: Item {
+            Label {
+                anchors.centerIn: parent
+                visible: control.showText
+                text: control.text
+                color: root.themeRef.textPrimary
+                opacity: control.enabled ? 1 : 0.55
+                font.family: root.themeRef.fontMono
+                font.pixelSize: 12
             }
-            
-            Text {
-                Layout.fillWidth: true
-                text: infoCard.value
-                color: infoCard.valueColor
-                font.pixelSize: themeRef.fontSizeMd
-                font.family: themeRef.fontSecondary
-                elide: Text.ElideRight
-                wrapMode: Text.WordWrap
+
+            Components.Icon {
+                anchors.centerIn: parent
+                size: 18
+                source: control.iconName ? "resources/icons/" + control.iconName + ".svg" : ""
+                opacity: control.enabled ? 1 : 0.4
+                color: control.selected ? control.selectedColor : root.themeRef.textPrimary
             }
+        }
+
+        background: Rectangle {
+            radius: root.themeRef.radiusSm
+            color: control.down ? root.themeRef.surfaceActive
+                                : control.selected ? control.selectedBackground
+                                : control.hovered ? root.themeRef.surfaceHover : "transparent"
+            border.color: control.visualFocus ? root.themeRef.borderFocus : "transparent"
+            border.width: control.visualFocus ? 2 : 0
         }
     }
-    
-    component StatusBadge: Rectangle {
-        id: statusBadge
-        height: themeRef.buttonHeightXxs
-        radius: themeRef.radiusSm
-        color: statusBadge.backgroundColor
-        border.width: themeRef.borderWidthThin
-        border.color: Qt.rgba(statusBadge.color.r, statusBadge.color.g, statusBadge.color.b, 0.3)
-        
-        required property QtObject themeRef
-        required property string text
-        required property color color
-        required property color backgroundColor
-        property string icon: ""
-        
-        Row {
-            id: badgeRow
-            anchors.left: parent.left
-            anchors.leftMargin: themeRef.spacingSm
-            anchors.right: parent.right
-            anchors.rightMargin: themeRef.spacingSm
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: themeRef.spacingXs
-            visible: statusBadge.text.length > 0
-            
-            Icon {
-                visible: statusBadge.icon.length > 0
-                size: themeRef.iconXs
-                source: statusBadge.icon
-                color: statusBadge.color
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            
-            Text {
-                id: badgeText
-                text: statusBadge.text
-                color: statusBadge.color
-                font.pixelSize: themeRef.fontSizeXs
-                font.bold: statusBadge.icon.length === 0
-                font.family: themeRef.fontMono
-                elide: Text.ElideRight
-                width: Math.min(implicitWidth, parent.parent ? parent.parent.width - themeRef.spacingMd : implicitWidth)
-            }
+
+    component MetadataRow: RowLayout {
+        id: row
+        required property string label
+        required property string value
+        Layout.fillWidth: true
+        spacing: 8
+
+        Label {
+            Layout.preferredWidth: 96
+            Layout.alignment: Qt.AlignTop
+            text: row.label
+            color: root.themeRef.textMuted
+            font.pixelSize: 13
+            wrapMode: Text.Wrap
         }
-        
-        width: Math.min(
-            Math.max(badgeRow.implicitWidth + themeRef.spacingMd, badgeText.implicitWidth + (statusBadge.icon.length > 0 ? themeRef.spacingXs + 10 : 0) + themeRef.spacingMd),
-            parent ? parent.width : 200
-        )
+
+        Label {
+            Layout.fillWidth: true
+            text: row.value
+            textFormat: Text.PlainText
+            color: root.themeRef.textPrimary
+            font.pixelSize: 13
+            wrapMode: Text.Wrap
+        }
     }
 }

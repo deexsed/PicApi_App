@@ -30,16 +30,17 @@ QtObject {
     
     // Available built-in themes
     readonly property var availableThemes: [
-        { id: "dark", name: "Premium Dark", isDark: true },
-        { id: "light", name: "Premium Light", isDark: false }
+        { id: "dark", name: darkTheme.themeName, isDark: true },
+        { id: "light", name: lightTheme.themeName, isDark: false }
     ]
     
     // Switch theme function
     function setTheme(themeId) {
         if (themeId === "dark" || themeId === "light") {
-            currentThemeId = themeId
             if (settingsManager) {
                 settingsManager.theme = themeId
+            } else {
+                currentThemeId = themeId
             }
         }
     }
@@ -212,11 +213,17 @@ QtObject {
     // TYPOGRAPHY
     // ─────────────────────────────────────────────────────────────────────────────
     
-    readonly property string fontPrimary: "JetBrains Mono, Consolas, SF Mono, monospace"
-    readonly property string fontSecondary: "Inter, Segoe UI, sans-serif"
-    readonly property string fontDisplay: "Orbitron, JetBrains Mono, monospace"
-    readonly property string fontMono: "JetBrains Mono, Consolas, Courier New, monospace"
-    readonly property string fontFamily: fontSecondary
+    readonly property string fontFamily: Qt.platform.os === "windows" ? "Segoe UI"
+                                       : Qt.platform.os === "osx" ? "Helvetica Neue" : "sans-serif"
+    readonly property string fontPrimary: fontFamily
+    readonly property string fontSecondary: fontFamily
+    readonly property string fontDisplay: fontFamily
+    readonly property string fontMono: Qt.platform.os === "windows" ? "Consolas"
+                                     : Qt.platform.os === "osx" ? "Menlo" : "monospace"
+
+    readonly property color mediaCanvas: backgroundTertiary
+    readonly property color heroBackground: Qt.tint(surface, Qt.rgba(accent.r, accent.g, accent.b, isDark ? 0.05 : 0.045))
+    readonly property color heroTint: Qt.tint(heroBackground, Qt.rgba(accent.r, accent.g, accent.b, isDark ? 0.22 : 0.12))
     
     readonly property int fontSizeXxs: 10
     readonly property int fontSizeXxxs: 11
@@ -419,7 +426,7 @@ QtObject {
     readonly property int separatorWidth: 1
     
     // Viewer page sizes
-    readonly property int viewerInfoPanelWidth: 320
+    readonly property int viewerInfoPanelWidth: 288
     
     // History page sizes
     readonly property int historyCardHeight: 46

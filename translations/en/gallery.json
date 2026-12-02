@@ -1,29 +1,49 @@
 {
   "contexts": {
     "GalleryPage": {
+      "Loading images…": "Loading images…",
+      "Enable an image source in Settings": "Enable an image source in Settings",
+      "No new images in the last request": "No new images in the last request",
       "Gallery": "Gallery",
       "%1 images": "%1 images",
-      "Small": "Small",
-      "Medium": "Medium",
-      "Large": "Large",
-      "Shown": "Shown",
-      "Hidden": "Hidden",
+      "Filters active": "Filters active",
+      "Filters": "Filters",
+      "Small tiles": "Small tiles",
+      "Large tiles": "Large tiles",
+      "Medium tiles": "Medium tiles",
+      "Tile size": "Tile size",
+      "Clear gallery": "Clear gallery",
+      "No matching images": "No matching images",
       "No images yet": "No images yet",
-      "Images will load automatically as you scroll": "Images will load automatically as you scroll"
-    },
-    "ImageGrid": {
-      "Loading more...": "Loading more..."
+      "Reset filters": "Reset filters",
+      "Load more": "Load more",
+      "Source": "Source",
+      "All sources": "All sources",
+      "All tags": "All tags",
+      "Request NSFW images": "Request NSFW images",
+      "Show NSFW previews": "Show NSFW previews",
+      "Clear gallery?": "Clear gallery?",
+      "Remove all images from the current gallery?": "Remove all images from the current gallery?",
+      "Gallery actions": "Gallery actions",
+      "Cancel": "Cancel",
+      "Reset": "Reset",
+      "Close filters": "Close filters",
+      "Tags": "Tags",
+      "Search tags": "Search tags",
+      "No matching tags": "No matching tags",
+      "Remove tag %1": "Remove tag %1",
+      "Add tag %1": "Add tag %1",
+      "Any tag": "Any tag",
+      "Apply tags": "Apply tags",
+      "These sources can match all tags in loaded images only": "These sources can match all tags in loaded images only"
     },
     "ImageCard": {
-      "Failed": "Failed"
-    },
-    "TagSelector": {
-      "Filters": "Filters",
-      "Reset": "Reset",
-      "Source": "Source",
-      "Tags": "Tags",
-      "Loaded:": "Loaded:",
-      "tags": "tags"
+      "Open image": "Open image",
+      "Preview unavailable": "Preview unavailable",
+      "Remove from favorites": "Remove from favorites",
+      "Add to favorites": "Add to favorites",
+      "Loading preview…": "Loading preview…",
+      "Blurred NSFW preview": "Blurred NSFW preview"
     },
     "SearchBar": {
       "Search...": "Search..."

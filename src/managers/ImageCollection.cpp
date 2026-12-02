@@ -222,8 +222,7 @@ int ImageCollection::enforceMaxSize(int maxSize)
     }
     
     if (removed > 0) {
-        LOG_DEBUG(Logger::CATEGORY_GENERAL, 
-            QString("ImageCollection: enforced max size, removed %1 old images").arg(removed));
+        qCDebug(logImage).noquote() << QString("ImageCollection: enforced max size, removed %1 old images").arg(removed);
     }
     
     return removed;

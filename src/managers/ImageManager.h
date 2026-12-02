@@ -10,11 +10,13 @@
 #include <QTimer>
 #include <QUrl>
 #include <QHash>
+#include <QCache>
 #include <QPointer>
 #include <memory>
 #include "ApiManager.h"
 #include "../core/interfaces/IImageManager.h"
 #include "../core/Constants.h"
+#include "../utils/ImagePreview.h"
 
 class CacheManager;
 class LockManager;
@@ -130,6 +132,7 @@ public:
     
     // Download to file
     Q_INVOKABLE void saveImageToFile(const QString &imageId, const QString &filePath) override;
+    Q_INVOKABLE void saveImageToFolder(const QString &imageId, const QUrl &folder, bool animated);
     
     // Image data access
     QImage getImage(const QString &imageId) const override;
@@ -153,9 +156,15 @@ public:
     
     // Add image from API response
     void addImage(const ImageInfo &info) override;
+    bool rememberImageMetadata(const ImageInfo &info);
     
-    Q_INVOKABLE void retainPreview(const QString &imageId, bool highPriority = false);
+    Q_INVOKABLE void retainPreview(const QString &imageId, const QUrl &imageUrl, bool highPriority);
+    Q_INVOKABLE void prioritizePreview(const QString &imageId);
     Q_INVOKABLE void releasePreview(const QString &imageId);
+    Q_INVOKABLE void markPreviewShown(const QString &imageId);
+    QImage galleryThumbnail(const QString &imageId) const;
+    void restoreCachedGallery(const QStringList &enabledSources);
+    void saveCachedGallery();
 
 signals:
     void cachedCountChanged();
@@ -164,7 +173,7 @@ signals:
     void downloadProgressChanged();
     void imageAdded(const ImageInfo &info);
     void imageCached(const QString &imageId);
-    void previewFinished(const QString &imageId, const QUrl &source, bool animated);
+    void previewFinished(const QString &imageId, const QUrl &source, bool animated, bool previouslyShown);
     void imagesCleared();
     void downloadError(const QString &imageId, const QString &error);
     void imageSaved(const QString &imageId, const QString &path);
@@ -185,23 +194,13 @@ private slots:
      */
     void onImageSaved(const QString &imageId, const QString &filePath);
     
-    void onPreviewFinished(const QString &imageId, const QUrl &source, bool animated);
+    void onPreviewFinished(const QString &imageId, const ImagePreview &result);
 
 private:
     /**
      * @brief Очистить старые изображения из памяти
      */
     void cleanupOldImages();
-    
-    /**
-     * @brief Загрузить метаданные кэшированных изображений
-     */
-    void loadCachedImages();
-    
-    /**
-     * @brief Сохранить метаданные кэшированных изображений
-     */
-    void saveCachedImagesMeta();
     
     /**
      * @brief Обработать очередь загрузок
@@ -230,10 +229,11 @@ private:
     struct Preview {
         int consumers = 0;
         bool finished = false;
-        QUrl source;
-        bool animated = false;
+        ImagePreview result;
     };
     QHash<QString, Preview> m_previews;
+    QCache<QString, ImagePreview> m_recentPreviews{50 * 1024 * 1024};
+    mutable QMutex m_previewMutex;
 
     // Таймеры
     QTimer *m_cleanupTimer;

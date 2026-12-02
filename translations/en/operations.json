@@ -25,6 +25,31 @@
       "Old files cleaned up": "Old files cleaned up",
       "Cleanup error": "Cleanup error",
       "Cache cleanup failed": "Cache cleanup failed"
+    },
+    "ApiManager": {
+      "API request": "API request",
+      "Could not remove the API credential from the system store.": "Could not remove the API credential from the system store.",
+      "%1 requires valid credentials.": "%1 requires valid credentials.",
+      "%1 requires at least one category.": "%1 requires at least one category.",
+      "No API sources enabled.": "No API sources enabled.",
+      "HTTP 429. The server requested a longer pause.": "HTTP 429. The server requested a longer pause.",
+      "JSON response exceeds 1 MiB.": "JSON response exceeds 1 MiB.",
+      "Request timed out.": "Request timed out.",
+      "HTTP %1.": "HTTP %1.",
+      "Network error (%1).": "Network error (%1).",
+      "Invalid JSON response.": "Invalid JSON response.",
+      "The API returned an error response.": "The API returned an error response.",
+      "No tags found in the response.": "No tags found in the response.",
+      "%1: %2": "%1: %2",
+      "The response does not contain a valid image URL.": "The response does not contain a valid image URL.",
+      "The image rating does not match the requested mode.": "The image rating does not match the requested mode.",
+      "Unknown custom provider.": "Unknown custom provider.",
+      "Check the API URL, endpoint and JSON paths.": "Check the API URL, endpoint and JSON paths.",
+      "An API that supports NSFW must use {type} in its image endpoint.": "An API that supports NSFW must use {type} in its image endpoint.",
+      "This image endpoint requires at least one category.": "This image endpoint requires at least one category.",
+      "API credentials require HTTPS or a loopback address.": "API credentials require HTTPS or a loopback address.",
+      "Enter valid API credentials.": "Enter valid API credentials.",
+      "Could not update the API credential in the system store.": "Could not update the API credential in the system store."
     }
   }
 }

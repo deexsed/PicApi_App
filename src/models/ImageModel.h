@@ -2,7 +2,9 @@
 #define IMAGEMODEL_H
 
 #include <QAbstractListModel>
+#include <QHash>
 #include <QPointer>
+#include <QSet>
 #include "ApiManager.h"
 
 class ImageManager;
@@ -12,7 +14,8 @@ class ImageModel : public QAbstractListModel
 {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
-    Q_PROPERTY(QString filterTag READ filterTag WRITE setFilterTag NOTIFY filterTagChanged)
+    Q_PROPERTY(QStringList filterTags READ filterTags NOTIFY tagFilterChanged)
+    Q_PROPERTY(bool matchAllTags READ matchAllTags NOTIFY tagFilterChanged)
     Q_PROPERTY(QString filterApi READ filterApi WRITE setFilterApi NOTIFY filterApiChanged)
     Q_PROPERTY(bool hasNsfwImages READ hasNsfwImages NOTIFY hasNsfwImagesChanged)
     
@@ -20,6 +23,7 @@ public:
     enum Roles {
         IdRole = Qt::UserRole + 1,
         UrlRole,
+        PreviewUrlRole,
         LocalPathRole,
         SourceApiRole,
         TagRole,
@@ -38,6 +42,7 @@ public:
     
     void setImageManager(ImageManager *manager);
     void setFavoriteManager(FavoriteManager *manager);
+    void setNsfwAllowed(bool allowed);
     
     // QAbstractListModel interface
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
@@ -46,14 +51,19 @@ public:
     
     int count() const;
     
-    QString filterTag() const { return m_filterTag; }
-    void setFilterTag(const QString &tag);
+    const QStringList &filterTags() const { return m_filterTags; }
+    bool matchAllTags() const { return m_matchAllTags; }
     
     QString filterApi() const { return m_filterApi; }
     void setFilterApi(const QString &api);
     
     bool hasNsfwImages() const;
+    bool containsImage(const QString &id) const { return m_imageIds.contains(id); }
+    bool matchesFilters(const ImageInfo &info) const;
     
+    Q_INVOKABLE void setTagFilter(const QStringList &tags, bool matchAll);
+    Q_INVOKABLE void clearFilters();
+    Q_INVOKABLE void restoreForViewer(int row);
     Q_INVOKABLE QVariantMap getImage(int index) const;
     Q_INVOKABLE int indexOf(const QString &imageId) const;
     
@@ -64,7 +74,7 @@ public slots:
     
 signals:
     void countChanged();
-    void filterTagChanged();
+    void tagFilterChanged();
     void filterApiChanged();
     void hasNsfwImagesChanged();
     
@@ -73,18 +83,20 @@ private slots:
     void onFavoriteToggled(const QString &imageId, bool isFavorite);
     
 private:
+    void setFilters(const QStringList &tags, const QString &api, bool matchAll);
     void applyFilters();
-    bool matchesFilters(const ImageInfo &info) const;
     
     QPointer<ImageManager> m_imageManager;
     QPointer<FavoriteManager> m_favoriteManager;
     
-    // Хранить копии ImageInfo для гарантии доступности метаданных
-    // даже после очистки памяти в ImageCollection
-    QList<ImageInfo> m_allImages;
-    QList<ImageInfo> m_filteredImages;
-    QMap<QString, int> m_filteredIndexMap;  // imageId -> index в m_filteredImages для O(1) поиска
-    QString m_filterTag;
+    QList<ImageInfo> m_images;
+    QList<int> m_visibleRows;
+    QSet<QString> m_imageIds;
+    QHash<QString, int> m_visibleIndex;
+    bool m_hasNsfwImages = false;
+    bool m_nsfwAllowed = false;
+    QStringList m_filterTags;
+    bool m_matchAllTags = false;
     QString m_filterApi;
 };
 

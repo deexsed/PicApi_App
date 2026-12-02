@@ -24,6 +24,8 @@ QByteArray ImageMetadataPersistence::serializeMetadata(const QList<ImageInfo> &i
         QJsonObject obj;
         obj["id"] = img.id;
         obj["url"] = img.url;
+        if (!img.previewUrl.isEmpty())
+            obj["previewUrl"] = img.previewUrl;
         obj["sourceApi"] = img.sourceApi;
         obj["tag"] = img.tag;
         obj["tags"] = QJsonArray::fromStringList(img.tags);
@@ -58,6 +60,7 @@ QList<ImageInfo> ImageMetadataPersistence::deserializeMetadata(const QByteArray 
         ImageInfo info;
         info.id = obj["id"].toString();
         info.url = obj["url"].toString();
+        info.previewUrl = obj["previewUrl"].toString();
         info.sourceApi = obj["sourceApi"].toString();
         info.tag = obj["tag"].toString();
         info.isGif = obj["isGif"].toBool();

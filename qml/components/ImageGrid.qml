@@ -1,320 +1,282 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
+import QtQuick.Controls.Basic
 
-Item {
-    id: root
-    
+GridView {
+    id: grid
+
     required property QtObject themeRef
-    property alias model: gridView.model
-    property bool showNsfwImages: false  // Whether to show NSFW without blur
-    property bool isLoading: false  // Whether more images are being loaded
-    
-    readonly property int targetCellSize: {
-        var size = settingsManager.imageSize
-        if (size === "small") return themeRef.imageSizeSmall
-        if (size === "large") return themeRef.imageSizeLarge
-        return themeRef.imageSizeNormal
-    }
-    
-    readonly property int columns: {
-        if (width <= 0) return 1
-        var spacing = themeRef.spacingMd
-        var targetSize = targetCellSize
-        return Math.max(1, Math.floor(width / (targetSize + spacing)))
-    }
-    
-    readonly property int cellSize: {
-        if (columns <= 0) return targetCellSize
-        var spacing = themeRef.spacingMd
-        return Math.floor((width - spacing * (columns + 1)) / columns)
-    }
-    
+    required property string density
+    required property bool showNsfw
+    required property bool autoplay
     signal imageClicked(string imageId, int index)
-    signal loadMoreRequested()
 
-    property int lastRequestedCount: -1
+    readonly property int gap: 14
+    readonly property int rowGap: 16
+    readonly property int captionHeight: 28
+    readonly property int scrollbarSpace: 10
+    readonly property bool nearEnd: height > 0
+        && contentHeight - (contentY - originY + height) <= Math.max(height * 0.65, cellHeight)
+    property int columns: 1
+    property bool previewsLoading: false
+    readonly property real viewportOffset: Math.max(0, contentY - originY)
+    readonly property int firstVisibleIndex: Math.floor(viewportOffset / cellHeight) * columns
+    readonly property int visibleEnd: Math.min(count, Math.ceil((viewportOffset + height) / cellHeight) * columns)
 
-    function checkLoadMore() {
-        if (!visible || isLoading || !gridView.model || gridView.height <= 0
-                || gridView.count === lastRequestedCount)
+    function updateVisiblePreviewStatus() {
+        let waiting = false
+        if (visible && height > 0) {
+            for (let i = firstVisibleIndex; i < visibleEnd; ++i) {
+                const tile = itemAtIndex(i)
+                if (!tile || tile.pooled) {
+                    waiting = true
+                    continue
+                }
+                if (tile.previewSkipped || tile.imageShown)
+                    continue
+                // A slow preview must not delay the ones already decoded.
+                if (tile.thumbnailReady)
+                    tile.presentedId = tile.imageId
+                else
+                    waiting = true
+            }
+        }
+        previewsLoading = waiting
+    }
+
+    function schedulePreviewStatus() {
+        Qt.callLater(updateVisiblePreviewStatus)
+    }
+
+    onFirstVisibleIndexChanged: schedulePreviewStatus()
+    onVisibleEndChanged: schedulePreviewStatus()
+    onVisibleChanged: {
+        if (!visible)
+            middleScroll.engaged = false
+        schedulePreviewStatus()
+    }
+    onActiveFocusChanged: {
+        if (!activeFocus)
+            middleScroll.engaged = false
+    }
+
+    function resetPosition() {
+        middleScroll.engaged = false
+        cancelFlick()
+        positionViewAtBeginning()
+    }
+
+    function updateGeometry() {
+        if (width <= scrollbarSpace)
+            return
+        const target = density === "small" ? themeRef.imageSizeSmall
+                     : density === "large" ? themeRef.imageSizeLarge
+                     : themeRef.imageSizeNormal
+        const available = width - scrollbarSpace
+        const nextColumns = Math.max(1, Math.floor((available + gap) / (target + gap)))
+        const nextWidth = Math.floor(available / nextColumns)
+        const nextHeight = Math.round((nextWidth - gap) * 0.75) + captionHeight + rowGap
+        if (columns === nextColumns && cellWidth === nextWidth && cellHeight === nextHeight)
             return
 
-        const viewportBottom = gridView.contentY + gridView.height
-        const reserve = Math.max(gridView.height, 2 * gridView.cellHeight)
-        if (gridView.contentHeight - viewportBottom <= reserve) {
-            lastRequestedCount = gridView.count
-            loadMoreRequested()
+        const top = Math.max(0, contentY - originY)
+        const anchor = Math.min(count - 1, Math.floor(top / cellHeight) * columns)
+        const offset = (top % cellHeight) / cellHeight
+        cancelFlick()
+        columns = nextColumns
+        cellWidth = nextWidth
+        cellHeight = nextHeight
+        forceLayout()
+        if (anchor >= 0) {
+            positionViewAtIndex(anchor, GridView.Beginning)
+            const wanted = originY + Math.floor(anchor / columns) * cellHeight + offset * cellHeight
+            contentY = Math.min(wanted, originY + Math.max(0, contentHeight - height))
         }
     }
 
-    onVisibleChanged: {
-        if (visible) {
-            lastRequestedCount = -1
-            Qt.callLater(checkLoadMore)
+    onWidthChanged: Qt.callLater(updateGeometry)
+    onDensityChanged: Qt.callLater(updateGeometry)
+    Component.onCompleted: updateGeometry()
+
+    clip: true
+    reuseItems: true
+    cellWidth: themeRef.imageSizeNormal + gap
+    cellHeight: Math.round(themeRef.imageSizeNormal * 0.75) + captionHeight + rowGap
+    cacheBuffer: cellHeight
+    boundsBehavior: Flickable.StopAtBounds
+    keyNavigationEnabled: false
+    currentIndex: -1
+    focus: true
+
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_Escape && middleScroll.engaged) {
+            middleScroll.engaged = false
+            event.accepted = true
+        } else if (event.key === Qt.Key_Home) {
+            resetPosition()
+            event.accepted = true
+        } else if (event.key === Qt.Key_End) {
+            middleScroll.engaged = false
+            positionViewAtEnd()
+            event.accepted = true
         }
     }
-    onIsLoadingChanged: {
-        if (!isLoading)
-            Qt.callLater(checkLoadMore)
+
+    ScrollBar.vertical: ScrollBar {
+        id: scroll
+        policy: grid.contentHeight > grid.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
+        width: grid.scrollbarSpace
+        padding: 2
+        hoverEnabled: true
+        contentItem: Rectangle {
+            implicitWidth: 6
+            radius: 3
+            color: scroll.hovered || scroll.pressed ? grid.themeRef.scrollbarHandleHover
+                                                   : grid.themeRef.scrollbarHandle
+        }
     }
 
-    GridView {
-        id: gridView
+    MouseArea {
+        id: middleScroll
+        parent: grid
         anchors.fill: parent
-        cellWidth: root.cellSize + themeRef.spacingMd
-        cellHeight: root.cellSize + themeRef.spacingMd
-        clip: true
-        cacheBuffer: cellHeight
-        boundsBehavior: Flickable.StopAtBounds
-        flickDeceleration: 2000  // Более плавное замедление
-        maximumFlickVelocity: themeRef.flickVelocityMax
-        preferredHighlightBegin: 0
-        preferredHighlightEnd: 0
-        displayMarginBeginning: 0
-        displayMarginEnd: 0
-        reuseItems: true
-        
-        onContentYChanged: Qt.callLater(root.checkLoadMore)
-        onContentHeightChanged: Qt.callLater(root.checkLoadMore)
-        onHeightChanged: Qt.callLater(root.checkLoadMore)
-        
-        property bool middleMouseScrolling: false
-        property point middleMouseStartPos: Qt.point(0, 0)
-        property real middleMouseStartContentY: 0
-        
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.MiddleButton
-            cursorShape: parent.middleMouseScrolling ? Qt.BlankCursor : Qt.ArrowCursor
-            z: -1  // Behind GridView
-            
-            onPressed: function(mouse) {
-                if (mouse.button === Qt.MiddleButton) {
-                    gridView.middleMouseScrolling = true
-                    gridView.middleMouseStartPos = Qt.point(mouse.x, mouse.y)
-                    gridView.middleMouseStartContentY = gridView.contentY
-                }
+        z: 1
+        acceptedButtons: engaged ? Qt.AllButtons : Qt.MiddleButton
+        preventStealing: true
+        hoverEnabled: engaged
+        cursorShape: engaged ? Qt.SizeVerCursor : undefined
+
+        property bool engaged: false
+        property real pressX
+        property real pressY
+        property real pointerY
+        readonly property real scrollEnd: grid.originY + Math.max(0, grid.contentHeight - grid.height)
+        readonly property real velocity: {
+            if (!engaged || !containsMouse)
+                return 0
+            const offset = pointerY - pressY
+            const distance = Math.max(0, Math.abs(offset) - 10)
+            return Math.sign(offset) * Math.min(2400, distance * (5 + distance * 0.045))
+        }
+        readonly property bool scrolling: velocity < 0 ? grid.contentY > grid.originY
+            : velocity > 0 && grid.contentY < scrollEnd
+
+        onScrollEndChanged: {
+            if (scrollEnd <= grid.originY)
+                engaged = false
+        }
+
+        onPressed: mouse => {
+            if (engaged) {
+                engaged = false
+                return
             }
-            
-            onPositionChanged: function(mouse) {
-                if (gridView.middleMouseScrolling) {
-                    var deltaY = mouse.y - gridView.middleMouseStartPos.y
-                    var newContentY = gridView.middleMouseStartContentY - deltaY
-                    gridView.contentY = Math.max(0, Math.min(gridView.contentHeight - gridView.height, newContentY))
-                }
+            if (scrollEnd <= grid.originY) {
+                mouse.accepted = false
+                return
             }
-            
-            onReleased: function(mouse) {
-                if (mouse.button === Qt.MiddleButton) {
-                    gridView.middleMouseScrolling = false
-                }
+            grid.cancelFlick()
+            grid.forceActiveFocus(Qt.MouseFocusReason)
+            pressX = mouse.x
+            pressY = mouse.y
+            pointerY = mouse.y
+            engaged = true
+        }
+        onPositionChanged: mouse => pointerY = mouse.y
+        onCanceled: engaged = false
+        onWheel: wheel => {
+            engaged = false
+            wheel.accepted = false
+        }
+
+        FrameAnimation {
+            running: middleScroll.scrolling
+            onTriggered: {
+                const next = grid.contentY + middleScroll.velocity * Math.min(frameTime, 0.05)
+                grid.contentY = Math.min(middleScroll.scrollEnd, Math.max(grid.originY, next))
             }
-            
-            Rectangle {
+        }
+
+        Rectangle {
+            visible: middleScroll.engaged
+            x: middleScroll.pressX - width / 2
+            y: middleScroll.pressY - height / 2
+            width: 28
+            height: width
+            radius: width / 2
+            color: grid.themeRef.surface
+            border.color: grid.themeRef.borderFocus
+
+            Text {
                 anchors.centerIn: parent
-                width: themeRef.iconXxl
-                height: themeRef.iconXxl
-                radius: themeRef.radius3xl
-                color: themeRef.glass
-                border.width: themeRef.borderWidthThin
-                border.color: themeRef.glassBorder
-                visible: gridView.middleMouseScrolling
-                z: 1000
-                
-                Icon {
-                    anchors.centerIn: parent
-                    size: themeRef.iconMd
-                    source: gridView.contentY < gridView.middleMouseStartContentY ? 
-                            "resources/icons/chevron-up.svg" : "resources/icons/chevron-down.svg"
-                    color: themeRef.accent
-                }
+                text: "↕"
+                color: grid.themeRef.textPrimary
+                font.pixelSize: 17
             }
         }
-        
-        ScrollBar.vertical: ScrollBar {
-            policy: ScrollBar.AsNeeded
-            
-            background: Rectangle {
-                implicitWidth: themeRef.scrollbarWidth
-                color: themeRef.transparent
-            }
-            
-            contentItem: Rectangle {
-                implicitWidth: themeRef.scrollbarWidth
-                radius: themeRef.scrollbarWidth / 2
-                color: parent.hovered ? themeRef.scrollbarHandleHover : themeRef.scrollbarHandle
-                opacity: parent.active ? themeRef.opacityFull : themeRef.opacityDisabled
-                
-                Behavior on color { ColorAnimation { duration: themeRef.animFast } }
-                Behavior on opacity { NumberAnimation { duration: themeRef.animNormal } }
-            }
-        }
-        
-        delegate: Item {
-            id: delegateItem
-            width: root.cellSize
-            height: root.cellSize
-            
-            property bool pooled: false
-            readonly property real viewportTop: gridView.contentY
-            readonly property real viewportBottom: viewportTop + gridView.height
-            readonly property bool inViewport: !pooled && gridView.visible
-                && y + height > viewportTop && y < viewportBottom
-            readonly property bool nearViewport: !pooled && gridView.visible && gridView.height > 0
-                && y + height > viewportTop - gridView.cellHeight
-                && y < viewportBottom + gridView.cellHeight
+    }
 
-            GridView.onPooled: pooled = true
-            GridView.onReused: pooled = false
+    delegate: Item {
+        id: tile
 
-            ImageCard {
-                id: imageCard
-                anchors.fill: parent
-                
-                themeRef: root.themeRef
-                imageId: model.imageId || ""
-                sourceApi: model.sourceApi || ""
-                tag: model.tag || ""
-                tags: model.tags || []
-                isFavorite: model.isFavorite || false
-                isNsfw: model.isNsfw || false
-                showNsfw: root.showNsfwImages
-                imageIndex: index
-                loadMedia: delegateItem.nearViewport
-                inViewport: delegateItem.inViewport
-                
-                onClicked: root.imageClicked(model.imageId, index)
-                onFavoriteClicked: {
-                    if (userActionTracker) {
-                        var isFavorite = favoriteManager.isFavorite(model.imageId)
-                        userActionTracker.recordUserAction("Favorite toggled in grid", {
-                            "imageId": model.imageId,
-                            "imageIndex": index,
-                            "wasFavorite": isFavorite,
-                            "isFavorite": !isFavorite,
-                            "type": "FavoriteToggle"
-                        })
-                    }
-                    favoriteManager.toggleFavorite(model.imageId)
-                }
-            }
+        required property int index
+        required property string imageId
+        required property string imageUrl
+        required property string previewUrl
+        required property string sourceApi
+        required property string tag
+        required property var tags
+        required property bool isFavorite
+        required property bool isNsfw
+
+        width: grid.cellWidth
+        height: grid.cellHeight
+
+        property bool pooled: false
+        property string presentedId: ""
+        readonly property bool thumbnailReady: card.thumbnailReady
+        readonly property bool imageShown: card.imageReady
+        readonly property bool previewSkipped: card.previewFailed
+        readonly property real viewportTop: grid.contentY
+        readonly property real viewportBottom: viewportTop + grid.height
+        readonly property bool available: !pooled && grid.visible && grid.height > 0
+        readonly property bool onScreen: available && y + height > viewportTop && y < viewportBottom
+        readonly property bool nearScreen: available && y + height > viewportTop - grid.cellHeight
+                                           && y < viewportBottom + grid.cellHeight
+        onPreviewSkippedChanged: grid.schedulePreviewStatus()
+        onThumbnailReadyChanged: grid.schedulePreviewStatus()
+        onImageShownChanged: grid.schedulePreviewStatus()
+        Component.onCompleted: grid.schedulePreviewStatus()
+        GridView.onPooled: {
+            pooled = true
+            presentedId = ""
+            grid.schedulePreviewStatus()
         }
-        
-        onModelChanged: {
-            root.lastRequestedCount = -1
-            Qt.callLater(root.checkLoadMore)
+        GridView.onReused: {
+            pooled = false
+            grid.schedulePreviewStatus()
         }
 
-        Connections {
-            target: gridView.model
-            function onModelReset() {
-                root.lastRequestedCount = -1
-                Qt.callLater(root.checkLoadMore)
-            }
-            function onCountChanged() { Qt.callLater(root.checkLoadMore) }
-        }
-
-        footer: Item {
-            width: gridView.width
-            height: root.isLoading ? 100 : 0
-            visible: root.isLoading
-            
-            Behavior on height {
-                NumberAnimation { 
-                    duration: themeRef.animFast
-                    easing.type: Easing.OutCubic
-                }
-            }
-            
-            Rectangle {
-                anchors.fill: parent
-                color: themeRef.transparent
-            
-            Row {
-                anchors.centerIn: parent
-                    spacing: themeRef.spacingLg
-                visible: root.isLoading
-                
-                    Item {
-                        width: themeRef.iconLg
-                        height: width
-                        anchors.verticalCenter: parent.verticalCenter
-                        
-                        Canvas {
-                            id: footerProgressCanvas
-                            anchors.fill: parent
-                            
-                            property real rotationAngle: 0
-                            property real arcLength: 0.6
-                            
-                            onPaint: {
-                                var ctx = getContext("2d")
-                                ctx.reset()
-                                
-                                var centerX = width / 2
-                                var centerY = height / 2
-                                var radius = (Math.min(width, height) - 4) / 2
-                                var lineWidth = 3
-                                
-                                var startAngle = (rotationAngle * Math.PI / 180) - Math.PI / 2
-                                var endAngle = startAngle + (arcLength * 2 * Math.PI)
-                                
-                                ctx.beginPath()
-                                ctx.arc(centerX, centerY, radius, 0, 2 * Math.PI)
-                                ctx.strokeStyle = Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.2)
-                                ctx.lineWidth = lineWidth
-                                ctx.lineCap = "round"
-                                ctx.stroke()
-                                
-                                ctx.beginPath()
-                                ctx.arc(centerX, centerY, radius, startAngle, endAngle)
-                                ctx.strokeStyle = themeRef.accent
-                                ctx.lineWidth = lineWidth
-                                ctx.lineCap = "round"
-                                ctx.stroke()
-                            }
-                            
-                            NumberAnimation on rotationAngle {
-                                running: root.isLoading
-                                from: 0
-                                to: 360
-                                duration: themeRef.animVerySlow
-                                loops: Animation.Infinite
-                            }
-                            
-                            SequentialAnimation on arcLength {
-                    running: root.isLoading
-                                loops: Animation.Infinite
-                                NumberAnimation {
-                                    from: 0.2
-                                    to: 0.8
-                                    duration: themeRef.animSlow
-                                    easing.type: Easing.InOutQuad
-                                }
-                                NumberAnimation {
-                                    from: 0.8
-                                    to: 0.2
-                                    duration: themeRef.animSlow
-                                    easing.type: Easing.InOutQuad
-                                }
-                            }
-                            
-                            onRotationAngleChanged: requestPaint()
-                            onArcLengthChanged: requestPaint()
-                        }
-                }
-                
-                Text {
-                    text: qsTr("Loading more...")
-                        color: themeRef.textSecondary
-                        font.pixelSize: themeRef.fontSizeMd
-                    font.family: themeRef.fontSecondary
-                        font.weight: Font.Medium
-                    anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-            }
+        ImageCard {
+            id: card
+            width: Math.max(1, tile.width - grid.gap)
+            height: Math.max(1, tile.height - grid.rowGap)
+            themeRef: grid.themeRef
+            captionHeight: grid.captionHeight
+            imageId: tile.imageId
+            imageUrl: tile.imageUrl
+            previewUrl: tile.previewUrl
+            sourceApi: tile.sourceApi
+            tag: tile.tag || (tile.tags.length > 0 ? tile.tags[0] : "")
+            presented: tile.presentedId === tile.imageId
+            favorite: tile.isFavorite
+            concealed: tile.isNsfw && !grid.showNsfw
+            loadMedia: tile.nearScreen
+            inViewport: tile.onScreen
+            autoplay: grid.autoplay && !grid.moving && !middleScroll.scrolling
+            enabled: tile.onScreen
+            onClicked: grid.imageClicked(tile.imageId, tile.index)
+            onFavoriteClicked: favoriteManager.toggleFavorite(tile.imageId)
         }
     }
 }

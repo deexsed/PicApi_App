@@ -1,7 +1,6 @@
 {
   "contexts": {
     "Main": {
-      "PicAPI": "PicAPI",
       "Loading images...": "Загрузка изображений...",
       "Please wait": "Пожалуйста, подождите"
     },
@@ -16,23 +15,19 @@
       "Expand sidebar": "Развернуть панель"
     },
     "WelcomePage": {
-      "IMAGE GALLERY": "ГАЛЕРЕЯ ИЗОБРАЖЕНИЙ",
-      "Discover beautiful anime artwork from multiple sources. Browse, search, and organize your favorite images.": "Откройте для себя красивые аниме-арты из разных источников. Просматривайте, ищите и организуйте свои любимые изображения.",
+      "Images\nin focus.": "Изображения\nв фокусе.",
+      "Browse images from different sources, find them by tag, and save your favorites.": "Просматривайте изображения из разных источников, ищите по тегам и сохраняйте избранное.",
+      "Image sources": "Источники изображений",
+      "Manage sources": "Управлять",
+      "%1 (disabled)": "%1 (отключён)",
+      "Play animation": "Запустить анимацию",
+      "Pause animation": "Приостановить анимацию",
       "Images": "Изображения",
       "Favorites": "Избранное",
       "Tags": "Теги",
-      "Features": "Возможности",
-      "Multiple APIs": "Несколько API",
-      "Connect to various image sources": "Подключение к различным источникам изображений",
-      "Smart Search": "Умный поиск",
-      "Find images by tags and filters": "Поиск изображений по тегам и фильтрам",
-      "Save your favorite images": "Сохраняйте свои любимые изображения",
-      "History": "История",
-      "Track your viewing history": "Отслеживайте историю просмотра",
       "Explore Gallery": "Открыть галерею",
       "Loading...": "Загрузка...",
-      "Load Images": "Загрузить",
-      "Connected APIs": "Подключенные API"
+      "Load Images": "Загрузить"
     }
   }
 }

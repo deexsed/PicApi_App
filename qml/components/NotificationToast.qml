@@ -88,20 +88,18 @@ Rectangle {
             }
         }
         
-        Text {
+        Icon {
             anchors.centerIn: parent
-            text: {
-                switch (notificationType) {
-                    case 0: return "✕"  // Error
-                    case 1: return "⚠"  // Warning
-                    case 2: return "ℹ"  // Info
-                    case 3: return "✓"  // Success
-                    default: return "•"
+            size: themeRef.iconMd
+            source: {
+                switch (root.notificationType) {
+                    case 0: return "resources/icons/close.svg"
+                    case 1: return "resources/icons/warning.svg"
+                    case 3: return "resources/icons/check.svg"
+                    default: return "resources/icons/info.svg"
                 }
             }
             color: themeRef.textOnAccent
-            font.pixelSize: themeRef.fontSizeLg
-            font.bold: true
         }
     }
     
@@ -164,12 +162,11 @@ Rectangle {
             }
         }
         
-        Text {
+        Icon {
             anchors.centerIn: parent
-            text: "×"
+            size: themeRef.iconSm
+            source: "resources/icons/close.svg"
             color: themeRef.textSecondary
-            font.pixelSize: themeRef.fontSizeLg
-            font.bold: true
         }
     }
     

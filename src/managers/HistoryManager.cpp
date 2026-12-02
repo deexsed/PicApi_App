@@ -114,8 +114,7 @@ void HistoryManager::addToHistory(const QString &imageId)
                             info.timestamp = obj["timestamp"].toVariant().toLongLong();
                             
                             m_imageManager->addImage(info);
-                            LOG_DEBUG(Logger::CATEGORY_GENERAL, 
-                                QString("Restored image %1 from history metadata").arg(imageId));
+                            qCDebug(logHistory).noquote() << QString("Restored image %1 from history metadata").arg(imageId);
                             break;
                         }
                     }
@@ -143,8 +142,7 @@ void HistoryManager::addToHistory(const QString &imageId)
     }
     locker.unlock();
     
-    LOG_DEBUG(Logger::CATEGORY_GENERAL, 
-        QString("Image added to history: %1 (history size: %2)").arg(imageId).arg(m_history.size()));
+    qCDebug(logHistory).noquote() << QString("Image added to history: %1 (history size: %2)").arg(imageId).arg(m_history.size());
     
     saveHistory();
     
@@ -173,8 +171,7 @@ void HistoryManager::clearHistory()
     m_history.clear();
     locker.unlock();
     
-    LOG_INFO(Logger::CATEGORY_GENERAL, 
-        QString("History cleared: %1 items removed").arg(count));
+    qCInfo(logHistory).noquote() << QString("History cleared: %1 items removed").arg(count);
     
     if (m_resourceManager) {
         m_resourceManager->runInBackground([]() {
@@ -232,13 +229,12 @@ void HistoryManager::loadHistoryMeta()
     QJsonDocument doc = QJsonDocument::fromJson(metaData, &parseError);
     
     if (parseError.error != QJsonParseError::NoError) {
-        LOG_WARNING(Logger::CATEGORY_GENERAL, 
-            QString("Failed to parse history metadata: %1").arg(parseError.errorString()));
+        qCWarning(logHistory).noquote() << QString("Failed to parse history metadata: %1").arg(parseError.errorString());
         return;
     }
     
     if (!doc.isArray()) {
-        LOG_WARNING(Logger::CATEGORY_GENERAL, "History metadata is not an array");
+        qCWarning(logHistory) << "History metadata is not an array";
         return;
     }
     
@@ -288,8 +284,7 @@ void HistoryManager::loadHistoryMeta()
     }
     
     if (loadedCount > 0) {
-        LOG_INFO(Logger::CATEGORY_GENERAL, 
-            QString("Loaded %1 images from history metadata").arg(loadedCount));
+        qCDebug(logHistory).noquote() << QString("Loaded %1 images from history metadata").arg(loadedCount);
     }
 }
 

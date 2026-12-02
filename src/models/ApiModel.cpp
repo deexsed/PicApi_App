@@ -15,8 +15,8 @@ void ApiModel::setSettingsManager(SettingsManager *manager)
     m_settingsManager = manager;
     
     if (m_settingsManager) {
-        connect(m_settingsManager, &SettingsManager::customApisChanged,
-                this, &ApiModel::onApisChanged);
+        connect(m_settingsManager, &SettingsManager::customApisChanged, this, &ApiModel::loadFromSettings);
+        connect(m_settingsManager, &SettingsManager::providerSettingsChanged, this, &ApiModel::loadFromSettings);
     }
 }
 
@@ -49,23 +49,11 @@ bool ApiModel::setData(const QModelIndex &index, const QVariant &value, int role
     if (!index.isValid() || index.row() < 0 || index.row() >= m_apis.size())
         return false;
     
-    ApiEntry &api = m_apis[index.row()];
-    
-    switch (role) {
-    case EnabledRole:
-        api.enabled = value.toBool();
-        if (m_settingsManager) {
-            if (api.isPredefined) {
-                m_settingsManager->enablePredefinedApi(api.id, api.enabled);
-            } else {
-                m_settingsManager->setApiEnabled(api.id, api.enabled);
-            }
-        }
-        emit dataChanged(index, index, {role});
-        return true;
-    default:
+    if (role != EnabledRole || !m_settingsManager)
         return false;
-    }
+    const QString id = m_apis.at(index.row()).id;
+    m_settingsManager->setApiEnabled(id, value.toBool());
+    return true;
 }
 
 Qt::ItemFlags ApiModel::flags(const QModelIndex &index) const
@@ -94,70 +82,22 @@ void ApiModel::loadFromSettings()
     beginResetModel();
     m_apis.clear();
     
-    // Load predefined APIs
-    QVariantList predefined = m_settingsManager->getPredefinedApis();
-    for (const QVariant &api : predefined) {
-        QVariantMap a = api.toMap();
-        ApiEntry entry;
-        entry.id = a["id"].toString();
-        entry.name = a["name"].toString();
-        entry.url = a["url"].toString();
-        entry.enabled = a["enabled"].toBool();
-        entry.isNsfw = false;
-        entry.isPredefined = true;
-        
-        // Если имя пустое, попробовать получить из baseUrl
-        if (entry.name.isEmpty() && a.contains("baseUrl")) {
-            entry.name = a["baseUrl"].toString();
-        }
-        
-        m_apis.append(entry);
+    for (const auto &provider : m_settingsManager->providers()) {
+        m_apis.append(ApiEntry{provider.id, provider.name, provider.baseUrl,
+                               provider.enabled, false, provider.isBuiltIn});
     }
-    
-    // Load custom APIs
-    QVariantList custom = m_settingsManager->customApis();
-    for (const QVariant &api : custom) {
-        QVariantMap a = api.toMap();
-        ApiEntry entry;
-        entry.id = a["id"].toString();
-        entry.name = a["name"].toString();
-        entry.url = a["url"].toString();
-        entry.enabled = a["enabled"].toBool();
-        entry.isNsfw = a["isNsfw"].toBool();
-        entry.isPredefined = false;
-        m_apis.append(entry);
-    }
-    
+
     endResetModel();
     emit countChanged();
 }
 
-void ApiModel::addApi(const QString &name, const QString &url)
-{
-    if (!m_settingsManager) return;
-    m_settingsManager->addApi(name, url);
-}
-
-void ApiModel::updateApi(int index, const QString &name, const QString &url)
-{
-    if (!m_settingsManager) return;
-    if (index < 0 || index >= m_apis.size()) return;
-    
-    const ApiEntry &api = m_apis.at(index);
-    if (api.isPredefined) return; // Can't edit predefined APIs
-    
-    m_settingsManager->updateApi(api.id, name, url);
-}
-
 void ApiModel::removeApi(int index)
 {
-    if (!m_settingsManager) return;
-    if (index < 0 || index >= m_apis.size()) return;
-    
-    const ApiEntry &api = m_apis.at(index);
-    if (api.isPredefined) return; // Can't remove predefined APIs
-    
-    m_settingsManager->removeApi(api.id);
+    if (!m_settingsManager || index < 0 || index >= m_apis.size())
+        return;
+    const auto api = m_apis.at(index);
+    if (!api.isPredefined)
+        m_settingsManager->removeCustomApi(api.id);
 }
 
 void ApiModel::setEnabled(int index, bool enabled)
@@ -179,25 +119,5 @@ QVariantMap ApiModel::getApi(int index) const
     result["isNsfw"] = api.isNsfw;
     result["isPredefined"] = api.isPredefined;
     return result;
-}
-
-QStringList ApiModel::getEnabledApiIds() const
-{
-    QStringList result;
-    for (const ApiEntry &api : m_apis) {
-        if (api.enabled) {
-            result.append(api.id);
-        }
-    }
-    return result;
-}
-
-void ApiModel::onApisChanged()
-{
-    // Загружаем настройки только если модель уже инициализирована
-    // Это предотвращает лишние обновления при инициализации
-    if (m_settingsManager && !m_apis.isEmpty()) {
-        loadFromSettings();
-    }
 }
 

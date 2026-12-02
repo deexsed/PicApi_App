@@ -1,4 +1,5 @@
 #include "JsonTranslator.h"
+#include "Logger.h"
 
 #include <QDir>
 #include <QFile>
@@ -47,7 +48,7 @@ const QMap<QString, QString> &JsonTranslator::availableLanguages()
             if (meta.value(QStringLiteral("language")).toString() == code && !name.isEmpty()) {
                 result.insert(code, name);
             } else {
-                qWarning() << "Invalid translation metadata" << file.fileName();
+                qCWarning(logTranslations).noquote() << "Invalid translation metadata" << file.fileName();
             }
         }
         return result;
@@ -101,14 +102,14 @@ JsonTranslator::Catalog JsonTranslator::loadCatalog(const QString &language)
         }
         QFile file(directory.filePath(section));
         if (!file.open(QIODevice::ReadOnly)) {
-            qWarning() << "Cannot open translation section" << file.fileName();
+            qCWarning(logTranslations).noquote() << "Cannot open translation section" << file.fileName();
             continue;
         }
         QJsonParseError error;
         const auto document = QJsonDocument::fromJson(file.readAll(), &error);
         const auto contexts = document.object().value(QStringLiteral("contexts")).toObject();
         if (error.error != QJsonParseError::NoError || contexts.isEmpty()) {
-            qWarning() << "Invalid translation section" << file.fileName() << error.errorString();
+            qCWarning(logTranslations).noquote() << "Invalid translation section" << file.fileName() << error.errorString();
             continue;
         }
         for (auto context = contexts.constBegin(); context != contexts.constEnd(); ++context) {

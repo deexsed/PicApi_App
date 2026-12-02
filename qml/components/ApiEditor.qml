@@ -1,17 +1,23 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Effects
+import "../styles" as Styles
 
 Rectangle {
     id: root
     color: themeRef.transparent
     
-    required property QtObject themeRef
+    required property Styles.Theme themeRef
     required property var apiManager
     property string editingId: ""
     property bool isEditing: editingId.length > 0
     property bool isBuiltIn: false
+    property string saveError: ""
+    property string tagsEndpoint: ""
+    property string tagsListPath: ""
+    property string tagNamePath: ""
+    property string discoveryUrl: ""
+    property string tagsBaseUrl: ""
     
     signal saveRequested(var apiConfig)
     signal cancelRequested()
@@ -22,20 +28,17 @@ Rectangle {
         isBuiltIn = info.isBuiltIn || false
         nameField.text = info.name || name
         baseUrlField.text = info.baseUrl || url
-        endpointField.text = info.imageEndpoint || "/{category}"
-        imagePathField.text = info.imageUrlPath || "url"
+        endpointField.text = info.imageEndpoint ?? ""
+        imagePathField.text = info.imageUrlPath ?? "url"
         categoriesField.text = (info.categories || []).join(", ")
         supportsNsfwSwitch.checked = info.supportsNsfw || false
         
-        // Auth
-        let authType = info.authType || "No authentication"
-        for (let i = 0; i < authTypeCombo.model.length; i++) {
-            if (authTypeCombo.model[i] === authType) {
-                authTypeCombo.currentIndex = i
-                break
-            }
-        }
-        
+        tagsBaseUrl = baseUrlField.text.trim()
+        tagsEndpoint = info.tagsEndpoint || ""
+        tagsListPath = info.tagsListPath || ""
+        tagNamePath = info.tagNamePath || ""
+        authTypeCombo.currentIndex = info.authTypeIndex || 0
+
         const basicAuth = authTypeCombo.currentIndex === 4
         apiKeyField.text = (basicAuth ? apiManager.getUsername(apiId) : apiManager.getApiKey(apiId)) || ""
         passwordField.text = basicAuth ? (apiManager.getPassword(apiId) || "") : ""
@@ -50,7 +53,7 @@ Rectangle {
     function clearFields() {
         nameField.text = ""
         baseUrlField.text = ""
-        endpointField.text = "/{category}"
+        endpointField.text = ""
         imagePathField.text = "url"
         categoriesField.text = ""
         supportsNsfwSwitch.checked = false
@@ -58,6 +61,13 @@ Rectangle {
         apiKeyField.text = ""
         passwordField.text = ""
         
+        saveError = ""
+        tagsEndpoint = ""
+        tagsListPath = ""
+        tagNamePath = ""
+        discoveryUrl = ""
+        tagsBaseUrl = ""
+
         // Reset auto-detect state
         if (autoDetectBtn) {
             autoDetectBtn.isSearching = false
@@ -73,15 +83,13 @@ Rectangle {
         }
     }
     
-    function clear() {
-        editingId = ""
-        isBuiltIn = false
-        clearFields()
-    }
-    
     Flickable {
-        anchors.fill: parent
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: formFooter.top
         anchors.margins: themeRef.spacingLg
+        anchors.bottomMargin: 0
         contentHeight: contentColumn.height
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -95,52 +103,22 @@ Rectangle {
             width: parent.width
             spacing: themeRef.spacingLg
             
-            // Header
-            Row {
-                spacing: themeRef.spacingMd
-                
-                Icon {
-                    size: themeRef.iconLg
-                    source: root.isEditing ? "resources/icons/edit.svg" : "resources/icons/add.svg"
-                    color: themeRef.accent
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-                
-                Column {
-                    spacing: themeRef.spacingXxs
-                    
-                    Text {
-                        text: root.isEditing ? qsTr("Edit API") : qsTr("Add API")
-                        color: themeRef.textPrimary
-                        font.pixelSize: themeRef.fontSizeXl
-                        font.bold: true
-                        font.family: themeRef.fontDisplay
-                    }
-                    
-                    Text {
-                        text: root.isEditing 
-                            ? (root.isBuiltIn ? qsTr("Configure built-in API") : qsTr("Modify custom API"))
-                            : qsTr("Add a new image source")
-                        color: themeRef.textMuted
-                        font.pixelSize: themeRef.fontSizeSm
-                        font.family: themeRef.fontSecondary
-                    }
-                }
+            Label {
+                Layout.fillWidth: true
+                text: root.isEditing ? qsTr("Edit API") : qsTr("Add API")
+                color: themeRef.textPrimary
+                font.pixelSize: 22
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+                Accessible.role: Accessible.Heading
             }
-            
-            // Separator
+
             Rectangle {
                 Layout.fillWidth: true
-                height: themeRef.separatorWidth
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: themeRef.accent }
-                    GradientStop { position: 0.5; color: themeRef.border }
-                    GradientStop { position: 1.0; color: themeRef.transparent }
-                }
-                opacity: themeRef.opacityDisabled
+                Layout.preferredHeight: 1
+                color: themeRef.divider
             }
-            
+
             // ========== Basic Info Section ==========
             SectionHeader {
                 title: qsTr("Basic Info")
@@ -188,6 +166,11 @@ Rectangle {
                     Layout.preferredHeight: themeRef.inputHeight
                     enabled: !root.isBuiltIn
                     
+                    onTextEdited: {
+                        apiKeyField.clear()
+                        passwordField.clear()
+                    }
+
                     placeholderText: "https://api.example.com"
                     placeholderTextColor: themeRef.textMuted
                     color: themeRef.textPrimary
@@ -315,7 +298,8 @@ Rectangle {
                                     if (apiManager && baseUrlField.text.length > 0) {
                                         parent.isSearching = true
                                         autoDetectStatus.text = qsTr("Searching...")
-                                        apiManager.discoverTags(baseUrlField.text.trim())
+                                        root.discoveryUrl = baseUrlField.text.trim()
+                                        apiManager.discoverTags(root.discoveryUrl)
                                     }
                                 }
                             }
@@ -352,9 +336,15 @@ Rectangle {
                             Connections {
                                 target: apiManager
                                 
-                                function onTagsDiscovered(baseUrl, tags, endpoint) {
-                                    if (baseUrl === baseUrlField.text.trim().replace(/\/$/, "")) {
+                                function onTagsDiscovered(baseUrl, tags, endpoint, listPath, namePath) {
+                                    if (baseUrl === root.discoveryUrl) {
                                         autoDetectBtn.isSearching = false
+                                        if (baseUrl !== baseUrlField.text.trim())
+                                            return
+                                        root.tagsBaseUrl = baseUrl
+                                        root.tagsEndpoint = endpoint
+                                        root.tagsListPath = listPath
+                                        root.tagNamePath = namePath
                                         categoriesField.text = tags.join(", ")
                                         autoDetectStatus.text = qsTr("Found %1 categories at %2").arg(tags.length).arg(endpoint || "/")
                                         autoDetectStatus.color = themeRef.success
@@ -368,7 +358,7 @@ Rectangle {
                                 }
                                 
                                 function onTagsDiscoveryFailed(baseUrl) {
-                                    if (baseUrl === baseUrlField.text.trim().replace(/\/$/, "")) {
+                                    if (baseUrl === root.discoveryUrl) {
                                         autoDetectBtn.isSearching = false
                                         autoDetectStatus.text = qsTr("Could not auto-detect. Please enter manually.")
                                         autoDetectStatus.color = themeRef.warning
@@ -376,7 +366,7 @@ Rectangle {
                                 }
                                 
                                 function onTagsDiscoveryProgress(baseUrl, current, total) {
-                                    if (baseUrl === baseUrlField.text.trim().replace(/\/$/, "")) {
+                                    if (baseUrl === root.discoveryUrl) {
                                         autoDetectBtn.progress = current
                                         autoDetectBtn.total = total
                                     }
@@ -477,9 +467,12 @@ Rectangle {
                 spacing: themeRef.spacingMd
                 
                 Column {
+                    Layout.fillWidth: true
                     spacing: themeRef.spacingXxs
-                    
+
                     Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
                         text: qsTr("Supports NSFW")
                         color: themeRef.textPrimary
                         font.pixelSize: themeRef.fontSizeMd
@@ -487,6 +480,8 @@ Rectangle {
                     }
                     
                     Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
                         text: qsTr("API can return adult content")
                         color: themeRef.textMuted
                         font.pixelSize: themeRef.fontSizeXs
@@ -494,11 +489,10 @@ Rectangle {
                     }
                 }
                 
-                Item { Layout.fillWidth: true }
-                
                 Switch {
                     id: supportsNsfwSwitch
                     enabled: !root.isBuiltIn
+                    Accessible.name: qsTr("Supports NSFW")
                     
                     indicator: Rectangle {
                         implicitWidth: 48
@@ -733,182 +727,143 @@ Rectangle {
                 }
             }
             
-            Item { height: themeRef.spacingLg }
-            
-            // ========== Buttons ==========
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: themeRef.spacingMd
-                
-                Item { Layout.fillWidth: true }
-                
-                // Cancel button
-                Rectangle {
-                    Layout.preferredWidth: themeRef.buttonWidthMd
-                    Layout.preferredHeight: themeRef.buttonHeightMd
-                    radius: themeRef.radiusMd
-                    color: cancelHover.hovered ? themeRef.surfaceHover : themeRef.surface
-                    border.width: themeRef.borderWidthThin
-                    border.color: cancelHover.hovered ? themeRef.accent : themeRef.border
-                    
-                    Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
-                    
-                    HoverHandler { id: cancelHover }
-                    
-                    TapHandler {
-                        onTapped: {
-                            root.clear()
-                            root.cancelRequested()
-                        }
-                    }
-                    
-                    Text {
-                        anchors.centerIn: parent
-                        text: qsTr("Cancel")
-                        color: themeRef.textSecondary
-                        font.pixelSize: themeRef.fontSizeMd
-                        font.family: themeRef.fontSecondary
-                    }
-                }
-                
-                // Save button
-                Rectangle {
-                    Layout.preferredWidth: themeRef.buttonWidthLg
-                    Layout.preferredHeight: themeRef.buttonHeightMd
-                    radius: themeRef.radiusMd
-                    opacity: canSave ? 1 : 0.5
-                    
-                    property bool canSave: root.isBuiltIn 
-                        ? (authTypeCombo.currentIndex === 0 || apiKeyField.text.length > 0)
-                        : (nameField.text.length > 0 && baseUrlField.text.length > 0)
-                    
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: saveHover.hovered ? themeRef.accentHover : themeRef.accent }
-                        GradientStop { position: 1.0; color: saveHover.hovered ? themeRef.accentHover : themeRef.gradientPrimaryEnd }
-                    }
-                    
-                    layer.enabled: saveHover.hovered && canSave
-                    layer.effect: MultiEffect {
-                        shadowEnabled: true
-                        shadowColor: themeRef.accent
-                        shadowBlur: 0.3
-                        shadowOpacity: themeRef.shadowOpacityLight
-                    }
-                    
-                    HoverHandler {
-                        id: saveHover
-                        enabled: parent.canSave
-                    }
-                    
-                    TapHandler {
-                        enabled: parent.canSave
-                        onTapped: {
-                            // Save API key if provided
-                            if (apiManager && authTypeCombo.currentIndex > 0 && authTypeCombo.currentIndex !== 4
-                                    && root.editingId.length > 0
-                                    && !apiManager.setApiKey(root.editingId, apiKeyField.text)) {
-                                return
-                            }
-                            
-                            // For Basic Auth, save password too
-                            if (apiManager && authTypeCombo.currentIndex === 4 && root.editingId.length > 0) {
-                                if (!apiManager.setPassword(root.editingId, passwordField.text)) {
-                                    return
-                                }
-                                apiManager.setUsername(root.editingId, apiKeyField.text)
-                            }
-                            
-                            // Build config for custom APIs
-                            if (!root.isBuiltIn) {
-                                let categories = categoriesField.text.split(",").map(s => s.trim()).filter(s => s.length > 0)
-                                
-                                root.saveRequested({
-                                    id: root.editingId || generateId(nameField.text),
-                                    name: nameField.text,
-                                    baseUrl: baseUrlField.text,
-                                    imageEndpoint: endpointField.text,
-                                    imageUrlPath: imagePathField.text,
-                                    categories: categories,
-                                    supportsNsfw: supportsNsfwSwitch.checked,
-                                    authType: authTypeCombo.currentIndex,
-                                    isBuiltIn: false
-                                })
-                            } else {
-                                // For built-in APIs, just emit save (credentials already saved above)
-                                root.saveRequested({ id: root.editingId, isBuiltIn: true })
-                            }
-                            
-                            root.clear()
-                        }
-                    }
-                    
-                    Row {
-                        anchors.centerIn: parent
-                        spacing: themeRef.spacingSm
-                        
-                        Icon {
-                            size: themeRef.iconSm
-                            source: "resources/icons/check.svg"
-                            color: themeRef.textOnAccent
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                        
-                        Text {
-                            text: qsTr("Save")
-                            color: themeRef.textOnAccent
-                            font.pixelSize: themeRef.fontSizeMd
-                            font.bold: true
-                            font.family: themeRef.fontSecondary
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-                    
-                    scale: saveHover.hovered ? 1.02 : 1.0
-                    Behavior on scale { NumberAnimation { duration: themeRef.animFast } }
-                }
-            }
-            
-            Item { height: themeRef.spacingLg }
+            Item { Layout.preferredHeight: themeRef.spacingSm }
         }
     }
-    
-    function generateId(name) {
-        return name.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "")
-    }
-    
-    // ========== Helper Components ==========
-    
-    component SectionHeader: RowLayout {
-        property string title
-        property string icon
-        
-        Layout.fillWidth: true
-        Layout.topMargin: themeRef.spacingMd
-        spacing: themeRef.spacingSm
-        
-        Icon {
-            size: themeRef.iconSm
-            source: icon
-            color: themeRef.accent
-        }
-        
-        Text {
-            text: title
-            color: themeRef.textPrimary
-            font.pixelSize: themeRef.fontSizeLg
-            font.bold: true
-            font.family: themeRef.fontDisplay
-        }
-        
+
+    ColumnLayout {
+        id: formFooter
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: themeRef.spacingLg
+        spacing: 8
+
         Rectangle {
             Layout.fillWidth: true
-            height: themeRef.separatorWidth
-            color: themeRef.border
-            opacity: themeRef.opacityDisabled
+            Layout.preferredHeight: 1
+            color: themeRef.divider
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: root.saveError.length > 0
+            text: root.saveError
+            color: themeRef.error
+            wrapMode: Text.Wrap
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Item { Layout.fillWidth: true }
+
+            FormButton {
+                text: qsTr("Cancel")
+                onClicked: root.cancelRequested()
+            }
+
+            FormButton {
+                text: qsTr("Save")
+                primary: true
+                enabled: root.isBuiltIn || (nameField.text.trim().length > 0 && baseUrlField.text.trim().length > 0)
+                onClicked: {
+                    if (root.isBuiltIn) {
+                        if (authTypeCombo.currentIndex > 0 && !apiManager.setApiKey(root.editingId, apiKeyField.text)) {
+                            root.saveError = qsTr("Could not save API credentials.")
+                            return
+                        }
+                        root.saveRequested({ id: root.editingId, isBuiltIn: true })
+                        return
+                    }
+
+                    const categories = categoriesField.text.split(",").map(tag => tag.trim()).filter(Boolean)
+                    const sameBase = root.tagsBaseUrl === baseUrlField.text.trim()
+                    const config = {
+                        id: root.editingId,
+                        name: nameField.text,
+                        url: baseUrlField.text,
+                        imageEndpoint: endpointField.text,
+                        imageUrlPath: imagePathField.text,
+                        categories: categories,
+                        tagsEndpoint: sameBase ? root.tagsEndpoint : "",
+                        tagsListPath: sameBase ? root.tagsListPath : "",
+                        tagNamePath: sameBase ? root.tagNamePath : "",
+                        supportsNsfw: supportsNsfwSwitch.checked,
+                        authType: authTypeCombo.currentIndex,
+                        isBuiltIn: false
+                    }
+                    const basic = authTypeCombo.currentIndex === 4
+                    root.saveError = apiManager.saveCustomProvider(config,
+                        basic ? passwordField.text : apiKeyField.text, basic ? apiKeyField.text : "")
+                    if (!root.saveError)
+                        root.saveRequested(config)
+                }
+            }
         }
     }
-    
+
+    component FormButton: Button {
+        id: button
+        property bool primary: false
+
+        implicitHeight: 36
+        horizontalPadding: 14
+        hoverEnabled: true
+
+        contentItem: Label {
+            text: button.text
+            color: button.primary ? root.themeRef.textOnAccent : root.themeRef.textPrimary
+            opacity: button.enabled ? 1 : 0.55
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            font.weight: Font.Medium
+        }
+
+        background: Rectangle {
+            radius: root.themeRef.radiusSm
+            color: button.primary ? (button.down ? root.themeRef.accentPressed
+                                 : button.hovered ? root.themeRef.accentHover : root.themeRef.accent)
+                 : button.down ? root.themeRef.surfaceActive
+                 : button.hovered ? root.themeRef.surfaceHover : root.themeRef.surface
+            opacity: button.enabled ? 1 : 0.55
+            border.width: button.visualFocus ? 2 : button.primary ? 0 : 1
+            border.color: button.visualFocus ? root.themeRef.borderFocus : root.themeRef.border
+        }
+    }
+
+    component SectionHeader: RowLayout {
+        id: section
+        property string title
+        property string icon
+
+        Layout.fillWidth: true
+        Layout.topMargin: root.themeRef.spacingMd
+        spacing: root.themeRef.spacingSm
+
+        Icon {
+            size: root.themeRef.iconSm
+            source: section.icon
+            color: root.themeRef.accent
+        }
+
+        Text {
+            text: section.title
+            color: root.themeRef.textPrimary
+            font.pixelSize: root.themeRef.fontSizeLg
+            font.bold: true
+            font.family: root.themeRef.fontDisplay
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            height: root.themeRef.separatorWidth
+            color: root.themeRef.border
+            opacity: root.themeRef.opacityDisabled
+        }
+    }
+
     component FieldGroup: ColumnLayout {
         property string label
         property string hint: ""

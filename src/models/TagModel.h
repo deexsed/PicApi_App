@@ -2,7 +2,9 @@
 #define TAGMODEL_H
 
 #include <QAbstractListModel>
+#include <QHash>
 #include <QPointer>
+#include <QSet>
 
 class ApiManager;
 
@@ -41,6 +43,7 @@ public:
     Q_INVOKABLE void selectAllTags(bool selected);
     Q_INVOKABLE QStringList getSelectedTags() const;
     Q_INVOKABLE QString getTag(int index) const;
+    Q_INVOKABLE QStringList findTags(const QString &query, const QStringList &apiIds) const;
     Q_INVOKABLE void addTagFromImage(const QString &tag, const QString &apiId);
     Q_INVOKABLE void clearTags();
     
@@ -51,6 +54,7 @@ signals:
     void countChanged();
     void currentApiChanged();
     void tagsLoaded(const QString &apiId);
+    void catalogueChanged();
     
 private:
     struct TagEntry {
@@ -62,6 +66,8 @@ private:
     
     QPointer<ApiManager> m_apiManager;
     QList<TagEntry> m_tags;
+    QSet<QString> m_visibleTagNames;
+    QHash<QString, QSet<QString>> m_observedTags;
     QMap<QString, QStringList> m_tagCache;  // apiId -> tags
     QString m_currentApi;
 };

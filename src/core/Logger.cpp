@@ -1,282 +1,186 @@
 #include "Logger.h"
-#include <QDebug>
-#include <QMutexLocker>
-#include <QCoreApplication>
-#include <QFile>
-#include <QFileInfo>
-#include <QTextStream>
-#include <QDir>
-#include <QStandardPaths>
+
 #include <QDateTime>
-#include <QLoggingCategory>
+#include <QDir>
+#include <QFile>
+#include <QGlobalStatic>
+#include <QMutex>
+#include <QString>
 
-// Предопределенные категории логирования
-const QString Logger::CATEGORY_CACHE = "CacheManager";
-const QString Logger::CATEGORY_IMAGE = "ImageManager";
-const QString Logger::CATEGORY_API = "ApiManager";
-const QString Logger::CATEGORY_LOCK = "LockManager";
-const QString Logger::CATEGORY_RESOURCE = "ResourceManager";
-const QString Logger::CATEGORY_SETTINGS = "SettingsManager";
-const QString Logger::CATEGORY_NETWORK = "Network";
-const QString Logger::CATEGORY_DATABASE = "Database";
-const QString Logger::CATEGORY_GENERAL = "General";
+#include <cstdio>
 
-Logger* Logger::s_instance = nullptr;
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
-Logger::Logger(QObject *parent)
-    : ILogger(parent)
-    , m_minimumLevel(Debug)  // По умолчанию логируем все
-    , m_logFile(nullptr)
+Q_LOGGING_CATEGORY(logApp, "picapi.app", QtInfoMsg)
+Q_LOGGING_CATEGORY(logApi, "picapi.api", QtInfoMsg)
+Q_LOGGING_CATEGORY(logCache, "picapi.cache", QtInfoMsg)
+Q_LOGGING_CATEGORY(logDatabase, "picapi.database", QtInfoMsg)
+Q_LOGGING_CATEGORY(logFavorites, "picapi.favorites", QtInfoMsg)
+Q_LOGGING_CATEGORY(logHistory, "picapi.history", QtInfoMsg)
+Q_LOGGING_CATEGORY(logImage, "picapi.image", QtInfoMsg)
+Q_LOGGING_CATEGORY(logLock, "picapi.lock", QtInfoMsg)
+Q_LOGGING_CATEGORY(logNetwork, "picapi.network", QtInfoMsg)
+Q_LOGGING_CATEGORY(logProgress, "picapi.progress", QtInfoMsg)
+Q_LOGGING_CATEGORY(logResource, "picapi.resources", QtInfoMsg)
+Q_LOGGING_CATEGORY(logSettings, "picapi.settings", QtInfoMsg)
+Q_LOGGING_CATEGORY(logTiming, "picapi.timing", QtInfoMsg)
+Q_LOGGING_CATEGORY(logTranslations, "picapi.translations", QtInfoMsg)
+Q_LOGGING_CATEGORY(logReports, "picapi.reports", QtInfoMsg)
+Q_LOGGING_CATEGORY(logWatchdog, "picapi.watchdog", QtInfoMsg)
+
+namespace {
+
+struct LogOutput
 {
-    setMessagePattern("[%{time yyyy-MM-dd hh:mm:ss.zzz}] [%{category}] %{message}");
+    QMutex mutex;
+    QFile file;
+};
+
+Q_GLOBAL_STATIC(LogOutput, logOutput)
+
+QString levelName(QtMsgType type)
+{
+    switch (type) {
+    case QtDebugMsg: return QStringLiteral("DEBUG");
+    case QtInfoMsg: return QStringLiteral("INFO");
+    case QtWarningMsg: return QStringLiteral("WARN");
+    case QtCriticalMsg: return QStringLiteral("ERROR");
+    case QtFatalMsg: return QStringLiteral("FATAL");
+    }
+    return {};
+}
+
+QString oneLine(const QString &message)
+{
+    QString result;
+    result.reserve(message.size());
+    for (const QChar character : message) {
+        switch (character.unicode()) {
+        case '\n': result += QStringLiteral("\\n"); break;
+        case '\r': result += QStringLiteral("\\r"); break;
+        case '\t': result += QStringLiteral("\\t"); break;
+        default:
+            if (character.category() == QChar::Other_Control
+                || character.category() == QChar::Separator_Line
+                || character.category() == QChar::Separator_Paragraph) {
+                result += QStringLiteral("\\u%1").arg(static_cast<unsigned>(character.unicode()), 4, 16, QLatin1Char('0'));
+            } else {
+                result += character;
+            }
+        }
+    }
+    return result;
+}
+
+#ifdef Q_OS_WIN
+void attachParentConsole()
+{
+    const HANDLE handle = GetStdHandle(STD_ERROR_HANDLE);
+    if (handle == nullptr || handle == INVALID_HANDLE_VALUE || GetFileType(handle) == FILE_TYPE_UNKNOWN) {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+#endif
+
+void writeConsole(const QString &line)
+{
+#ifdef Q_OS_WIN
+    const HANDLE handle = GetStdHandle(STD_ERROR_HANDLE);
+    if (handle == nullptr || handle == INVALID_HANDLE_VALUE) {
+        return;
+    }
+
+    DWORD written;
+    DWORD mode;
+    if (GetConsoleMode(handle, &mode)) {
+        WriteConsoleW(handle, line.utf16(), static_cast<DWORD>(line.size()), &written, nullptr);
+    } else {
+        const QByteArray utf8 = line.toUtf8();
+        WriteFile(handle, utf8.constData(), static_cast<DWORD>(utf8.size()), &written, nullptr);
+    }
+#else
+    const QByteArray utf8 = line.toUtf8();
+    std::fwrite(utf8.constData(), 1, utf8.size(), stderr);
+    std::fflush(stderr);
+#endif
+}
+
+void handleMessage(QtMsgType type, const QMessageLogContext &context, const QString &message)
+{
+    const QLatin1StringView category(context.category ? context.category : "default");
+    constexpr QLatin1StringView appPrefix("picapi.");
+    const bool isApp = category.startsWith(appPrefix);
+    const bool isDiagnostic = type != QtDebugMsg && type != QtInfoMsg;
+    if (!isApp && !isDiagnostic) {
+        return;
+    }
+
+    const QString channel = isApp ? category.sliced(appPrefix.size()).toString() : category.toString();
+    const QString level = levelName(type).leftJustified(5);
+    const QString text = oneLine(message);
+    auto *output = logOutput();
+    if (!output) {
+        return;
+    }
+
+    const QMutexLocker lock(&output->mutex);
+    const QDateTime now = QDateTime::currentDateTime();
+    const QString entry = QStringLiteral("%1 [%2] %3\n").arg(level, channel, text);
+
+    if (isDiagnostic || type == QtDebugMsg || category == "picapi.app") {
+        writeConsole(now.toString(QStringLiteral("HH:mm:ss")) + QLatin1StringView("  ") + entry);
+    }
+
+    if (output->file.isOpen()) {
+        const QByteArray line = (now.toUTC().toString(Qt::ISODateWithMs) + QLatin1Char(' ') + entry).toUtf8();
+        if (output->file.write(line) != line.size()) {
+            const QString error = oneLine(output->file.errorString());
+            output->file.close();
+            writeConsole(QStringLiteral("%1  WARN  [app] Log file write failed: %2\n")
+                             .arg(now.toString(QStringLiteral("HH:mm:ss")), error));
+        }
+    }
+}
+
+} // namespace
+
+Logger::Logger()
+{
+#ifdef Q_OS_WIN
+    attachParentConsole();
+#endif
+    m_previousHandler = qInstallMessageHandler(handleMessage);
 }
 
 Logger::~Logger()
 {
-    QMutexLocker locker(&m_mutex);
-    if (m_logFile) {
-        if (m_logFile->isOpen()) {
-            m_logFile->close();
-        }
-        delete m_logFile;
-        m_logFile = nullptr;
-    }
+    qInstallMessageHandler(m_previousHandler);
+    auto &output = *logOutput();
+    const QMutexLocker lock(&output.mutex);
+    output.file.close();
 }
 
-Logger* Logger::instance()
+void Logger::openFile(const QString &directory)
 {
-    return s_instance;
-}
-
-void Logger::setInstance(Logger *logger)
-{
-    s_instance = logger;
-}
-
-QLoggingCategory* Logger::getCategory(const QString &category)
-{
-    return getOrCreateCategory(category);
-}
-
-QLoggingCategory* Logger::getOrCreateCategory(const QString &category)
-{
-    QMutexLocker locker(&m_mutex);
-    
-    auto it = m_categories.find(category);
-    if (it != m_categories.end()) {
-        return it.value();
-    }
-    
-    // Используем QByteArray для хранения данных категории
-    QByteArray categoryData = category.toLocal8Bit();
-    QLoggingCategory *cat = new QLoggingCategory(categoryData.constData());
-    m_categories[category] = cat;
-    return cat;
-}
-
-bool Logger::shouldLog(LogLevel level) const
-{
-    return level >= m_minimumLevel;
-}
-
-QtMsgType Logger::levelToMsgType(LogLevel level) const
-{
-    switch (level) {
-        case Debug:
-            return QtDebugMsg;
-        case Info:
-            return QtInfoMsg;
-        case Warning:
-            return QtWarningMsg;
-        case Error:
-        case Critical:
-            return QtCriticalMsg;
-        case Production:
-            return QtInfoMsg;  // Production логи как Info
-        default:
-            return QtDebugMsg;
-    }
-}
-
-void Logger::log(LogLevel level, const QString &category, const QString &message)
-{
-    if (!shouldLog(level)) {
+    if (directory.isEmpty() || !QDir().mkpath(directory)) {
+        qCWarning(logApp).noquote() << "Cannot create log directory" << directory;
         return;
     }
-    
-    QLoggingCategory *cat = getOrCreateCategory(category);
-    if (!cat) {
-        return;
-    }
-    
-    QtMsgType msgType = levelToMsgType(level);
-    QString formattedMessage = QString("[%1] %2").arg(category, message);
-    
-    // Записать в файл, если включено
-    if (m_logFile && m_logFile->isOpen()) {
-        QMutexLocker locker(&m_mutex);
-        QTextStream stream(m_logFile);
-        QString timestamp = QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz");
-        QString levelStr;
-        switch (level) {
-            case Debug: levelStr = "DEBUG"; break;
-            case Info: levelStr = "INFO"; break;
-            case Warning: levelStr = "WARNING"; break;
-            case Error: levelStr = "ERROR"; break;
-            case Critical: levelStr = "CRITICAL"; break;
-            case Production: levelStr = "PRODUCTION"; break;
-            default: levelStr = "UNKNOWN"; break;
-        }
-        stream << QString("[%1] [%2] [%3] %4\n")
-                  .arg(timestamp, levelStr, category, message);
-        stream.flush();
-    }
-    
-    // Используем стандартные функции Qt для логирования
-    // QLoggingCategory используется для проверки, нужно ли логировать
-    switch (msgType) {
-        case QtDebugMsg:
-            if (cat->isDebugEnabled()) {
-                qDebug().noquote() << formattedMessage;
-            }
-            break;
-        case QtInfoMsg:
-            if (cat->isInfoEnabled()) {
-                qInfo().noquote() << formattedMessage;
-            }
-            break;
-        case QtWarningMsg:
-            if (cat->isWarningEnabled()) {
-                qWarning().noquote() << formattedMessage;
-            }
-            break;
-        case QtCriticalMsg:
-            if (cat->isCriticalEnabled()) {
-                qCritical().noquote() << formattedMessage;
-            }
-            break;
-        default:
-            break;
-    }
-}
 
-void Logger::debug(const QString &category, const QString &message)
-{
-    log(Debug, category, message);
-}
-
-void Logger::info(const QString &category, const QString &message)
-{
-    log(Info, category, message);
-}
-
-void Logger::warning(const QString &category, const QString &message)
-{
-    log(Warning, category, message);
-}
-
-void Logger::error(const QString &category, const QString &message)
-{
-    log(Error, category, message);
-}
-
-void Logger::critical(const QString &category, const QString &message)
-{
-    log(Critical, category, message);
-}
-
-void Logger::production(const QString &category, const QString &message)
-{
-    log(Production, category, message);
-}
-
-void Logger::setMinimumLevel(LogLevel level)
-{
-    QMutexLocker locker(&m_mutex);
-    m_minimumLevel = level;
-}
-
-ILogger::LogLevel Logger::minimumLevel() const
-{
-    QMutexLocker locker(&m_mutex);
-    return m_minimumLevel;
-}
-
-void Logger::setCategoryEnabled(const QString &category, bool enabled)
-{
-    QLoggingCategory *cat = getOrCreateCategory(category);
-    if (cat) {
-        cat->setEnabled(QtDebugMsg, enabled);
-        cat->setEnabled(QtInfoMsg, enabled);
-        cat->setEnabled(QtWarningMsg, enabled);
-        cat->setEnabled(QtCriticalMsg, enabled);
-    }
-}
-
-bool Logger::isCategoryEnabled(const QString &category) const
-{
-    QLoggingCategory *cat = const_cast<Logger*>(this)->getOrCreateCategory(category);
-    if (cat) {
-        return cat->isDebugEnabled() || cat->isInfoEnabled() || 
-               cat->isWarningEnabled() || cat->isCriticalEnabled();
-    }
-    return false;
-}
-
-bool Logger::setLogFile(const QString &filePath)
-{
-    QMutexLocker locker(&m_mutex);
-    
-    // Закрыть текущий файл, если открыт
-    if (m_logFile) {
-        if (m_logFile->isOpen()) {
-            m_logFile->close();
-        }
-        delete m_logFile;
-        m_logFile = nullptr;
-    }
-    
-    if (filePath.isEmpty()) {
-        m_logFilePath.clear();
-        return true;
-    }
-    
-    QFileInfo fileInfo(filePath);
-    QDir dir = fileInfo.absoluteDir();
-    if (!dir.exists()) {
-        if (!dir.mkpath(".")) {
-            qWarning() << "Logger: Failed to create log directory:" << dir.absolutePath();
-            return false;
+    QString error;
+    const QString path = QDir(directory).filePath(QStringLiteral("picapi.log"));
+    {
+        auto &output = *logOutput();
+        const QMutexLocker lock(&output.mutex);
+        output.file.setFileName(path);
+        if (!output.file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Unbuffered)) {
+            error = output.file.errorString();
         }
     }
-    
-    // Открыть файл для записи (append mode)
-    m_logFile = new QFile(filePath);
-    if (!m_logFile->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-        qWarning() << "Logger: Failed to open log file:" << filePath << m_logFile->errorString();
-        delete m_logFile;
-        m_logFile = nullptr;
-        m_logFilePath.clear();
-        return false;
-    }
-    
-    m_logFilePath = filePath;
-    return true;
-}
 
-QString Logger::logFile() const
-{
-    QMutexLocker locker(&m_mutex);
-    return m_logFilePath;
-}
-
-void Logger::setMessagePattern(const QString &pattern)
-{
-    if (pattern.isEmpty()) {
-        // Формат по умолчанию: [timestamp] [category] message
-        qSetMessagePattern("[%{time yyyy-MM-dd hh:mm:ss.zzz}] [%{category}] %{message}");
-    } else {
-        qSetMessagePattern(pattern);
+    if (!error.isEmpty()) {
+        qCWarning(logApp).noquote() << "Cannot open log file" << path << "-" << error;
     }
 }
-

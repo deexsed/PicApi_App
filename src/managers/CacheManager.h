@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QCache>
+#include <QSet>
 #include <QMap>
 #include <QList>
 #include <QMutex>
@@ -56,6 +57,7 @@ public:
     bool saveToTemporaryCache(const QString &imageId, const QByteArray &data, bool isGif = false) override;
     void saveToTemporaryCacheAsync(const QString &imageId, const QByteArray &data, bool isGif = false) override;
     QByteArray loadPreviewData(const QString &imageId) const;
+    QSet<QString> cachedGalleryIds() const;
     static QUrl temporaryGifUrl(const QString &imageId);
     static bool writeTemporaryGif(const QString &imageId, const QByteArray &data);
     QByteArray loadFromTemporaryCache(const QString &imageId, bool isGif = false) const override;
@@ -70,7 +72,7 @@ public:
     bool isInMemoryCache(const QString &imageId) const;  // Дополнительный метод
     
     // Управление кэшем в памяти
-    void addToMemoryCache(const QString &imageId, const QByteArray &data);  // Дополнительный метод
+    bool addToMemoryCache(const QString &imageId, const QByteArray &data);  // Дополнительный метод
     void removeFromMemoryCache(const QString &imageId);  // Дополнительный метод
     void clearMemoryCache() override;
     void clearMemoryCacheAsync();  // Дополнительный метод
@@ -166,6 +168,7 @@ private:
     
     // Кэш в памяти
     QCache<QString, QByteArray> m_memoryCache;
+    mutable QMutex m_memoryMutex;
     
     // Константы вынесены в Constants.h
     

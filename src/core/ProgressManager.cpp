@@ -19,7 +19,7 @@ void ProgressManager::setLockManager(LockManager *lockManager)
 void ProgressManager::startOperation(const QString &operationId, const QString &operationName, int totalSteps)
 {
     if (operationId.isEmpty() || operationName.isEmpty()) {
-        LOG_WARNING(Logger::CATEGORY_GENERAL, "ProgressManager: Invalid operation parameters");
+        qCWarning(logProgress) << "Invalid operation parameters";
         return;
     }
     
@@ -54,9 +54,8 @@ void ProgressManager::startOperation(const QString &operationId, const QString &
         emit operationStarted(operationId, operationName);
     }
     
-    LOG_DEBUG(Logger::CATEGORY_GENERAL, 
-        QString("ProgressManager: Started operation '%1' (id: %2, steps: %3)")
-            .arg(operationName, operationId).arg(totalSteps));
+    qCDebug(logProgress).noquote() << QString("Started operation '%1' (id: %2, steps: %3)")
+            .arg(operationName, operationId).arg(totalSteps);
 }
 
 void ProgressManager::updateProgress(const QString &operationId, int currentStep, const QString &statusText)
@@ -64,8 +63,7 @@ void ProgressManager::updateProgress(const QString &operationId, int currentStep
     QMutexLocker locker(getMutex());
     
     if (!m_operations.contains(operationId)) {
-        LOG_WARNING(Logger::CATEGORY_GENERAL, 
-            QString("ProgressManager: Operation '%1' not found").arg(operationId));
+        qCWarning(logProgress).noquote() << "Unknown operation" << operationId;
         return;
     }
     
@@ -97,8 +95,7 @@ void ProgressManager::updateProgressPercent(const QString &operationId, double p
     QMutexLocker locker(getMutex());
     
     if (!m_operations.contains(operationId)) {
-        LOG_WARNING(Logger::CATEGORY_GENERAL, 
-            QString("ProgressManager: Operation '%1' not found").arg(operationId));
+        qCWarning(logProgress).noquote() << "Unknown operation" << operationId;
         return;
     }
     
@@ -125,8 +122,7 @@ void ProgressManager::finishOperation(const QString &operationId, bool success, 
     QMutexLocker locker(getMutex());
     
     if (!m_operations.contains(operationId)) {
-        LOG_WARNING(Logger::CATEGORY_GENERAL, 
-            QString("ProgressManager: Operation '%1' not found").arg(operationId));
+        qCWarning(logProgress).noquote() << "Unknown operation" << operationId;
         return;
     }
     
@@ -167,9 +163,8 @@ void ProgressManager::finishOperation(const QString &operationId, bool success, 
         m_operations.remove(operationId);
     });
     
-    LOG_DEBUG(Logger::CATEGORY_GENERAL, 
-        QString("ProgressManager: Finished operation '%1' (success: %2)")
-            .arg(operationId).arg(success));
+    qCDebug(logProgress).noquote() << QString("Finished operation '%1' (success: %2)")
+            .arg(operationId).arg(success);
 }
 
 void ProgressManager::cancelOperation(const QString &operationId)

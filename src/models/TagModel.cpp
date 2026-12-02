@@ -1,5 +1,6 @@
 #include "TagModel.h"
 #include "ApiManager.h"
+#include <algorithm>
 
 TagModel::TagModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -116,17 +117,75 @@ QString TagModel::getTag(int index) const
     return QString();
 }
 
+QStringList TagModel::findTags(const QString &query, const QStringList &apiIds) const
+{
+    const auto searchText = [](QString value) {
+        return value.replace(u'_', u' ').replace(u'-', u' ').simplified();
+    };
+    const QString search = searchText(query);
+    if (search.isEmpty()) {
+        return {};
+    }
+    QSet<QString> seen;
+    QStringList exact;
+    QStringList starts;
+    QStringList inside;
+    const bool multipleWords = search.contains(u' ');
+    const auto consider = [&](const QString &tag) {
+        const QString text = multipleWords ? searchText(tag) : tag;
+        if (!text.contains(search, Qt::CaseInsensitive)) {
+            return;
+        }
+        const auto normalized = tag.toCaseFolded();
+        if (seen.contains(normalized)) {
+            return;
+        }
+        seen.insert(normalized);
+        if (text.compare(search, Qt::CaseInsensitive) == 0) {
+            exact.append(tag);
+        } else if (text.startsWith(search, Qt::CaseInsensitive)) {
+            starts.append(tag);
+        } else {
+            inside.append(tag);
+        }
+    };
+    for (const auto &apiId : apiIds) {
+        for (const auto &tag : m_tagCache.value(apiId)) {
+            consider(tag);
+        }
+        for (const auto &tag : m_observedTags.value(apiId)) {
+            consider(tag);
+        }
+        if (m_apiManager) {
+            for (const auto &tag : m_apiManager->getCategories(apiId)) {
+                consider(tag);
+            }
+        }
+    }
+    const auto alphabetical = [](const QString &a, const QString &b) {
+        return a.compare(b, Qt::CaseInsensitive) < 0;
+    };
+    std::sort(starts.begin(), starts.end(), alphabetical);
+    std::sort(inside.begin(), inside.end(), alphabetical);
+    exact.append(starts);
+    exact.append(inside);
+    return exact.mid(0, 40);
+}
+
 void TagModel::updateTags(const QString &apiId, const QStringList &tags)
 {
     // Cache the tags
     m_tagCache.insert(apiId, tags);
+    emit catalogueChanged();
     
     // If this is the current API, update the model
     if (apiId == m_currentApi || m_currentApi.isEmpty()) {
         beginResetModel();
         m_tags.clear();
+        m_visibleTagNames.clear();
         
         for (const QString &tagName : tags) {
+            m_visibleTagNames.insert(tagName);
             TagEntry entry;
             entry.name = tagName;
             entry.apiId = apiId;
@@ -154,12 +213,14 @@ void TagModel::updateTags(const QString &apiId, const QStringList &tags)
 void TagModel::addTagFromImage(const QString &tag, const QString &apiId)
 {
     if (tag.isEmpty()) return;
+    auto &observed = m_observedTags[apiId];
+    if (!observed.contains(tag)) {
+        observed.insert(tag);
+        emit catalogueChanged();
+    }
     
-    // Check if tag already exists
-    for (const TagEntry &entry : m_tags) {
-        if (entry.name == tag) {
-            return; // Tag already exists
-        }
+    if (m_visibleTagNames.contains(tag)) {
+        return;
     }
     
     // Add new tag
@@ -181,6 +242,7 @@ void TagModel::addTagFromImage(const QString &tag, const QString &apiId)
     }
     
     m_tags.append(entry);
+    m_visibleTagNames.insert(tag);
     
     endInsertRows();
     emit countChanged();
@@ -192,6 +254,7 @@ void TagModel::clearTags()
     
     beginResetModel();
     m_tags.clear();
+    m_visibleTagNames.clear();
     endResetModel();
     emit countChanged();
 }

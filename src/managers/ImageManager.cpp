@@ -11,14 +11,13 @@
 #include "ImageQueueManager.h"
 #include "../core/Logger.h"
 #include "../core/Profiler.h"
+#include <QDir>
 #include <QFileInfo>
 #include <QTimer>
 #include <QSettings>
 #include <QDateTime>
-#include <QJsonDocument>
-#include <QJsonArray>
-#include <QJsonObject>
 #include <algorithm>
+#include <optional>
 
 ImageManager::ImageManager(QObject *parent)
     : IImageManager(parent)
@@ -41,26 +40,25 @@ ImageManager::ImageManager(QObject *parent)
 
 void ImageManager::addImage(const ImageInfo &info)
 {
-    if (!m_collection) {
-        return;
+    if (rememberImageMetadata(info)) {
+        emit imageAdded(info);
     }
-    
-    ImageInfo infoWithHash = info;
-    if (!m_collection->addImage(infoWithHash)) {
-        return;  // Дубликат
+}
+
+bool ImageManager::rememberImageMetadata(const ImageInfo &info)
+{
+    if (!m_collection || !m_collection->addImage(info)) {
+        return false;
     }
-    
     performCleanupIfNeeded();
-    
-    emit imageAdded(infoWithHash);
-    
+    return true;
 }
 
 
 void ImageManager::downloadImage(const QString &imageId)
 {
     if (!m_imageDownloader || !m_collection) {
-        LOG_WARNING(Logger::CATEGORY_IMAGE, "ImageDownloader or ImageCollection not set");
+        qCWarning(logImage) << "ImageDownloader or ImageCollection not set";
         return;
     }
     
@@ -94,7 +92,7 @@ void ImageManager::downloadImage(const QString &imageId)
 void ImageManager::downloadAllPending()
 {
     if (!m_imageDownloader || !m_collection || !m_queueManager) {
-        LOG_WARNING(Logger::CATEGORY_IMAGE, "Required components not set");
+        qCWarning(logImage) << "Required components not set";
         return;
     }
     
@@ -112,11 +110,15 @@ void ImageManager::downloadAllPending()
 
 void ImageManager::setCacheManager(CacheManager *cacheManager)
 {
+    if (m_cacheManager) {
+        disconnect(m_cacheManager, &CacheManager::cacheCleared, this, nullptr);
+    }
     m_cacheManager = cacheManager;
-    
-    
-    if (m_cacheManager && m_metadataPersistence) {
-        loadCachedImages();
+    if (m_cacheManager) {
+        connect(m_cacheManager, &CacheManager::cacheCleared, this, [this] {
+            QMutexLocker locker(&m_previewMutex);
+            m_recentPreviews.clear();
+        });
     }
 }
 
@@ -235,16 +237,11 @@ void ImageManager::clearAllImages()
         m_queueManager->clear();
     }
     
-    if (m_cacheManager) {
-        m_cacheManager->clearAllCacheAsync();
-    }
-    
     if (m_metadataPersistence) {
         m_metadataPersistence->clearMetadata();
     }
     
     emit totalCountChanged();
-    emit cachedCountChanged();
     emit imagesCleared();
 }
 
@@ -334,7 +331,7 @@ QImage ImageManager::getImage(const QString &imageId) const
 
 QByteArray ImageManager::getImageData(const QString &imageId) const
 {
-    PROFILE_OPERATION(QString("Get image data: %1").arg(imageId), Logger::CATEGORY_CACHE);
+    const Profiler profile([&] { return QString("Get image data: %1").arg(imageId); });
     
     if (!m_cacheManager) {
         return QByteArray();
@@ -377,48 +374,15 @@ void ImageManager::onImageDownloaded(const QString &imageId, const QByteArray &d
         m_collection->updateTimestamp(imageId, QDateTime::currentMSecsSinceEpoch());
     }
     
-    LOG_INFO(Logger::CATEGORY_IMAGE, 
-        QString("Image successfully cached: %1 (%2x%3, %4 bytes)").arg(imageId).arg(width).arg(height).arg(data.size()));
+    qCDebug(logImage).noquote() << QString("Image successfully cached: %1 (%2x%3, %4 bytes)").arg(imageId).arg(width).arg(height).arg(data.size());
     emit cachedCountChanged();
     emit imageCached(imageId);
-    
-    if (m_resourceManager && m_collection) {
-        QJsonArray array;
-        
-        const QList<ImageInfo>& allImages = m_collection->getAllImagesRef();
-        for (const auto &img : allImages) {
-            if (isImageCached(img.id)) {
-                QJsonObject obj;
-                obj["id"] = img.id;
-                obj["url"] = img.url;
-                obj["sourceApi"] = img.sourceApi;
-                obj["tag"] = img.tag;
-                obj["tags"] = QJsonArray::fromStringList(img.tags);
-                obj["isGif"] = img.isGif;
-                obj["isNsfw"] = img.isNsfw;
-                obj["width"] = img.width;
-                obj["height"] = img.height;
-                obj["timestamp"] = img.timestamp;
-                array.append(obj);
-            }
-        }
-        
-        QByteArray serializedData = QJsonDocument(array).toJson(QJsonDocument::Compact);
-        
-        m_resourceManager->runInBackground([serializedData]() {
-            QSettings settings;
-            settings.setValue("cachedImagesMeta", serializedData);
-        });
-    } else {
-        saveCachedImagesMeta();
-    }
     
     processDownloadQueue();
 }
 
 void ImageManager::onDownloadError(const QString &imageId, const QString &error)
 {
-    LOG_ERROR(Logger::CATEGORY_IMAGE, QString("Download error for image %1: %2").arg(imageId, error));
     emit downloadError(imageId, error);
     
     processDownloadQueue();
@@ -426,21 +390,24 @@ void ImageManager::onDownloadError(const QString &imageId, const QString &error)
 
 void ImageManager::onImageSaved(const QString &imageId, const QString &filePath)
 {
-    LOG_INFO(Logger::CATEGORY_IMAGE, 
-        QString("Image successfully saved to file: %1 -> %2").arg(imageId, filePath));
     emit imageSaved(imageId, filePath);
 }
 
-void ImageManager::onPreviewFinished(const QString &imageId, const QUrl &source, bool animated)
+void ImageManager::onPreviewFinished(const QString &imageId, const ImagePreview &result)
 {
-    auto preview = m_previews.find(imageId);
-    if (preview == m_previews.end()) {
-        return;
+    {
+        QMutexLocker locker(&m_previewMutex);
+        if (!result.source.isEmpty()) {
+            m_recentPreviews.insert(imageId, new ImagePreview(result), result.thumbnail.sizeInBytes());
+        }
+        auto preview = m_previews.find(imageId);
+        if (preview == m_previews.end()) {
+            return;
+        }
+        preview->finished = true;
+        preview->result = result;
     }
-    preview->finished = true;
-    preview->source = source;
-    preview->animated = animated;
-    emit previewFinished(imageId, source, animated);
+    emit previewFinished(imageId, result.source, result.animated, false);
 }
 
 void ImageManager::processDownloadQueue()
@@ -494,20 +461,20 @@ double ImageManager::downloadProgress() const
 void ImageManager::saveImageToFile(const QString &imageId, const QString &filePath)
 {
     if (!m_imageDownloader) {
-        LOG_WARNING(Logger::CATEGORY_IMAGE, "ImageDownloader not set");
+        qCWarning(logImage) << "ImageDownloader not set";
         emit downloadError(imageId, "ImageDownloader not set");
         return;
     }
     
     if (!m_collection) {
-        LOG_ERROR(Logger::CATEGORY_IMAGE, QString("ImageCollection not set"));
+        qCCritical(logImage).noquote() << QString("ImageCollection not set");
         emit downloadError(imageId, "ImageCollection not set");
         return;
     }
     
     const ImageInfo *info = m_collection->findImage(imageId);
     if (!info || info->url.isEmpty()) {
-        LOG_ERROR(Logger::CATEGORY_IMAGE, QString("Image info not found for %1").arg(imageId));
+        qCCritical(logImage).noquote() << QString("Image info not found for %1").arg(imageId);
         emit downloadError(imageId, "Image info not found");
         return;
     }
@@ -515,48 +482,66 @@ void ImageManager::saveImageToFile(const QString &imageId, const QString &filePa
     m_imageDownloader->saveImageToFile(imageId, info->url, filePath);
 }
 
-void ImageManager::saveCachedImagesMeta()
+void ImageManager::saveImageToFolder(const QString &imageId, const QUrl &folder, bool animated)
 {
-    if (!m_metadataPersistence || !m_collection) {
+    const QString directory = folder.toLocalFile();
+    if (directory.isEmpty() || !QDir(directory).exists()) {
+        emit downloadError(imageId, QStringLiteral("Invalid export folder"));
         return;
     }
-    
-    QList<ImageInfo> allImages = m_collection->getAllImages();
-    QList<ImageInfo> cachedImages;
-    for (const auto &img : allImages) {
-        if (isImageCached(img.id)) {
-            cachedImages.append(img);
-        }
+
+    const QString fileName = imageId + (animated ? QStringLiteral(".gif") : QStringLiteral(".png"));
+    if (imageId.isEmpty() || QFileInfo(fileName).fileName() != fileName) {
+        emit downloadError(imageId, QStringLiteral("Invalid image filename"));
+        return;
     }
-    
-    m_metadataPersistence->saveMetadata(cachedImages);
+    saveImageToFile(imageId, QDir(directory).filePath(fileName));
 }
 
-void ImageManager::loadCachedImages()
+void ImageManager::saveCachedGallery()
 {
-    if (!m_metadataPersistence || !m_collection || !m_cacheManager) {
+    if (!m_metadataPersistence || !m_collection || !m_cacheManager)
         return;
-    }
-    
-    QList<ImageInfo> images = m_metadataPersistence->loadMetadata();
-    
-    for (const auto &info : images) {
-        if (m_cacheManager->isCached(info.id)) {
-            ImageInfo infoWithFavorite = info;
-            infoWithFavorite.isFavorite = m_favoriteManager ? m_favoriteManager->isFavorite(info.id) : false;
-            
-            if (m_collection->addImage(infoWithFavorite)) {
-                emit imageAdded(infoWithFavorite);
-            }
+
+    const auto ids = m_cacheManager->cachedGalleryIds();
+    QList<ImageInfo> cached;
+    for (const auto &image : m_collection->getAllImages()) {
+        if (ids.contains(image.id) || (!image.previewUrl.isEmpty()
+            && ids.contains(image.id + QStringLiteral("-preview")))) {
+            cached.append(image);
         }
     }
-    
+    m_metadataPersistence->saveMetadata(cached, false);
+}
+
+void ImageManager::restoreCachedGallery(const QStringList &enabledSources)
+{
+    if (!m_metadataPersistence || !m_collection || !m_cacheManager || enabledSources.isEmpty())
+        return;
+
+    const auto images = m_metadataPersistence->loadMetadata();
+    if (images.isEmpty())
+        return;
+
+    const auto ids = m_cacheManager->cachedGalleryIds();
+    for (auto image : images) {
+        if (!enabledSources.contains(image.sourceApi))
+            continue;
+        const bool hasVariant = !image.previewUrl.isEmpty() && ids.contains(image.id + QStringLiteral("-preview"));
+        if (!hasVariant) {
+            if (!ids.contains(image.id))
+                continue;
+            image.previewUrl.clear();
+        }
+        image.isFavorite = m_favoriteManager && m_favoriteManager->isFavorite(image.id);
+        if (m_collection->addImage(image))
+            emit imageAdded(image);
+    }
     if (m_collection->count() > 0) {
         emit totalCountChanged();
         emit cachedCountChanged();
     }
 }
-
 
 void ImageManager::cleanupOldImages()
 {
@@ -632,31 +617,80 @@ void ImageManager::requestMemoryCleanup()
     performCleanupIfNeeded();
 }
 
-void ImageManager::retainPreview(const QString &imageId, bool highPriority)
+void ImageManager::retainPreview(const QString &imageId, const QUrl &imageUrl, bool highPriority)
 {
-    auto &preview = m_previews[imageId];
-    ++preview.consumers;
-    if (preview.finished) {
-        const QUrl source = preview.source;
-        emit previewFinished(imageId, source, preview.animated);
+    std::optional<ImagePreview> ready;
+    {
+        QMutexLocker locker(&m_previewMutex);
+        auto &preview = m_previews[imageId];
+        ++preview.consumers;
+        if (!preview.finished) {
+            if (const auto *cached = m_recentPreviews.object(imageId)) {
+                preview.result = *cached;
+                preview.finished = true;
+            }
+        }
+        if (preview.finished) {
+            ready = preview.result;
+        }
+    }
+    if (ready.has_value()) {
+        emit previewFinished(imageId, ready->source, ready->animated, ready->presented);
         return;
     }
 
-    const auto *image = m_collection->findImage(imageId);
-    if (!image || !m_imageDownloader) {
-        onPreviewFinished(imageId, {}, false);
+    if (!m_imageDownloader) {
+        onPreviewFinished(imageId, {});
         return;
     }
-    m_imageDownloader->requestPreview(imageId, QUrl(image->url), highPriority);
+    QUrl url = imageUrl;
+    if (url.isEmpty()) {
+        if (const auto *image = m_collection->findImage(imageId)) {
+            url = QUrl(image->url);
+        }
+    }
+    m_imageDownloader->requestPreview(imageId, url, highPriority);
+}
+
+void ImageManager::markPreviewShown(const QString &imageId)
+{
+    QMutexLocker locker(&m_previewMutex);
+    const auto preview = m_previews.find(imageId);
+    if (preview != m_previews.end()) {
+        preview->result.presented = true;
+    }
+    if (auto *cached = m_recentPreviews.object(imageId)) {
+        cached->presented = true;
+    }
+}
+
+QImage ImageManager::galleryThumbnail(const QString &imageId) const
+{
+    QMutexLocker locker(&m_previewMutex);
+    const auto preview = m_previews.constFind(imageId);
+    if (preview != m_previews.cend()) {
+        return preview->result.thumbnail;
+    }
+    return {};
+}
+
+void ImageManager::prioritizePreview(const QString &imageId)
+{
+    if (m_imageDownloader) {
+        m_imageDownloader->prioritizePreview(imageId);
+    }
 }
 
 void ImageManager::releasePreview(const QString &imageId)
 {
-    const auto preview = m_previews.find(imageId);
-    if (preview == m_previews.end() || --preview->consumers > 0) {
-        return;
+    {
+        QMutexLocker locker(&m_previewMutex);
+        const auto preview = m_previews.find(imageId);
+        if (preview == m_previews.end() || --preview->consumers > 0) {
+            return;
+        }
+        m_previews.erase(preview);
     }
-    m_previews.erase(preview);
     if (m_imageDownloader) {
         m_imageDownloader->releasePreview(imageId);
     }

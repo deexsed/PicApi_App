@@ -14,8 +14,19 @@ ApplicationWindow {
     minimumWidth: theme.windowMinWidth
     minimumHeight: theme.windowMinHeight
     visible: true
-    title: qsTr("PicAPI")
+    title: Qt.application.displayName
     color: theme.background
+    palette.window: theme.surface
+    palette.windowText: theme.textPrimary
+    palette.base: theme.background
+    palette.alternateBase: theme.backgroundSecondary
+    palette.text: theme.textPrimary
+    palette.placeholderText: theme.textMuted
+    palette.button: theme.surface
+    palette.buttonText: theme.textPrimary
+    palette.highlight: theme.accent
+    palette.highlightedText: theme.textOnAccent
+    palette.link: theme.textLink
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint
     
     // Theme instance
@@ -115,8 +126,6 @@ ApplicationWindow {
     }
     
     function refreshImages(nsfw) {
-        // Clear existing images and start fresh
-        imageManager.clearAllImages()
         var nsfwEnabled = nsfw || false
         var enabledProviders = settingsManager.getEnabledProviderIds()
         
@@ -129,7 +138,8 @@ ApplicationWindow {
             })
         }
         
-        apiManager.fetchFromEnabledApis(enabledProviders, 5, nsfwEnabled)
+        apiManager.refreshGallery(5, nsfwEnabled, imageModel.filterApi,
+                                  imageModel.filterTags, imageModel.matchAllTags)
     }
     
     function loadMoreImages(nsfw) {
@@ -148,7 +158,8 @@ ApplicationWindow {
                 })
             }
             
-            apiManager.fetchFromEnabledApis(enabledProviders, 3, nsfwEnabled)
+            apiManager.fetchFromEnabledApis(3, nsfwEnabled, imageModel.filterApi,
+                                            imageModel.filterTags, imageModel.matchAllTags)
         }
     }
     
@@ -175,7 +186,7 @@ ApplicationWindow {
         z: theme.zMax
         
         // Shadow effect
-        layer.enabled: true
+        layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
         layer.effect: MultiEffect {
             shadowEnabled: true
             shadowColor: theme.shadowColor
@@ -231,7 +242,7 @@ ApplicationWindow {
             
             // Title
             Text {
-                text: "PICAPI"
+                text: root.title
                 color: theme.textPrimary
                 font.pixelSize: theme.fontSizeSm
                 font.weight: theme.fontWeightBold
@@ -302,41 +313,11 @@ ApplicationWindow {
                     HoverHandler { id: maxHover }
                     TapHandler { onTapped: root.toggleMaximize() }
                     
-                    Item {
+                    Icon {
                         anchors.centerIn: parent
-                        width: theme.resizeCornerSize
-                        height: theme.resizeCornerSize
-                        
-                        // Single square for normal state
-                        Rectangle {
-                            anchors.fill: parent
-                            color: theme.transparent
-                            border.width: theme.borderWidthThin
-                            border.color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
-                            visible: !root.isMaximized
-                        }
-                        
-                        // Two overlapping squares for maximized state
-                        Rectangle {
-                            x: theme.spacingXxs
-                            y: 0
-                            width: theme.spacingSm
-                            height: theme.spacingSm
-                            color: theme.transparent
-                            border.width: theme.borderWidthThin
-                            border.color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
-                            visible: root.isMaximized
-                        }
-                        Rectangle {
-                            x: 0
-                            y: theme.spacingXxs
-                            width: theme.spacingSm
-                            height: theme.spacingSm
-                            color: theme.glass
-                            border.width: theme.borderWidthThin
-                            border.color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
-                            visible: root.isMaximized
-                        }
+                        size: theme.iconXs
+                        source: root.isMaximized ? "resources/icons/window-restore.svg" : "resources/icons/square.svg"
+                        color: maxHover.hovered ? theme.textPrimary : theme.textSecondary
                     }
                 }
                 
@@ -358,33 +339,14 @@ ApplicationWindow {
                         onClicked: root.close()
                     }
                     
-                    Item {
+                    Icon {
                         anchors.centerIn: parent
-                        width: theme.resizeCornerSize
-                        height: theme.resizeCornerSize
-                        
-                        // X shape using two rotated rectangles
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: theme.iconSm
-                            height: theme.separatorWidth
-                            rotation: 45
-                            color: closeHover.hovered ? theme.closeButtonIcon : theme.textSecondary
-                            
-                            Behavior on color {
-                                ColorAnimation { duration: theme.animInstant }
-                            }
-                        }
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: theme.iconSm
-                            height: theme.separatorWidth
-                            rotation: -45
-                            color: closeHover.hovered ? theme.closeButtonIcon : theme.textSecondary
-                            
-                            Behavior on color {
-                                ColorAnimation { duration: theme.animInstant }
-                            }
+                        size: theme.iconSm
+                        source: "resources/icons/close.svg"
+                        color: closeHover.hovered ? theme.closeButtonIcon : theme.textSecondary
+
+                        Behavior on color {
+                            ColorAnimation { duration: theme.animInstant }
                         }
                     }
                 }
@@ -492,15 +454,23 @@ ApplicationWindow {
                 WelcomePage {
                     id: welcomePage
                     themeRef: theme
+                    imageCount: imageModel.count
+                    favoriteCount: favoriteManager.count
+                    tagCount: tagModel.count
+                    loadingImages: apiManager.isLoading
+                    sourcesModel: apiModel
                     onExploreClicked: navigateToGallery()
-                    onRefreshRequested: refreshImages(false)
+                    onRefreshRequested: refreshImages(settingsManager.nsfwEnabled)
+                    onSourcesClicked: {
+                        settingsPage.openSection("sources")
+                        navigateToSettings()
+                    }
                 }
                 
                 // Gallery page
                 GalleryPage {
                     id: galleryPage
                     themeRef: theme
-                    apiManagerRef: apiManager
                     onImageClicked: function(imageId, index) {
                         // Логировать клик по изображению в галерее
                         if (userActionTracker) {
@@ -519,10 +489,15 @@ ApplicationWindow {
                                 "type": "HistoryAdd"
                             })
                         }
+                        imageModel.restoreForViewer(index)
                         historyManager.addToHistory(imageId)
                         root.openViewer(imageId, index)
                     }
                     onLoadMoreRequested: function(nsfw) { loadMoreImages(nsfw) }
+                    onClearRequested: {
+                        apiManager.cancelImageRequests()
+                        imageManager.clearAllImages()
+                    }
                 }
                 
                 // Settings page
@@ -541,16 +516,18 @@ ApplicationWindow {
                         if (newIndex >= 0 && newIndex < imageModel.count) {
                             var img = imageModel.getImage(newIndex)
                             if (img && img.id) {
+                                const previousIndex = root.selectedImageIndex
+                                imageModel.restoreForViewer(newIndex)
                                 root.selectedImageId = img.id
                                 root.selectedImageIndex = newIndex
                                 
                                 // Логировать навигацию между изображениями
                                 if (userActionTracker) {
-                                    var direction = newIndex > root.selectedImageIndex ? "next" : "prev"
+                                    var direction = newIndex > previousIndex ? "next" : "prev"
                                     userActionTracker.recordUserAction("Image navigation in viewer", {
                                         "imageId": img.id,
                                         "imageIndex": newIndex,
-                                        "previousIndex": root.selectedImageIndex,
+                                        "previousIndex": previousIndex,
                                         "direction": direction,
                                         "imageUrl": img ? img.url : "",
                                         "sourceApi": img ? img.sourceApi : "",
@@ -562,43 +539,6 @@ ApplicationWindow {
                     }
                     onLoadMoreRequested: function(nsfw) { 
                         loadMoreImages(nsfw)
-                    }
-                }
-                
-                // Автоматический переход к следующему изображению после загрузки новых
-                property int _previousImageCount: 0
-                property int _pendingNextIndex: -1
-                
-                Connections {
-                    target: viewerPage
-                    function onLoadMoreRequested(nsfw) {
-                        // Сохраняем текущее количество изображений перед загрузкой
-                        root._previousImageCount = imageModel.count
-                        root._pendingNextIndex = root.selectedImageIndex
-                    }
-                }
-                
-                Connections {
-                    target: apiManager
-                    function onIsLoadingChanged() {
-                        // Когда загрузка завершается и мы были на последнем изображении
-                        if (!apiManager.isLoading && root._pendingNextIndex >= 0) {
-                            // Небольшая задержка для обновления модели
-                            Qt.callLater(function() {
-                                if (imageModel.count > root._previousImageCount && 
-                                    root._pendingNextIndex === root._previousImageCount - 1) {
-                                    // Были на последнем, теперь есть новые - переходим к следующему
-                                    var nextIndex = root._pendingNextIndex + 1
-                                    if (nextIndex < imageModel.count) {
-                                        var img = imageModel.getImage(nextIndex)
-                                        root.selectedImageId = img.id
-                                        root.selectedImageIndex = nextIndex
-                                    }
-                                }
-                                // Сброс флага
-                                root._pendingNextIndex = -1
-                            })
-                        }
                     }
                 }
                 
@@ -811,35 +751,19 @@ ApplicationWindow {
         
         for (var i = 0; i < providers.length; i++) {
             var p = providers[i]
-            if (apiManager.supportsTagsFetch(p.apiId)) {
-                var lastScan = settingsManager.lastTagsScanTime(p.apiId)
+            if (p.enabled && p.supportsTagsFetch) {
+                var lastScan = settingsManager.lastTagsScanTime(p.id)
                 var intervalMs = settingsManager.autoScanTagsInterval * msPerHour
                 // Only scan if enough time has passed
                 if (Date.now() - lastScan > intervalMs) {
-                    apiManager.fetchTags(p.apiId)
+                    apiManager.fetchTags(p.id)
                 }
-            }
-        }
-    }
-    
-    // Connection to handle received tags
-    Connections {
-        target: apiManager
-        function onTagsReceived(apiId, tags) {
-            if (tags.length > 0) {
-                settingsManager.setCustomTags(apiId, tags)
-                settingsManager.setLastTagsScanTime(apiId, Date.now())
             }
         }
     }
     
     // Initialize on startup
     Component.onCompleted: {
-        // Обновить настройки NSFW когда они меняются
-        settingsManager.nsfwEnabledChanged.connect(function() {
-            refreshImages(settingsManager.nsfwEnabled)
-        })
-        
         // Автосканирование тегов при запуске если включено
         if (settingsManager.autoScanTags) {
             // Небольшая задержка перед сканированием
@@ -849,6 +773,7 @@ ApplicationWindow {
         }
         
         // Загрузить изображения при старте
-        refreshImages(settingsManager.nsfwEnabled)
+        if (imageModel.count === 0)
+            apiManager.fetchFromEnabledApis(5, settingsManager.nsfwEnabled)
     }
 }

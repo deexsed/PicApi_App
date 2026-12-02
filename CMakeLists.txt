@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2 Network Concurrent Sql)
+find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2 Network Concurrent Sql ShaderTools)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -38,6 +38,7 @@ set(SOURCES
     src/models/ApiModel.cpp
     src/models/ImageModel.cpp
     src/models/TagModel.cpp
+    src/providers/ApiProvider.cpp
     src/providers/ImageProvider.cpp
     src/utils/WindowHelper.cpp
 )
@@ -50,11 +51,8 @@ set(HEADERS
     src/core/Logger.h
     src/core/Profiler.h
     src/core/interfaces/ICacheManager.h
-    src/core/interfaces/ILogger.h
-    src/core/interfaces/IProfiler.h
     src/core/interfaces/IImageManager.h
     src/core/interfaces/IImageDownloader.h
-    src/core/interfaces/IApiManager.h
     src/core/interfaces/ISettingsManager.h
     src/core/interfaces/ILockManager.h
     src/core/interfaces/IResourceManager.h
@@ -82,6 +80,7 @@ set(HEADERS
     src/models/TagModel.h
     src/providers/ApiProvider.h
     src/providers/ImageProvider.h
+    src/utils/ImagePreview.h
     src/utils/WindowHelper.h
     src/utils/NetworkAccessManagerFactory.h
 )
@@ -89,6 +88,11 @@ set(HEADERS
 qt_add_executable(picapiApp
     ${SOURCES}
     ${HEADERS}
+)
+
+qt_add_shaders(picapiApp home_shaders
+    PREFIX "/"
+    FILES shaders/welcome.frag
 )
 
 qt_add_qml_module(picapiApp
@@ -105,7 +109,6 @@ qt_add_qml_module(picapiApp
         qml/components/MediaSource.qml
         qml/components/ImageGrid.qml
         qml/components/ApiEditor.qml
-        qml/components/TagSelector.qml
         qml/components/NavigationBar.qml
         qml/components/LoadingIndicator.qml
         qml/components/SearchBar.qml
@@ -172,6 +175,7 @@ qt_add_qml_module(picapiApp
         resources/icons/palette.svg
         resources/icons/sliders.svg
         resources/icons/square.svg
+        resources/icons/window-restore.svg
         resources/icons/circle.svg
         resources/icons/move.svg
         resources/icons/rotate.svg
@@ -218,6 +222,34 @@ target_link_libraries(picapiApp PRIVATE
     Qt6::Sql
 )
 
+option(PICAPI_BUILD_TESTS "Build PicAPI integration tests" OFF)
+if(PICAPI_BUILD_TESTS)
+    enable_testing()
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(picapiApiTests
+        tests/ApiManagerTest.cpp
+        src/core/CredentialStore.cpp
+        src/core/interfaces/ISettingsManager.h
+        src/core/JsonTranslator.cpp
+        src/core/Logger.cpp
+        src/managers/ApiManager.cpp
+        src/managers/SettingsManager.cpp
+        src/providers/ApiProvider.cpp
+    )
+    target_include_directories(picapiApiTests PRIVATE src)
+    target_link_libraries(picapiApiTests PRIVATE Qt6::Network Qt6::Test)
+    add_test(NAME picapi.api COMMAND picapiApiTests)
+
+    add_executable(picapiLoggerTests
+        tests/LoggerTest.cpp
+        src/core/Logger.cpp
+        src/core/Profiler.cpp
+    )
+    target_include_directories(picapiLoggerTests PRIVATE src)
+    target_link_libraries(picapiLoggerTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME picapi.logger COMMAND picapiLoggerTests)
+endif()
+
 if(WIN32)
     enable_language(RC)
     get_target_property(PICAPI_EXECUTABLE_NAME picapiApp OUTPUT_NAME)
@@ -227,23 +259,32 @@ if(WIN32)
     target_include_directories(picapiApp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources")
     set_property(SOURCE "${PICAPI_WINDOWS_RESOURCE}" APPEND PROPERTY
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/picapi-icon.ico")
-    target_link_libraries(picapiApp PRIVATE dwmapi psapi advapi32)
+    target_link_libraries(picapiApp PRIVATE dwmapi psapi)
+    set(PICAPI_CREDENTIAL_LIBRARIES advapi32)
 elseif(APPLE)
     find_library(SECURITY_FRAMEWORK Security)
     find_library(COREFOUNDATION_FRAMEWORK CoreFoundation)
-    target_link_libraries(picapiApp PRIVATE ${SECURITY_FRAMEWORK} ${COREFOUNDATION_FRAMEWORK})
+    set(PICAPI_CREDENTIAL_LIBRARIES ${SECURITY_FRAMEWORK} ${COREFOUNDATION_FRAMEWORK})
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
         pkg_check_modules(LIBSECRET QUIET IMPORTED_TARGET libsecret-1)
     endif()
     if(TARGET PkgConfig::LIBSECRET)
-        target_link_libraries(picapiApp PRIVATE PkgConfig::LIBSECRET)
-        target_compile_definitions(picapiApp PRIVATE PICAPI_HAVE_LIBSECRET)
+        set(PICAPI_CREDENTIAL_LIBRARIES PkgConfig::LIBSECRET)
     else()
         message(STATUS "libsecret-1 unavailable. API credential storage will be disabled.")
     endif()
 endif()
+
+foreach(target picapiApp picapiApiTests)
+    if(TARGET ${target} AND PICAPI_CREDENTIAL_LIBRARIES)
+        target_link_libraries(${target} PRIVATE ${PICAPI_CREDENTIAL_LIBRARIES})
+        if(TARGET PkgConfig::LIBSECRET)
+            target_compile_definitions(${target} PRIVATE PICAPI_HAVE_LIBSECRET)
+        endif()
+    endif()
+endforeach()
 
 # Bundled JSON language packs. Adding a section or language reconfigures the target.
 file(GLOB TRANSLATION_FILES CONFIGURE_DEPENDS

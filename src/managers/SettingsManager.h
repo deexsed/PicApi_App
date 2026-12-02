@@ -7,6 +7,7 @@
 #include <memory>
 #include "../core/interfaces/ISettingsManager.h"
 #include "../core/Constants.h"
+#include "../providers/ApiProvider.h"
 
 class SettingsManager : public ISettingsManager
 {
@@ -103,28 +104,16 @@ public:
      */
     Q_INVOKABLE QVariantList getAllProviders() const;
     
-    // ========== Кастомные API (для совместимости) ==========
+    QList<ApiProvider> providers() const;
+    std::optional<ApiProvider> provider(const QString &id) const;
+    QStringList providerCategories(const ApiProvider &provider) const;
     QVariantList customApis() const override;
-    
-    // Методы интерфейса
     void addCustomApi(const QVariantMap &api) override;
     void updateCustomApi(const QString &id, const QVariantMap &api) override;
     void removeCustomApi(const QString &id) override;
     QVariantMap getCustomApi(const QString &id) const override;
-    
-    // Дополнительные методы (для совместимости)
-    Q_INVOKABLE void addApi(const QString &name, const QString &url);
-    Q_INVOKABLE void updateApi(const QString &id, const QString &name, const QString &url);
-    Q_INVOKABLE void removeApi(const QString &id);
-    Q_INVOKABLE void setApiEnabled(const QString &id, bool enabled);
-    Q_INVOKABLE QVariantMap getApi(const QString &id) const;
-    Q_INVOKABLE QStringList getEnabledApiIds() const;
-    
-    // Для совместимости со старым кодом
-    Q_INVOKABLE void enablePredefinedApi(const QString &apiId, bool enabled);
-    Q_INVOKABLE bool isPredefinedApiEnabled(const QString &apiId) const;
-    Q_INVOKABLE QVariantList getPredefinedApis() const;
-    
+    void setApiEnabled(const QString &id, bool enabled);
+
     // ========== Категории/Теги ==========
     Q_INVOKABLE QStringList getEnabledTags(const QString &apiId) const;
     Q_INVOKABLE void setEnabledTags(const QString &apiId, const QStringList &tags);
@@ -207,9 +196,8 @@ signals:
     void autoScanTagsIntervalChanged();
     void customApisChanged();
     void providerSettingsChanged();
-    void apiAdded(const QString &id);
     void apiUpdated(const QString &id);
-    void apiRemoved(const QString &id);
+    void apiRemoved(const QString &id, bool authenticated);
     void categoriesChanged(const QString &apiId);
     void apiNsfwChanged(const QString &apiId);
     void maxImagesInMemoryChanged();
@@ -219,9 +207,7 @@ signals:
     void memoryLimitMBChanged();
     
 private:
-    void initializeProviderSettings();
     void saveCustomApis(const QVariantList &apis);
-    QString generateApiId() const;
     void migrateSettings();  // Миграция настроек при изменении версии
     
     std::unique_ptr<QSettings> m_settings;

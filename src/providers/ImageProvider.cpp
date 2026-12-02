@@ -3,18 +3,17 @@
 #include "LockManager.h"
 #include "../core/Profiler.h"
 
-#include <QBuffer>
-#include <QImageReader>
+#include "../utils/ImagePreview.h"
 #include <QMutexLocker>
 
 namespace {
-constexpr qsizetype maxPreviewCacheBytes = 50 * 1024 * 1024;
+constexpr qsizetype maxHistoryPreviewCacheBytes = 8 * 1024 * 1024;
 }
 
 ImageProvider::ImageProvider(ImageManager *imageManager)
     : QQuickImageProvider(QQuickImageProvider::Image)
     , m_imageManager(imageManager)
-    , m_imageCache(maxPreviewCacheBytes)
+    , m_imageCache(maxHistoryPreviewCacheBytes)
 {
 }
 
@@ -30,7 +29,22 @@ QMutex *ImageProvider::getCacheMutex() const
 
 QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
 {
-    PROFILE_OPERATION(QString("ImageProvider request: %1").arg(id), Logger::CATEGORY_IMAGE);
+    const Profiler profile([&] { return QString("ImageProvider request: %1").arg(id); });
+
+    const bool blurred = id.endsWith(QLatin1String("/thumbnail-blurred"));
+    const QStringView thumbnailSuffix = blurred ? QStringView(u"/thumbnail-blurred") : QStringView(u"/thumbnail");
+    if (id.endsWith(thumbnailSuffix)) {
+        auto image = m_imageManager ? m_imageManager->galleryThumbnail(id.chopped(thumbnailSuffix.size())) : QImage{};
+        if (blurred && !image.isNull()) {
+            // Keep only broad colors before resampling so the concealed texture never contains details.
+            const QImage colors = image.scaled(12, 12, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            image = colors.scaled(colors.size() * 8, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        }
+        if (size) {
+            *size = image.size();
+        }
+        return image;
+    }
 
     const bool fullSize = id.endsWith(QLatin1String("/full"));
     const QString imageId = fullSize ? id.chopped(5) : id;
@@ -46,29 +60,8 @@ QImage ImageProvider::requestImage(const QString &id, QSize *size, const QSize &
         }
     }
 
-    QByteArray data = m_imageManager ? m_imageManager->getImageData(imageId) : QByteArray{};
-    if (data.isEmpty()) {
-        return {};
-    }
-
-    QBuffer buffer(&data);
-    buffer.open(QIODevice::ReadOnly);
-    QImageReader reader(&buffer);
-    reader.setAutoTransform(true);
-    const QSize original = reader.size();
-    if (!fullSize && original.isValid()) {
-        const QSize bound(Constants::MAX_PROVIDER_IMAGE_SIZE, Constants::MAX_PROVIDER_IMAGE_SIZE);
-        const QSize desired = requestedSize.isValid()
-            ? original.scaled(requestedSize, Qt::KeepAspectRatioByExpanding) : original;
-        const QSize target = desired.scaled(bound, Qt::KeepAspectRatio);
-        const QSize decodeSize = desired.width() <= bound.width() && desired.height() <= bound.height()
-            ? desired : target;
-        if (decodeSize.width() < original.width() || decodeSize.height() < original.height()) {
-            reader.setScaledSize(decodeSize);
-        }
-    }
-
-    const QImage image = reader.read();
+    const QByteArray data = m_imageManager ? m_imageManager->getImageData(imageId) : QByteArray{};
+    const QImage image = decodeImage(data, requestedSize, fullSize);
     if (size) {
         *size = image.size();
     }

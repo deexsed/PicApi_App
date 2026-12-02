@@ -25,6 +25,31 @@
       "Old files cleaned up": "Старые файлы очищены",
       "Cleanup error": "Ошибка при очистке",
       "Cache cleanup failed": "Не удалось очистить кэш"
+    },
+    "ApiManager": {
+      "API request": "Запрос к API",
+      "Could not remove the API credential from the system store.": "Не удалось удалить учётные данные API из системного хранилища.",
+      "%1 requires valid credentials.": "Для %1 требуются действительные учётные данные.",
+      "%1 requires at least one category.": "Для %1 нужна хотя бы одна категория.",
+      "No API sources enabled.": "Нет включённых источников API.",
+      "HTTP 429. The server requested a longer pause.": "HTTP 429. Сервер запросил более длительную паузу.",
+      "JSON response exceeds 1 MiB.": "Размер ответа JSON превышает 1 МиБ.",
+      "Request timed out.": "Истекло время ожидания ответа.",
+      "HTTP %1.": "HTTP %1.",
+      "Network error (%1).": "Ошибка сети (%1).",
+      "Invalid JSON response.": "Сервер вернул некорректный JSON.",
+      "The API returned an error response.": "API вернул сообщение об ошибке.",
+      "No tags found in the response.": "Ответ не содержит тегов.",
+      "%1: %2": "%1: %2",
+      "The response does not contain a valid image URL.": "Ответ не содержит допустимой ссылки на изображение.",
+      "The image rating does not match the requested mode.": "Рейтинг изображения не соответствует выбранному режиму.",
+      "Unknown custom provider.": "Пользовательский источник не найден.",
+      "Check the API URL, endpoint and JSON paths.": "Проверьте URL API, эндпоинт и пути JSON.",
+      "An API that supports NSFW must use {type} in its image endpoint.": "Для API с поддержкой NSFW укажите {type} в эндпоинте изображений.",
+      "This image endpoint requires at least one category.": "Для этого эндпоинта изображений нужна хотя бы одна категория.",
+      "API credentials require HTTPS or a loopback address.": "Учётные данные API можно передавать по HTTPS или на loopback-адрес.",
+      "Enter valid API credentials.": "Введите действительные учётные данные API.",
+      "Could not update the API credential in the system store.": "Не удалось обновить учётные данные API в системном хранилище."
     }
   }
 }

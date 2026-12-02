@@ -1,9 +1,8 @@
 #include "CrashHandler.h"
 #include "../core/interfaces/IUserActionTracker.h"
-#include "../core/interfaces/ILogger.h"
+#include "Logger.h"
 #include "../core/Constants.h"
 #include <QDateTime>
-#include <QDebug>
 #include <QCoreApplication>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -52,11 +51,6 @@ void CrashHandler::setUserActionTracker(IUserActionTracker *tracker)
     m_userActionTracker = tracker;
 }
 
-void CrashHandler::setLogger(ILogger *logger)
-{
-    m_logger = logger;
-}
-
 bool CrashHandler::initialize()
 {
 #ifdef Q_OS_WIN
@@ -84,10 +78,6 @@ bool CrashHandler::initialize()
     if (m_hangDetectionEnabled) {
         m_hangDetectionTimer->start();
         m_watchdogTimer->start();
-    }
-    
-    if (m_logger) {
-        m_logger->info("CrashHandler", "Crash handler initialized");
     }
     
     return true;
@@ -142,10 +132,7 @@ void CrashHandler::onHangDetectionTimer()
         
         emit hangDetected(timeSinceLastActivity);
         
-        if (m_logger) {
-            m_logger->warning("CrashHandler", 
-                            QString("Application hang detected: %1 ms").arg(timeSinceLastActivity));
-        }
+        qCWarning(logWatchdog) << "Application stopped responding for" << timeSinceLastActivity << "ms";
     }
 }
 
@@ -216,13 +203,6 @@ void CrashHandler::generateCrashReport(int signal, const QStringList &stackTrace
         context["platform"] = QSysInfo::prettyProductName();
         
         m_userActionTracker->recordCrash(crashReason, stackTrace, context);
-    }
-    
-    if (m_logger) {
-        m_logger->critical("CrashHandler", crashReason);
-        for (const QString &frame : stackTrace) {
-            m_logger->critical("CrashHandler", frame);
-        }
     }
     
     emit crashDetected(signal);

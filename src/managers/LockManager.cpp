@@ -443,7 +443,7 @@ void LockManager::checkDeadlock(const QString &resourceName)
             QString msg = QString("Possible deadlock detected for resource '%1': lock held for %2 ms")
                           .arg(resourceName)
                           .arg(lockAge);
-            LOG_CRITICAL(Logger::CATEGORY_LOCK, msg);
+            qCCritical(logLock).noquote() << msg;
             emit deadlockWarning(msg);
         }
     }
@@ -453,7 +453,7 @@ void LockManager::checkDeadlock(const QString &resourceName)
         QString msg = QString("Too many active locks: %1 (max: %2)")
                       .arg(totalLocks)
                       .arg(Constants::MAX_LOCK_COUNT);
-        LOG_WARNING(Logger::CATEGORY_LOCK, msg);
+        qCWarning(logLock).noquote() << msg;
         emit deadlockWarning(msg);
     }
 }

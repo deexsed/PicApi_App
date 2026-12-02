@@ -51,8 +51,7 @@ void ImageQueueManager::enqueue(const QString &imageId)
     // Ограничение размера очереди - удаляем старые элементы с конца при превышении лимита
     while (m_queue.size() >= Constants::MAX_DOWNLOAD_QUEUE_SIZE) {
         QString removed = m_queue.takeLast();  // Удаляем с конца, не с начала
-        LOG_DEBUG(Logger::CATEGORY_GENERAL, 
-            QString("ImageQueueManager: queue overflow, removed last: %1").arg(removed));
+        qCDebug(logImage).noquote() << QString("ImageQueueManager: queue overflow, removed last: %1").arg(removed);
     }
     
     m_queue.append(imageId);

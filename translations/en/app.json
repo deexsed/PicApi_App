@@ -1,7 +1,6 @@
 {
   "contexts": {
     "Main": {
-      "PicAPI": "PicAPI",
       "Loading images...": "Loading images...",
       "Please wait": "Please wait"
     },
@@ -16,23 +15,19 @@
       "Expand sidebar": "Expand sidebar"
     },
     "WelcomePage": {
-      "IMAGE GALLERY": "IMAGE GALLERY",
-      "Discover beautiful anime artwork from multiple sources. Browse, search, and organize your favorite images.": "Discover beautiful anime artwork from multiple sources. Browse, search, and organize your favorite images.",
+      "Images\nin focus.": "Images\nin focus.",
+      "Browse images from different sources, find them by tag, and save your favorites.": "Browse images from different sources, find them by tag, and save your favorites.",
+      "Image sources": "Image sources",
+      "Manage sources": "Manage sources",
+      "%1 (disabled)": "%1 (disabled)",
+      "Play animation": "Play animation",
+      "Pause animation": "Pause animation",
       "Images": "Images",
       "Favorites": "Favorites",
       "Tags": "Tags",
-      "Features": "Features",
-      "Multiple APIs": "Multiple APIs",
-      "Connect to various image sources": "Connect to various image sources",
-      "Smart Search": "Smart Search",
-      "Find images by tags and filters": "Find images by tags and filters",
-      "Save your favorite images": "Save your favorite images",
-      "History": "History",
-      "Track your viewing history": "Track your viewing history",
       "Explore Gallery": "Explore Gallery",
       "Loading...": "Loading...",
-      "Load Images": "Load Images",
-      "Connected APIs": "Connected APIs"
+      "Load Images": "Load Images"
     }
   }
 }

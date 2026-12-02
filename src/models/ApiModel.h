@@ -36,18 +36,12 @@ public:
     int count() const { return rowCount(); }
     
     Q_INVOKABLE void loadFromSettings();
-    Q_INVOKABLE void addApi(const QString &name, const QString &url);
-    Q_INVOKABLE void updateApi(int index, const QString &name, const QString &url);
     Q_INVOKABLE void removeApi(int index);
     Q_INVOKABLE void setEnabled(int index, bool enabled);
     Q_INVOKABLE QVariantMap getApi(int index) const;
-    Q_INVOKABLE QStringList getEnabledApiIds() const;
     
 signals:
     void countChanged();
-    
-private slots:
-    void onApisChanged();
     
 private:
     struct ApiEntry {

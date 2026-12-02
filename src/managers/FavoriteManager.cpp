@@ -56,8 +56,7 @@ void FavoriteManager::toggleFavorite(const QString &imageId)
     }
     locker.unlock();
     
-    LOG_DEBUG(Logger::CATEGORY_GENERAL, 
-        QString("Favorite %1: %2").arg(nowFavorite ? "added" : "removed", imageId));
+    qCDebug(logFavorites).noquote() << QString("Favorite %1: %2").arg(nowFavorite ? "added" : "removed", imageId);
     
     // Отложенное сохранение с debounce
     scheduleSave();

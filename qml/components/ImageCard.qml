@@ -1,381 +1,272 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Effects
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import QtQuick.Shapes
 
 Item {
     id: root
-    
+
     required property QtObject themeRef
-    property string imageId: ""
-    property string sourceApi: ""
-    property string tag: ""
-    property var tags: []
-    property bool isFavorite: false
-    property bool isNsfw: false
-    property bool showNsfw: false  // If true, don't blur NSFW
-    property int imageIndex: 0
+    required property string imageId
+    required property string imageUrl
+    property string previewUrl: ""
+    required property string sourceApi
+    required property string tag
+    required property bool favorite
+    required property bool concealed
     required property bool loadMedia
     required property bool inViewport
+    required property bool autoplay
+    required property int captionHeight
+    required property bool presented
 
-    readonly property bool shouldBlur: isNsfw && !showNsfw
-    readonly property int previewSize: Math.max(128, Math.ceil(width * Screen.devicePixelRatio / 64) * 64)
+    readonly property bool thumbnailReady: media.ready
+        && (concealed ? blurred.status : still.status) === Image.Ready
+    readonly property bool imageReady: thumbnailReady && (presented || media.previouslyShown)
+    readonly property bool previewFailed: media.failed
+        || (concealed ? blurred.status : still.status) === Image.Error
+    readonly property int artworkRadius: themeRef.radiusXl
+    readonly property string galleryFont: "Inter"
 
     signal clicked()
     signal favoriteClicked()
 
+    onImageReadyChanged: {
+        if (imageReady && presented && !media.previouslyShown)
+            imageManager.markPreviewShown(media.imageId)
+    }
+
     MediaSource {
         id: media
-        imageId: root.imageId
+        imageId: root.previewUrl ? root.imageId + "-preview" : root.imageId
+        imageUrl: root.previewUrl || root.imageUrl
         active: root.loadMedia
         highPriority: root.inViewport
     }
 
-    readonly property bool imageReady: media.animated ? animation.status === AnimatedImage.Ready
-                                                     : photo.status === Image.Ready
-    readonly property bool imageError: media.failed || (media.animated ? animation.status === AnimatedImage.Error
-                                                                       : photo.status === Image.Error)
-
-    property bool isHovered: cardHoverHandler.hovered
-    
-    Rectangle {
-        id: cardFrame
+    AbstractButton {
+        id: open
         anchors.fill: parent
-        anchors.margins: themeRef.spacingXs
-        radius: themeRef.radiusLg
-        color: themeRef.backgroundCard
-        
-        border.width: root.isHovered ? themeRef.borderWidthNormal : themeRef.borderWidthThin
-        border.color: {
-            if (root.isHovered) return themeRef.accent
-            if (root.isFavorite) return themeRef.ruby
-            return themeRef.border
-        }
-        
-        Behavior on border.width { NumberAnimation { duration: themeRef.animFast } }
-        Behavior on border.color { ColorAnimation { duration: themeRef.animFast } }
-        
-        scale: root.isHovered ? themeRef.scaleHoverStrong : 1.0
-        Behavior on scale {
-            NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic }
-        }
-    
-        layer.enabled: root.isHovered
-        layer.effect: MultiEffect {
-            shadowEnabled: true
-            shadowColor: root.isFavorite ? themeRef.ruby : themeRef.accent
-            shadowBlur: themeRef.shadowBlurMedium
-            shadowOpacity: root.isFavorite ? themeRef.shadowOpacityStrong : themeRef.shadowOpacitySoft
-            shadowVerticalOffset: themeRef.shadowOffsetY
-            shadowHorizontalOffset: themeRef.shadowOffsetX
-        }
-    
-    HoverHandler {
-            id: cardHoverHandler
-        }
-        
-        MouseArea {
-            id: cardClickArea
-            anchors.fill: parent
-            z: 0  // Below UI elements
-            onClicked: root.clicked()
+        Accessible.name: root.concealed ? qsTr("Blurred NSFW preview")
+                       : root.tag || root.sourceApi || qsTr("Open image")
+        onClicked: root.clicked()
+
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
-    
-        Item {
-            id: contentArea
+
+    Item {
+        id: artwork
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: caption.top
+        clip: true
+
+        Rectangle {
             anchors.fill: parent
-            
-            property real borderInset: Math.max(cardFrame.border.width, themeRef.borderWidthNormal)
-            anchors.margins: borderInset
-            
-            layer.enabled: root.imageReady || root.imageError
-            layer.effect: MultiEffect {
-                maskEnabled: true
-                maskThresholdMin: 0.5
-                maskSpreadAtMin: 1.0
-                maskSource: ShaderEffectSource {
-                    sourceItem: Rectangle {
-                        width: contentArea.width
-                        height: contentArea.height
-                        radius: Math.max(themeRef.radiusLg - contentArea.borderInset, themeRef.radiusMd)  // Более сильное скругление
-                    }
-                }
-            }
-            
-            Item {
-                anchors.fill: parent
-                layer.enabled: root.shouldBlur && root.imageReady
-                layer.effect: MultiEffect {
-                    blurEnabled: true
-                    blur: 1.0
-                    blurMax: 64
-                }
-
-                Image {
-                    id: photo
-                    anchors.fill: parent
-                    source: media.ready && !media.animated ? media.source : ""
-                    sourceSize: Qt.size(root.previewSize, root.previewSize)
-                    asynchronous: true
-                    fillMode: Image.PreserveAspectCrop
-                    visible: status === Image.Ready
-                }
-
-                AnimatedImage {
-                    id: animation
-                    anchors.fill: parent
-                    source: media.ready && media.animated ? media.source : ""
-                    sourceSize: Qt.size(root.previewSize, root.previewSize)
-                    asynchronous: true
-                    cache: false
-                    playing: root.inViewport && settingsManager.autoplayGif
-                    fillMode: Image.PreserveAspectCrop
-                    visible: status === AnimatedImage.Ready
-                }
-            }
-
-            Icon {
-                anchors.centerIn: parent
-                size: themeRef.iconMd
-                source: "resources/icons/image.svg"
-                color: themeRef.textMuted
-                visible: root.loadMedia && !root.imageReady && !root.imageError
-            }
-
-    Rectangle {
-        anchors.fill: parent
-                color: themeRef.surface
-                visible: root.imageError
-                
-                Column {
-                    anchors.centerIn: parent
-                    spacing: themeRef.spacingSm
-                    
-                    Icon {
-                        size: themeRef.iconXl
-                        source: "resources/icons/warning.svg"
-                        color: themeRef.error
-                        anchors.horizontalCenter: parent.horizontalCenter
+            color: root.themeRef.surface
         }
-        
-        Text {
-                        text: qsTr("Failed")
-            color: themeRef.error
-                        font.pixelSize: themeRef.fontSizeXs
-                        font.family: themeRef.fontMono
-                        anchors.horizontalCenter: parent.horizontalCenter
-                    }
+
+        Image {
+            id: still
+            anchors.fill: parent
+            source: root.concealed ? "" : media.thumbnailSource
+            fillMode: Image.PreserveAspectCrop
+            visible: !root.concealed && root.imageReady
+            cache: false
         }
-    }
-    
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: parent.height * themeRef.overlayBottomRatio
-                visible: root.imageReady
-                
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: themeRef.transparent }
-                    GradientStop { position: 0.4; color: themeRef.overlayBlackLight }
-                    GradientStop { position: 0.7; color: themeRef.overlayBlackStrong }
-                    GradientStop { position: 1.0; color: themeRef.overlayBlackVeryHeavy }
-                }
+
+        Image {
+            id: blurred
+            anchors.fill: parent
+            source: {
+                const thumbnail = media.thumbnailSource.toString()
+                return root.concealed && thumbnail ? thumbnail + "-blurred" : ""
             }
-            
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                height: themeRef.overlayTopHeight
-                visible: root.imageReady
-                
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: themeRef.overlayBlackMedium }
-                    GradientStop { position: 0.5; color: themeRef.overlayBlackLight }
-                    GradientStop { position: 1.0; color: themeRef.transparent }
-                }
-                
-                opacity: root.isHovered ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: themeRef.animFast } }
+            fillMode: Image.PreserveAspectCrop
+            visible: root.concealed && root.imageReady
+            cache: false
+        }
+
+        Loader {
+            anchors.fill: parent
+            active: !root.concealed && root.imageReady && media.animated && root.autoplay && root.inViewport
+            visible: !root.concealed
+            asynchronous: true
+            sourceComponent: AnimatedImage {
+                source: media.source
+                asynchronous: true
+                sourceSize: Qt.size(384, 288)
+                fillMode: Image.PreserveAspectCrop
+                cache: false
+                playing: true
+                visible: status === AnimatedImage.Ready
             }
         }
-        
-        
+
         Rectangle {
             anchors.top: parent.top
             anchors.left: parent.left
-            anchors.margins: themeRef.spacingSm
-            height: themeRef.badgeHeight
-            width: sourceText.implicitWidth + themeRef.spacingMd
-            radius: themeRef.radiusSm
-            color: themeRef.glass
-            border.width: themeRef.borderWidthThin
-            border.color: themeRef.glassBorder
-            visible: root.isHovered && root.imageReady && root.sourceApi.length > 0
-            opacity: root.isHovered ? 1 : 0
-            
-            Behavior on opacity { NumberAnimation { duration: themeRef.animFast } }
-            
+            anchors.margins: 10
+            visible: !root.concealed && root.imageReady && media.animated
+            width: formatLabel.implicitWidth + 14
+            height: 22
+            radius: height / 2
+            color: "#b51b1820"
+
             Text {
-                id: sourceText
-                anchors.centerIn: parent
-                text: root.sourceApi
-                color: themeRef.textSecondary
-                font.pixelSize: themeRef.fontSizeXs
-                font.family: themeRef.fontMono
-                font.weight: Font.Medium
-            }
-        }
-        
-        Rectangle {
-            id: gifBadge
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.topMargin: themeRef.spacingSm
-            width: themeRef.badgeWidthMd
-            height: themeRef.badgeHeight
-            radius: themeRef.radiusSm
-            visible: media.ready && media.animated
-            z: 5  // Выше контента, но ниже favButton
-            
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: themeRef.badgeBackgroundDark }
-                GradientStop { position: 1.0; color: themeRef.badgeBackgroundDarker }
-            }
-            
-            anchors.rightMargin: {
-                if (root.isHovered && favButton.visible) {
-                    return favButton.width + themeRef.spacingSm + themeRef.spacingXs
-                }
-                return themeRef.spacingSm
-            }
-            Behavior on anchors.rightMargin { NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic } }
-            
-            Text {
+                id: formatLabel
                 anchors.centerIn: parent
                 text: "GIF"
-                color: themeRef.white
-                font.pixelSize: themeRef.fontSizeXxs
-                font.bold: true
-                font.family: themeRef.fontMono
+                color: "white"
+                font.family: root.galleryFont
+                font.pixelSize: 10
+                font.weight: Font.DemiBold
             }
         }
-        
+
         Rectangle {
-            id: nsfwBadge
-            anchors.top: parent.top
-            anchors.right: gifBadge.visible ? gifBadge.left : (favButton.visible ? favButton.left : parent.right)
-            anchors.topMargin: themeRef.spacingSm
-            anchors.rightMargin: themeRef.spacingXs
-            width: themeRef.badgeWidthLg
-            height: themeRef.badgeHeight
-            radius: themeRef.radiusSm
-            visible: root.isNsfw
-            
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: themeRef.error }
-                GradientStop { position: 1.0; color: Qt.darker(themeRef.error, 1.2) }
-            }
-            
+            anchors.centerIn: parent
+            visible: root.concealed && root.imageReady
+            width: Math.min(parent.width - 16, blurredLabel.implicitWidth + 24)
+            height: 28
+            radius: height / 2
+            color: "#df1b1820"
+
             Text {
+                id: blurredLabel
                 anchors.centerIn: parent
-                text: "18+"
-                color: themeRef.white
-                font.pixelSize: themeRef.fontSizeXxs
-                font.bold: true
-                font.family: themeRef.fontMono
+                width: parent.width - 16
+                text: qsTr("Blurred NSFW preview")
+                color: "white"
+                font.family: root.galleryFont
+                font.pixelSize: 11
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
             }
         }
-        
-        Rectangle {
-            id: favButton
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.margins: themeRef.spacingSm
-            width: themeRef.buttonIconSize
-            height: themeRef.buttonIconSize
-            radius: themeRef.radiusSm
-            color: {
-                if (favMouseArea.containsMouse) {
-                    return root.isFavorite ? Qt.rgba(themeRef.ruby.r, themeRef.ruby.g, themeRef.ruby.b, themeRef.opacityMuted) : 
-                           themeRef.overlayWhiteMedium
-                }
-                return root.isFavorite ? Qt.rgba(themeRef.ruby.r, themeRef.ruby.g, themeRef.ruby.b, 0.2) : 
-                       themeRef.glass
+
+        Column {
+            anchors.centerIn: parent
+            width: parent.width - 12
+            spacing: 6
+            visible: !root.imageReady
+
+            ToolButton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 30
+                height: 30
+                enabled: false
+                Accessible.ignored: true
+                background: null
+                icon.source: "qrc:/qt/qml/picapiApp/resources/icons/" + (root.concealed ? "eye-off"
+                    : root.previewFailed ? "warning" : "image") + ".svg"
+                icon.width: 19
+                icon.height: 19
+                icon.color: root.themeRef.textMuted
             }
-            border.width: root.isFavorite ? themeRef.borderWidthNormal : themeRef.borderWidthThin
-            border.color: root.isFavorite ? themeRef.ruby : themeRef.glassBorder
-            visible: root.imageReady && (root.isHovered || root.isFavorite)
-            z: 10  // Above card click area
-            
-            opacity: root.isHovered || root.isFavorite ? themeRef.opacityFull : themeRef.opacityNormal
-            Behavior on opacity { NumberAnimation { duration: themeRef.animFast } }
-            
-            scale: favMouseArea.containsMouse ? themeRef.scaleHoverButton : 1.0
-            Behavior on scale { NumberAnimation { duration: themeRef.animFast; easing.type: Easing.OutCubic } }
-            
-            MouseArea {
-                id: favMouseArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: function(mouse) {
-                    root.favoriteClicked()
-                    mouse.accepted = true
-                }
-            }
-            
-            Icon {
-                anchors.centerIn: parent
-                size: themeRef.iconSm
-                source: "resources/icons/heart.svg"
-                color: root.isFavorite ? themeRef.rubyHover : themeRef.textPrimary
+
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                text: root.previewFailed ? qsTr("Preview unavailable")
+                      : root.inViewport ? qsTr("Loading preview…") : ""
+                visible: text !== ""
+                color: root.themeRef.textSecondary
+                font.pixelSize: root.themeRef.fontSizeXs
             }
         }
-        
-        Flow {
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.margins: themeRef.spacingSm
-            spacing: themeRef.spacingXs
-            visible: root.imageReady
-            
-            Repeater {
-                model: {
-                    var displayTags = []
-                    if (root.tags && root.tags.length > 0) {
-                        displayTags = root.tags.slice(0, 2)
-                    } else if (root.tag && root.tag.length > 0) {
-                        displayTags = [root.tag]
-                    }
-                    return displayTags
-                }
-                
-                Rectangle {
-                    height: themeRef.tagHeight
-                    width: Math.min(tagText.implicitWidth + themeRef.spacingMd * 2, themeRef.tagMaxWidth)
-                    radius: themeRef.radiusSm
-                    color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.25)
-                    border.width: themeRef.borderWidthThin
-                    border.color: Qt.rgba(themeRef.accent.r, themeRef.accent.g, themeRef.accent.b, 0.4)
-                    
-                    Text {
-                        id: tagText
-                        anchors.centerIn: parent
-                        text: modelData
-                        color: themeRef.accentSoft
-                        font.pixelSize: themeRef.fontSizeXxs
-                        font.bold: true
-                        font.family: themeRef.fontMono
-                        elide: Text.ElideRight
-                        width: parent.width - themeRef.spacingSm
-                        horizontalAlignment: Text.AlignHCenter
-                    }
+
+        // Paint only the corners over the images, avoiding an offscreen layer per tile.
+        Shape {
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+
+            ShapePath {
+                strokeWidth: -1
+                fillColor: root.themeRef.background
+                fillRule: ShapePath.OddEvenFill
+
+                PathRectangle { width: artwork.width; height: artwork.height }
+                PathRectangle {
+                    width: artwork.width
+                    height: artwork.height
+                    radius: root.artworkRadius
                 }
             }
+        }
+    }
+
+    Rectangle {
+        anchors.fill: artwork
+        visible: open.activeFocus
+        radius: root.artworkRadius
+        color: "transparent"
+        border.width: 2
+        border.color: root.themeRef.borderFocus
+    }
+
+    ToolButton {
+        id: favoriteButton
+        anchors.top: artwork.top
+        anchors.right: artwork.right
+        anchors.margins: 9
+        width: 32
+        height: 32
+        padding: 0
+        hoverEnabled: true
+        Accessible.name: root.favorite ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+        onClicked: root.favoriteClicked()
+
+        background: Rectangle {
+            radius: width / 2
+            color: favoriteButton.down || favoriteButton.hovered || favoriteButton.activeFocus
+                ? "#ef1b1820" : "#aa1b1820"
+            border.width: favoriteButton.activeFocus ? 2 : 0
+            border.color: "white"
+        }
+        icon.source: root.favorite ? "qrc:/qt/qml/picapiApp/resources/icons/star.svg"
+                                   : "qrc:/qt/qml/picapiApp/resources/icons/heart.svg"
+        icon.width: 16
+        icon.height: 16
+        icon.color: root.favorite ? "#ffcc80" : "white"
+
+        ToolTip.text: Accessible.name
+        ToolTip.visible: hovered
+        ToolTip.delay: 500
+    }
+
+    RowLayout {
+        id: caption
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 2
+        anchors.rightMargin: 2
+        height: root.captionHeight
+        spacing: 8
+
+        Text {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            text: root.tag || root.sourceApi
+            color: root.themeRef.textPrimary
+            font.family: root.galleryFont
+            font.pixelSize: 13
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+        }
+
+        Text {
+            Layout.maximumWidth: caption.width * 0.42
+            visible: root.tag !== "" && root.sourceApi !== "" && root.tag !== root.sourceApi
+            text: root.sourceApi
+            color: root.themeRef.textSecondary
+            font.family: root.galleryFont
+            font.pixelSize: 11
+            elide: Text.ElideRight
         }
     }
 }

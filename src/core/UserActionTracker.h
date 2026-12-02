@@ -12,7 +12,6 @@
 #include <QPointer>
 #include <memory>
 #include "../core/interfaces/IUserActionTracker.h"
-#include "../core/interfaces/ILogger.h"
 #include "../core/Constants.h"
 
 class LockManager;
@@ -85,7 +84,6 @@ public:
      */
     void setLockManager(LockManager *lockManager);
     void setResourceManager(ResourceManager *resourceManager);
-    void setLogger(ILogger *logger);
     
     /**
      * @brief Получить путь к директории для отчетов
@@ -167,7 +165,6 @@ private:
     
     QPointer<LockManager> m_lockManager;
     QPointer<ResourceManager> m_resourceManager;
-    QPointer<ILogger> m_logger;
     
     mutable QMutex m_mutex;
     mutable QMutex *m_cachedMutex = nullptr;

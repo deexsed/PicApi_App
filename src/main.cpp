@@ -4,7 +4,6 @@
 #include <QQmlContext>
 #include <QtQml>
 #include <QQuickStyle>
-#include <QDir>
 #include <QStandardPaths>
 
 #include "managers/ApiManager.h"
@@ -32,6 +31,7 @@
 
 int main(int argc, char *argv[])
 {
+    Logger logger;
     QGuiApplication app(argc, argv);
     
     app.setOrganizationName("DeeTech");
@@ -42,22 +42,8 @@ int main(int argc, char *argv[])
     app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/picapiApp/resources/picapi-icon.png")));
     
     QQuickStyle::setStyle("Basic");
-    
-    
-    Logger logger;
-    Logger::setInstance(&logger);
-    
-    logger.setMinimumLevel(Logger::Debug);  // In production can be set to Warning or Error
-    
-    QString logDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir().mkpath(logDir);
-    QString logFilePath = QDir(logDir).filePath("picapi.log");
-    if (logger.setLogFile(logFilePath)) {
-        qInfo() << "Logging to file:" << logFilePath;
-    } else {
-        qWarning() << "Failed to open log file:" << logFilePath;
-    }
-    
+    logger.openFile(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
+
     SettingsManager settingsManager;
     
     JsonTranslator translator;
@@ -69,7 +55,7 @@ int main(int argc, char *argv[])
     LockManager lockManager;
     ProgressManager progressManager;
     NotificationManager notificationManager;
-    ApiManager apiManager;
+    ApiManager apiManager(settingsManager);
     CacheManager cacheManager;
     ResourceManager resourceManager;
     FavoriteManager favoriteManager;
@@ -98,22 +84,36 @@ int main(int argc, char *argv[])
     apiModel.setSettingsManager(serviceLocator.settingsManager());
     imageModel.setImageManager(serviceLocator.imageManager());
     imageModel.setFavoriteManager(serviceLocator.favoriteManager());
+    imageModel.setNsfwAllowed(settingsManager.nsfwEnabled());
+    QObject::connect(&settingsManager, &SettingsManager::nsfwEnabledChanged, &imageModel,
+                     [&settingsManager, &imageModel] { imageModel.setNsfwAllowed(settingsManager.nsfwEnabled()); });
     tagModel.setApiManager(serviceLocator.apiManager());
     
-    QObject::connect(&apiManager, &ApiManager::credentialStorageError, &notificationManager,
+    QObject::connect(&apiManager, &ApiManager::requestError, &notificationManager,
                      [&notificationManager](const QString &message) {
-        notificationManager.showError(QCoreApplication::translate("ApiManager", "API credentials"), message);
+        notificationManager.showError(QCoreApplication::translate("ApiManager", "API request"), message);
     }, Qt::QueuedConnection);
 
-    QObject::connect(serviceLocator.apiManager(), &ApiManager::imageReceived,
-                     serviceLocator.imageManager(), &ImageManager::addImage, Qt::QueuedConnection);
+    QObject::connect(&imageModel, &ImageModel::filterApiChanged, &apiManager, &ApiManager::cancelImageRequests);
+    QObject::connect(&imageModel, &ImageModel::tagFilterChanged, &apiManager, &ApiManager::cancelImageRequests);
+    QObject::connect(&settingsManager, &SettingsManager::nsfwEnabledChanged, &apiManager, &ApiManager::cancelImageRequests);
+    QObject::connect(&apiManager, &ApiManager::imageReceived, &imageManager,
+                     [&apiManager, &imageManager, &imageModel](const ImageInfo &image) {
+        if (!imageModel.matchesFilters(image) || imageModel.containsImage(image.id))
+            return;
+        const auto generation = apiManager.imageGeneration();
+        if (apiManager.takeGalleryReplacement())
+            imageManager.clearAllImages();
+        if (generation == apiManager.imageGeneration())
+            imageManager.addImage(image);
+    });
     QObject::connect(serviceLocator.apiManager(), &ApiManager::tagsReceived,
-                     &tagModel, &TagModel::updateTags, Qt::QueuedConnection);
+                     &tagModel, &TagModel::updateTags);
     
     QObject::connect(serviceLocator.imageManager(), &ImageManager::imageAdded,
-                     &imageModel, &ImageModel::addImage, Qt::QueuedConnection);
+                     &imageModel, &ImageModel::addImage);
     QObject::connect(serviceLocator.imageManager(), &ImageManager::imagesCleared,
-                     &imageModel, &ImageModel::clear, Qt::QueuedConnection);
+                     &imageModel, &ImageModel::clear);
     
     QObject::connect(serviceLocator.imageManager(), &ImageManager::imageAdded,
                      &tagModel, [&tagModel](const ImageInfo &info) {
@@ -129,6 +129,9 @@ int main(int argc, char *argv[])
     QObject::connect(serviceLocator.imageManager(), &ImageManager::imagesCleared,
                      &tagModel, &TagModel::clearTags, Qt::QueuedConnection);
     
+    imageManager.restoreCachedGallery(settingsManager.getEnabledProviderIds());
+    cacheManager.enforceTemporaryCacheLimitsAsync();
+
     QQmlApplicationEngine engine;
     
     // QQmlApplicationEngine takes ownership of the factory
@@ -169,6 +172,13 @@ int main(int argc, char *argv[])
         &app,
         []() { QCoreApplication::exit(-1); },
         Qt::QueuedConnection);
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &app, [&apiModel](QObject *root) {
+        if (root) {
+            apiModel.loadFromSettings();
+            qCInfo(logApp).noquote() << QGuiApplication::applicationDisplayName()
+                                     << QCoreApplication::applicationVersion() << "ready";
+        }
+    });
     
     engine.setUiLanguage(initialLanguage);
     engine.loadFromModule("picapiApp", "Main");
@@ -179,11 +189,8 @@ int main(int argc, char *argv[])
         engine.retranslate();
     });
 
-    // Load saved APIs and fetch initial data
-    apiModel.loadFromSettings();
-    
     const int exitCode = app.exec();
     resourceManager.waitForBackgroundTasks();
-    cacheManager.clearTemporaryCache();
+    imageManager.saveCachedGallery();
     return exitCode;
 }

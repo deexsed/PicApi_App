@@ -9,7 +9,6 @@
 #include <QSysInfo>
 
 class IUserActionTracker;
-class ILogger;
 
 /**
  * @brief Обработчик аварийных завершений и зависаний
@@ -37,12 +36,6 @@ public:
      * @param tracker Указатель на UserActionTracker
      */
     void setUserActionTracker(IUserActionTracker *tracker);
-    
-    /**
-     * @brief Установить Logger
-     * @param logger Указатель на Logger
-     */
-    void setLogger(ILogger *logger);
     
     /**
      * @brief Инициализировать обработчик аварийных завершений
@@ -110,7 +103,6 @@ private:
     void generateCrashReport(int signal, const QStringList &stackTrace);
     
     QPointer<IUserActionTracker> m_userActionTracker;
-    QPointer<ILogger> m_logger;
     
     QTimer *m_hangDetectionTimer;
     QTimer *m_watchdogTimer;

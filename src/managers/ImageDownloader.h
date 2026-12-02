@@ -5,6 +5,8 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QHash>
+#include <QDeadlineTimer>
+#include <QTimer>
 #include <QUrl>
 #include <functional>
 #include <QMap>
@@ -14,6 +16,7 @@
 #include <memory>
 #include "../core/interfaces/IImageDownloader.h"
 #include "../core/Constants.h"
+#include "../utils/ImagePreview.h"
 
 class CacheManager;
 class LockManager;
@@ -46,6 +49,7 @@ public:
     void downloadImage(const QString &imageId, const QString &url, bool isGif = false) override;
     void requestPreview(const QString &imageId, const QUrl &url, bool highPriority);
     void releasePreview(const QString &imageId);
+    void prioritizePreview(const QString &imageId);
     void saveImageToFile(const QString &imageId, const QString &url, const QString &filePath) override;
     bool isDownloading() const override;
     double downloadProgress() const override;
@@ -72,7 +76,7 @@ public:
     
 signals:
     // Дополнительные сигналы для внутреннего использования
-    void previewFinished(const QString &imageId, const QUrl &source, bool animated);
+    void previewFinished(const QString &imageId, const ImagePreview &preview);
     
 private slots:
     void onDownloadFinished(QNetworkReply *reply);
@@ -123,6 +127,7 @@ private:
     QMutex* getStateMutex() const;
     
     std::unique_ptr<QNetworkAccessManager> m_networkManager;
+    QNetworkAccessManager m_previewNetwork;
     QPointer<CacheManager> m_cacheManager;
     QPointer<LockManager> m_lockManager;
     QPointer<ResourceManager> m_resourceManager;
@@ -132,15 +137,22 @@ private:
     struct PreviewRequest {
         QString imageId;
         QUrl url;
+        bool highPriority;
+    };
+    struct ActivePreview {
+        QUrl origin;
+        bool highPriority;
+        QNetworkReply *reply = nullptr;
     };
 
     QSet<QString> m_requestedPreviews;
-    QHash<QString, QNetworkReply *> m_activePreviews;
-    QSet<QNetworkReply *> m_previewReplies;
+    QHash<QString, ActivePreview> m_activePreviews;
     QList<PreviewRequest> m_previewQueue;
+    QTimer m_previewPump;
     void processPreviewQueue();
-    void fetchPreview(const PreviewRequest &request, quint64 generation);
-    void finishPreview(const QString &imageId, const QUrl &source, bool animated);
+    void fetchPreview(const PreviewRequest &request, quint64 generation, QDeadlineTimer deadline,
+                      bool useHttp2 = true, bool canRetry = true);
+    void finishPreview(const QString &imageId, const ImagePreview &preview, bool published = false);
     void runPreviewWork(std::function<void()> work);
 
     // Внутренние мьютексы (fallback если LockManager не установлен)

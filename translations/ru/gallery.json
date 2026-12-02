@@ -1,29 +1,49 @@
 {
   "contexts": {
     "GalleryPage": {
+      "Loading images…": "Загрузка изображений…",
+      "Enable an image source in Settings": "Включите источник изображений в настройках",
+      "No new images in the last request": "Последний запрос не вернул новых изображений",
       "Gallery": "Галерея",
-      "%1 images": "%1 изображений",
-      "Small": "Маленький",
-      "Medium": "Средний",
-      "Large": "Большой",
-      "Shown": "Показаны",
-      "Hidden": "Скрыты",
+      "%1 images": "Изображений: %1",
+      "Filters active": "Фильтры применены",
+      "Filters": "Фильтры",
+      "Small tiles": "Мелкие плитки",
+      "Large tiles": "Крупные плитки",
+      "Medium tiles": "Средние плитки",
+      "Tile size": "Размер плиток",
+      "Clear gallery": "Очистить галерею",
+      "No matching images": "Нет подходящих изображений",
       "No images yet": "Пока нет изображений",
-      "Images will load automatically as you scroll": "Изображения будут загружаться автоматически при прокрутке"
-    },
-    "ImageGrid": {
-      "Loading more...": "Загрузка..."
+      "Reset filters": "Сбросить фильтры",
+      "Load more": "Загрузить ещё",
+      "Source": "Источник",
+      "All sources": "Все источники",
+      "All tags": "Все теги",
+      "Request NSFW images": "Запрашивать NSFW-изображения",
+      "Show NSFW previews": "Показывать NSFW-превью",
+      "Clear gallery?": "Очистить галерею?",
+      "Remove all images from the current gallery?": "Удалить все изображения из текущей галереи?",
+      "Gallery actions": "Действия галереи",
+      "Cancel": "Отмена",
+      "Reset": "Сбросить",
+      "Close filters": "Закрыть фильтры",
+      "Tags": "Теги",
+      "Search tags": "Поиск тегов",
+      "No matching tags": "Теги не найдены",
+      "Remove tag %1": "Удалить тег %1",
+      "Add tag %1": "Добавить тег %1",
+      "Any tag": "Любой тег",
+      "Apply tags": "Применить теги",
+      "These sources can match all tags in loaded images only": "Эти источники могут проверить все теги только у уже загруженных изображений"
     },
     "ImageCard": {
-      "Failed": "Ошибка"
-    },
-    "TagSelector": {
-      "Filters": "Фильтры",
-      "Reset": "Сбросить",
-      "Source": "Источник",
-      "Tags": "Теги",
-      "Loaded:": "Загружено:",
-      "tags": "тегов"
+      "Open image": "Открыть изображение",
+      "Preview unavailable": "Превью недоступно",
+      "Remove from favorites": "Убрать из избранного",
+      "Add to favorites": "Добавить в избранное",
+      "Loading preview…": "Загрузка превью…",
+      "Blurred NSFW preview": "Превью NSFW размыто"
     },
     "SearchBar": {
       "Search...": "Поиск..."

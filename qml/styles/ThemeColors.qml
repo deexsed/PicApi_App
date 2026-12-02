@@ -3,7 +3,9 @@ import QtQuick
 // Base component for theme color sets
 // This structure can be serialized to/from JSON for user themes
 QtObject {
-    id: root
+    function alpha(color: color, opacity: real): color {
+        return Qt.rgba(color.r, color.g, color.b, opacity)
+    }
     
     // Theme metadata
     property string themeName: "Unnamed"
@@ -14,171 +16,171 @@ QtObject {
     // BACKGROUND COLORS
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color background: "#06050a"
-    property color backgroundSecondary: "#0c0a12"
-    property color backgroundTertiary: "#14101c"
-    property color backgroundCard: "#1a1424"
-    property color backgroundHover: "#221a2e"
-    property color backgroundPressed: "#2a2238"
-    property color backgroundElevated: "#1e1828"
+    property color background: "#17191e"
+    property color backgroundSecondary: "#1b1e24"
+    property color backgroundTertiary: "#14161b"
+    property color backgroundCard: "#20232a"
+    property color backgroundHover: "#252931"
+    property color backgroundPressed: "#2e333d"
+    property color backgroundElevated: "#242830"
     
     // ═══════════════════════════════════════════════════════════════════════════
     // SURFACE COLORS
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color surface: "#181220"
-    property color surfaceHover: "#241c30"
-    property color surfaceActive: "#2e243c"
-    property color surfaceBorder: "#2a2236"
+    property color surface: "#20232a"
+    property color surfaceHover: "#2b3039"
+    property color surfaceActive: "#343a45"
+    property color surfaceBorder: "#343944"
     
     // ═══════════════════════════════════════════════════════════════════════════
     // GLASS EFFECTS
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color glass: Qt.rgba(0.1, 0.06, 0.14, 0.88)
-    property color glassLight: Qt.rgba(0.14, 0.1, 0.18, 0.92)
-    property color glassBorder: Qt.rgba(1, 0.85, 0.4, 0.1)
+    property color glass: surface
+    property color glassLight: backgroundElevated
+    property color glassBorder: border
     
     // ═══════════════════════════════════════════════════════════════════════════
-    // ACCENT COLORS - Primary (Gold)
+    // ACCENT COLORS - Primary
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color accent: "#d4a012"
-    property color accentHover: "#e8b830"
-    property color accentPressed: "#b8890e"
-    property color accentMuted: Qt.rgba(0.83, 0.63, 0.07, 0.15)
-    property color accentGlow: Qt.rgba(0.83, 0.63, 0.07, 0.3)
-    property color accentSoft: "#f0c850"
+    property color accent: "#a9baff"
+    property color accentHover: "#c0cdff"
+    property color accentPressed: "#90a5f7"
+    property color accentMuted: alpha(accent, 0.12)
+    property color accentGlow: alpha(accent, 0.16)
+    property color accentSoft: accentHover
     
     // ═══════════════════════════════════════════════════════════════════════════
-    // ACCENT COLORS - Secondary (Blue)
+    // ACCENT COLORS - Secondary
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color secondary: "#2d9cdb"
-    property color secondaryHover: "#4db5f0"
-    property color secondaryPressed: "#1a7ab8"
-    property color secondaryMuted: Qt.rgba(0.18, 0.61, 0.86, 0.15)
-    property color secondaryGlow: Qt.rgba(0.18, 0.61, 0.86, 0.25)
+    property color secondary: "#84c4f3"
+    property color secondaryHover: "#a2d4f7"
+    property color secondaryPressed: "#68addd"
+    property color secondaryMuted: alpha(secondary, 0.12)
+    property color secondaryGlow: alpha(secondary, 0.15)
     
     // ═══════════════════════════════════════════════════════════════════════════
-    // ACCENT COLORS - Tertiary (Purple)
+    // ACCENT COLORS - Tertiary
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color tertiary: "#9b59b6"
-    property color tertiaryHover: "#b370d0"
-    property color tertiaryMuted: Qt.rgba(0.61, 0.35, 0.71, 0.15)
+    property color tertiary: "#bca9ee"
+    property color tertiaryHover: "#d0befa"
+    property color tertiaryMuted: alpha(tertiary, 0.12)
     
     // ═══════════════════════════════════════════════════════════════════════════
-    // ACCENT COLORS - Ruby (Red for favorites)
+    // ACCENT COLORS - Favorites
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color ruby: "#c0392b"
-    property color rubyHover: "#e74c3c"
-    property color rubyMuted: Qt.rgba(0.75, 0.22, 0.17, 0.15)
+    property color ruby: "#f38c9e"
+    property color rubyHover: "#ffa5b3"
+    property color rubyMuted: alpha(ruby, 0.12)
     
     // ═══════════════════════════════════════════════════════════════════════════
     // GRADIENTS
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color gradientPrimaryStart: "#d4a012"
-    property color gradientPrimaryEnd: "#a67c00"
-    property color gradientSecondaryStart: "#2d9cdb"
-    property color gradientSecondaryEnd: "#1a5276"
-    property color gradientAccentStart: "#d4a012"
-    property color gradientAccentEnd: "#9b59b6"
-    property color gradientDarkStart: "#14101c"
-    property color gradientDarkEnd: "#06050a"
+    property color gradientPrimaryStart: accent
+    property color gradientPrimaryEnd: accentPressed
+    property color gradientSecondaryStart: secondary
+    property color gradientSecondaryEnd: secondaryPressed
+    property color gradientAccentStart: accent
+    property color gradientAccentEnd: secondary
+    property color gradientDarkStart: backgroundSecondary
+    property color gradientDarkEnd: background
     
     // Mesh gradient colors
-    property color meshColor1: Qt.rgba(0.83, 0.63, 0.07, 0.08)
-    property color meshColor2: Qt.rgba(0.18, 0.61, 0.86, 0.06)
-    property color meshColor3: Qt.rgba(0.61, 0.35, 0.71, 0.05)
+    property color meshColor1: alpha(accent, 0.03)
+    property color meshColor2: alpha(secondary, 0.02)
+    property color meshColor3: alpha(tertiary, 0.02)
     
     // ═══════════════════════════════════════════════════════════════════════════
     // TEXT COLORS
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color textPrimary: "#f5f0e8"
-    property color textSecondary: "#a8a0b8"
-    property color textMuted: "#685878"
-    property color textDisabled: "#484058"
-    property color textOnAccent: "#0a0808"
-    property color textOnSecondary: "#ffffff"
-    property color textLink: "#2d9cdb"
-    property color textHighlight: "#d4a012"
+    property color textPrimary: "#f1f3f8"
+    property color textSecondary: "#b7becb"
+    property color textMuted: "#9da6b7"
+    property color textDisabled: "#777f8f"
+    property color textOnAccent: "#141e3f"
+    property color textOnSecondary: "#142430"
+    property color textLink: accent
+    property color textHighlight: accent
     
     // ═══════════════════════════════════════════════════════════════════════════
     // BORDER & DIVIDER
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color border: "#2a2236"
-    property color borderLight: "#3a3048"
-    property color borderFocus: "#d4a012"
-    property color divider: "#1a1424"
-    property color dividerLight: "#282030"
+    property color border: "#343944"
+    property color borderLight: "#414855"
+    property color borderFocus: accent
+    property color divider: "#343944"
+    property color dividerLight: "#2d323b"
     
     // ═══════════════════════════════════════════════════════════════════════════
     // STATUS COLORS
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color success: "#27ae60"
-    property color successMuted: Qt.rgba(0.15, 0.68, 0.38, 0.15)
-    property color warning: "#d4a012"
-    property color warningMuted: Qt.rgba(0.83, 0.63, 0.07, 0.15)
-    property color error: "#c0392b"
-    property color errorMuted: Qt.rgba(0.75, 0.22, 0.17, 0.15)
-    property color info: "#2d9cdb"
-    property color infoMuted: Qt.rgba(0.18, 0.61, 0.86, 0.15)
+    property color success: "#77d1a1"
+    property color successMuted: alpha(success, 0.12)
+    property color warning: "#e7bd75"
+    property color warningMuted: alpha(warning, 0.12)
+    property color error: "#f38c9e"
+    property color errorMuted: alpha(error, 0.12)
+    property color info: secondary
+    property color infoMuted: secondaryMuted
     
     // ═══════════════════════════════════════════════════════════════════════════
     // OVERLAY
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color overlay: "#06050a"
-    property real overlayOpacity: 0.9
-    property color overlayLight: Qt.rgba(0.02, 0.02, 0.04, 0.7)
-    property color overlayDark: Qt.rgba(0.02, 0.02, 0.04, 0.95)
+    property color overlay: "#0d0f13"
+    property real overlayOpacity: 0.72
+    property color overlayLight: alpha(overlay, 0.40)
+    property color overlayDark: alpha(overlay, 0.84)
     
     // ═══════════════════════════════════════════════════════════════════════════
     // SCROLLBAR
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color scrollbarTrack: "#14101c"
-    property color scrollbarHandle: "#3a3048"
-    property color scrollbarHandleHover: "#5a4868"
-    property color scrollbarHandleActive: "#d4a012"
+    property color scrollbarTrack: backgroundSecondary
+    property color scrollbarHandle: "#4c5564"
+    property color scrollbarHandleHover: "#657183"
+    property color scrollbarHandleActive: accent
     
     // ═══════════════════════════════════════════════════════════════════════════
     // SHADOWS
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color shadowColor: "#000000"
-    property real shadowOpacity: 0.5
-    property color shadowAccent: Qt.rgba(0.83, 0.63, 0.07, 0.35)
-    property color shadowSecondary: Qt.rgba(0.18, 0.61, 0.86, 0.3)
-    property color shadowTertiary: Qt.rgba(0.61, 0.35, 0.71, 0.25)
-    property color shadowRuby: Qt.rgba(0.75, 0.22, 0.17, 0.3)
+    property color shadowColor: "#101522"
+    property real shadowOpacity: 0.34
+    property color shadowAccent: alpha(accent, 0.15)
+    property color shadowSecondary: alpha(secondary, 0.12)
+    property color shadowTertiary: alpha(tertiary, 0.12)
+    property color shadowRuby: alpha(ruby, 0.12)
     
     // ═══════════════════════════════════════════════════════════════════════════
     // PARTICLES
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property real particleOpacity: 0.3
-    property color particleColor: "#d4a012"
-    property color particleColorSecondary: "#2d9cdb"
-    property color particleColorTertiary: "#9b59b6"
+    property real particleOpacity: 0.10
+    property color particleColor: accent
+    property color particleColorSecondary: secondary
+    property color particleColorTertiary: tertiary
     
     // ═══════════════════════════════════════════════════════════════════════════
     // EFFECTS
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property real noiseOpacity: 0.03
+    property real noiseOpacity: 0
     
     // ═══════════════════════════════════════════════════════════════════════════
     // SYSTEM COLORS
     // ═══════════════════════════════════════════════════════════════════════════
     
-    property color closeButtonHover: "#e81123"
+    property color closeButtonHover: "#b4233e"
     property color closeButtonIcon: "#ffffff"
     
     // ═══════════════════════════════════════════════════════════════════════════

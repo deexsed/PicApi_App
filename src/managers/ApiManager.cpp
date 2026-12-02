@@ -1,1117 +1,791 @@
 #include "ApiManager.h"
-#include "ResourceManager.h"
-#include "../core/Logger.h"
+#include "SettingsManager.h"
 #include "../core/CredentialStore.h"
-#include "../core/Profiler.h"
+#include "../core/Logger.h"
+
 #include <QCryptographicHash>
-#include <QRegularExpression>
-#include <QSettings>
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkReply>
 #include <QRandomGenerator>
-#include <QTimer>
-#include <QStandardPaths>
-#include <QSysInfo>
+#include <QScopedValueRollback>
+#include <QHostAddress>
+#include <QUuid>
+#include <algorithm>
+#include <utility>
 
-ApiManager::ApiManager(QObject *parent)
-    : IApiManager(parent)
-    , m_networkManager(std::make_unique<QNetworkAccessManager>(this))
+namespace {
+constexpr int MaxJobs = 128;
+constexpr int MaxPerOrigin = 2;
+constexpr int RequestTimeoutMs = 12000;
+constexpr int ImageTimeoutPauseMs = 20000;
+constexpr int ImageBatchBudgetMs = 12000;
+constexpr int MaxImageRetryWaitMs = 2000;
+constexpr int DiscoveryTimeoutMs = 2500;
+constexpr int MaxRetryWaitMs = 30000;
+constexpr qsizetype MaxResponseBytes = 1024 * 1024;
+
+const QStringList DiscoveryEndpoints = {"/tags", "/endpoints", "/categories", "/api/tags", "/api/categories"};
+
+QString credentialKey(const QString &id)
 {
-    connect(m_networkManager.get(), &QNetworkAccessManager::finished,
-            this, &ApiManager::onNetworkReply);
+    return "api/" + id + "/apiKey";
 }
 
-void ApiManager::setCurrentApi(const QString &api)
+QString origin(const QUrl &url)
 {
-    if (m_currentApi != api) {
-        m_currentApi = api;
-        emit currentApiChanged();
-    }
+    const int port = url.port(url.scheme() == "https" ? 443 : 80);
+    return url.scheme() + "://" + url.host() + ":" + QString::number(port);
 }
 
-void ApiManager::setCurrentTag(const QString &tag)
+QNetworkRequest jsonRequest(const QUrl &url, bool authenticated)
 {
-    if (m_currentTag != tag) {
-        m_currentTag = tag;
-        emit currentTagChanged();
-    }
+    QNetworkRequest request(url);
+    request.setRawHeader("Accept", "application/json");
+    request.setRawHeader("User-Agent", "PicAPI/1.0");
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, authenticated
+                         ? QNetworkRequest::SameOriginRedirectPolicy
+                         : QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setMaximumRedirectsAllowed(3);
+    return request;
 }
 
-void ApiManager::setIsLoading(bool loading)
+bool supportsCredentials(const QUrl &url)
 {
-    if (m_isLoading != loading) {
-        m_isLoading = loading;
-        emit isLoadingChanged();
-    }
+    return url.scheme() == "https" || url.host() == "localhost" || QHostAddress(url.host()).isLoopback();
 }
 
-void ApiManager::setErrorMessage(const QString &error)
+bool validCredential(const ApiProvider &provider, const QString &secret, const QString &username)
 {
-    m_errorMessage = error;
-    emit errorMessageChanged();
-    if (!error.isEmpty()) {
-        emit requestError(error);
-    }
+    if (provider.auth == AuthType::None)
+        return true;
+    if (provider.auth == AuthType::BasicAuth)
+        return !username.trimmed().isEmpty() && !username.contains(':') && !secret.isEmpty();
+    return !secret.trimmed().isEmpty() && !secret.contains('\r') && !secret.contains('\n')
+        && !secret.contains(QChar::Null);
 }
 
-// ========== Основные методы API ==========
-
-void ApiManager::fetchImage(const QString &apiId, const QString &category, bool nsfw)
+bool transientError(QNetworkReply::NetworkError error, int status)
 {
-    fetchFromProvider(apiId, category, nsfw);
+    if (status >= 400)
+        return status == 408 || status == 429 || status == 502 || status == 503 || status == 504;
+    return error == QNetworkReply::TimeoutError || error == QNetworkReply::TemporaryNetworkFailureError
+        || error == QNetworkReply::RemoteHostClosedError;
 }
 
-void ApiManager::fetchImages(const QString &apiId, int count, const QString &category, bool nsfw)
+qint64 retryWait(const QByteArray &header)
 {
-    for (int i = 0; i < count; ++i) {
-        fetchFromProvider(apiId, category, nsfw);
-    }
+    bool ok = false;
+    const qint64 seconds = header.toLongLong(&ok);
+    if (ok && seconds >= 0)
+        return std::clamp<qint64>(std::min<qint64>(seconds, 86400) * 1000, 1000, 86400000);
+    const auto date = QDateTime::fromString(QString::fromLatin1(header), Qt::RFC2822Date);
+    if (date.isValid())
+        return std::clamp<qint64>(QDateTime::currentDateTimeUtc().msecsTo(date), 1000, 86400000);
+    return 1000;
 }
 
-void ApiManager::fetchFromEnabledApis(const QStringList &enabledApis, int countPerApi, bool nsfw)
+bool applicationError(const QJsonValue &root)
 {
-    if (enabledApis.isEmpty()) {
-        LOG_WARNING(Logger::CATEGORY_API, "No API sources enabled");
-        setErrorMessage("No API sources enabled");
+    const auto object = root.toObject();
+    return object.value("success") == QJsonValue(false)
+        || object.value("status").toInt() >= 400;
+}
+}
+
+ApiManager::ApiManager(SettingsManager &settings, QObject *parent)
+    : QObject(parent), m_settings(settings)
+{
+    m_clock.start();
+    m_pump.setSingleShot(true);
+    connect(&m_pump, &QTimer::timeout, this, &ApiManager::pump);
+    connect(&settings, &SettingsManager::maxConcurrentRequestsChanged, this, &ApiManager::schedule);
+    connect(&settings, &SettingsManager::nsfwEnabledChanged, this, &ApiManager::cancelImageRequests);
+    connect(&settings, &SettingsManager::apiNsfwChanged, this, [this](const QString &id) {
+        if (!m_settings.isApiNsfwEnabled(id)) {
+            cancelJobs([&id](const Job &job) {
+                return job.kind == Kind::Image && job.nsfw && job.provider.id == id;
+            });
+        }
+    });
+    connect(&settings, &SettingsManager::apiUpdated, this, &ApiManager::cancelProvider);
+    connect(&settings, &SettingsManager::providerEnabledChanged, this, [this](const QString &id, bool enabled) {
+        if (!enabled)
+            cancelProvider(id);
+    });
+    connect(&settings, &SettingsManager::apiRemoved, this, [this](const QString &id, bool authenticated) {
+        cancelProvider(id);
+        if (authenticated && !CredentialStore::write(credentialKey(id), {}))
+            emit requestError(tr("Could not remove the API credential from the system store."));
+    });
+}
+
+ApiManager::~ApiManager()
+{
+    for (auto *reply : m_active.keys())
+        disconnect(reply, nullptr, this, nullptr);
+}
+
+void ApiManager::fetchFromEnabledApis(int countPerApi, bool nsfw, const QString &apiId,
+                                      const QStringList &tags, bool matchAll)
+{
+    if (countPerApi <= 0)
         return;
-    }
-    
-    for (int i = 0; i < countPerApi; ++i) {
-        for (const QString &apiId : enabledApis) {
-            fetchFromProvider(apiId, QString(), nsfw);
+    if (!m_loadingImages)
+        m_reportedImageErrors.clear();
+
+    QStringList requestedTags;
+    for (const auto &value : tags) {
+        const auto tag = value.trimmed();
+        if (!tag.isEmpty() && !tag.contains(u',') && !requestedTags.contains(tag, Qt::CaseInsensitive)) {
+            requestedTags.append(tag);
         }
     }
-}
-
-void ApiManager::setResourceManager(ResourceManager *resourceManager)
-{
-    m_resourceManager = resourceManager;
-}
-
-void ApiManager::cancelAllRequests()
-{
-    ++m_requestGeneration;
-    ++m_discoveryGeneration;
-    m_discoveryState.active = false;
-    const auto replies = m_pendingRequests.keys();
-    m_pendingRequests.clear();
-    m_requestQueue.clear();
-    for (QNetworkReply *reply : replies) {
-        reply->abort();
+    if ((!tags.isEmpty() && requestedTags.isEmpty()) || requestedTags.size() > 20) {
+        return;
     }
-    setIsLoading(false);
+    const bool combined = matchAll && requestedTags.size() > 1;
+    const qsizetype startingTag = requestedTags.isEmpty() ? 0 : m_tagRequestCursor % requestedTags.size();
+    if (!requestedTags.isEmpty()) {
+        m_tagRequestCursor = (startingTag + countPerApi) % requestedTags.size();
+    }
+
+    struct Source {
+        ApiProvider provider;
+        QStringList categories;
+        QString secret;
+        QString username;
+        bool nsfw;
+        int remaining;
+        qsizetype nextTag = 0;
+    };
+    QList<Source> sources;
+    QStringList errors;
+    bool enabled = false;
+    for (const auto &provider : m_settings.providers()) {
+        if (!provider.enabled || (!apiId.isEmpty() && provider.id != apiId))
+            continue;
+        enabled = true;
+        const auto host = origin(QUrl(provider.baseUrl));
+        const qint64 now = m_clock.elapsed();
+        if (m_imageTimeoutUntil.value(host) > now || m_retryAfter.value(host) - now > MaxImageRetryWaitMs)
+            continue;
+        const auto selection = m_settings.getEnabledCategories(provider.id);
+        if (provider.usesCategory() && selection.contains("__none__"))
+            continue;
+
+        const QString secret = provider.requiresAuth() ? CredentialStore::read(credentialKey(provider.id)).secret : QString();
+        const QString username = getUsername(provider.id);
+        if (provider.requiresAuth() && (!supportsCredentials(QUrl(provider.baseUrl))
+                                        || !validCredential(provider, secret, username))) {
+            errors.append(tr("%1 requires valid credentials.").arg(provider.name));
+            continue;
+        }
+
+        auto categories = provider.arbitraryTagsUseQuery && selection.isEmpty()
+            ? provider.categories : m_settings.providerCategories(provider);
+        if (provider.usesCategory()) {
+            if (!selection.isEmpty()) {
+                categories.erase(std::remove_if(categories.begin(), categories.end(), [&selection](const QString &tag) {
+                    return !selection.contains(tag);
+                }), categories.end());
+                if (categories.isEmpty())
+                    continue;
+            }
+            if (categories.isEmpty()) {
+                errors.append(tr("%1 requires at least one category.").arg(provider.name));
+                continue;
+            }
+        }
+        if (!requestedTags.isEmpty()) {
+            if (!provider.tagQueryParameter.isEmpty()) {
+                categories = requestedTags;
+                if (!selection.isEmpty() && provider.usesCategory()) {
+                    categories.erase(std::remove_if(categories.begin(), categories.end(), [&](const QString &tag) {
+                        return !selection.contains(tag, Qt::CaseInsensitive);
+                    }), categories.end());
+                }
+                if (combined && categories.size() != requestedTags.size()) {
+                    continue;
+                }
+            } else {
+                if (!provider.usesCategory() || combined) {
+                    continue;
+                }
+                categories.erase(std::remove_if(categories.begin(), categories.end(), [&](const QString &tag) {
+                    return !requestedTags.contains(tag, Qt::CaseInsensitive);
+                }), categories.end());
+            }
+            if (categories.isEmpty()) {
+                continue;
+            }
+        }
+        sources.append({provider, categories, secret, username,
+                        nsfw && m_settings.nsfwEnabled() && provider.supportsNsfw
+                            && m_settings.isApiNsfwEnabled(provider.id),
+                        qMin(countPerApi, MaxJobs), startingTag});
+    }
+
+    if (!enabled)
+        errors.append(tr("No API sources enabled."));
+
+    const qint64 deadline = m_clock.elapsed() + ImageBatchBudgetMs;
+    for (int i = 0; i < qMin(countPerApi, MaxJobs) && !sources.isEmpty(); ++i) {
+        for (auto &source : sources) {
+            if (m_queue.size() + m_active.size() >= MaxJobs)
+                break;
+            if (source.remaining == 0)
+                continue;
+            QString category;
+            QStringList queryTags;
+            int count = qMin(source.remaining, source.provider.maxImagesPerRequest);
+            if (requestedTags.isEmpty()) {
+                if (source.provider.usesCategory()) {
+                    category = source.categories.at(QRandomGenerator::global()->bounded(source.categories.size()));
+                }
+            } else {
+                const auto &tag = source.categories.at(source.nextTag++ % source.categories.size());
+                if (source.provider.tagQueryParameter.isEmpty()) {
+                    category = tag;
+                } else {
+                    queryTags = combined ? source.categories : QStringList{tag};
+                    if (source.provider.arbitraryTagsUseQuery) {
+                        category = QStringLiteral("random");
+                    }
+                }
+                if (!combined) {
+                    count = qMin(count, qMax(1, countPerApi / static_cast<int>(source.categories.size())));
+                }
+            }
+            source.remaining -= count;
+            const QUrl url = source.provider.imageUrl(category, source.nsfw, count, queryTags);
+            auto request = jsonRequest(url, source.provider.requiresAuth());
+            source.provider.authorize(request, source.secret, source.username);
+            Job job{Kind::Image, request, source.provider,
+                    queryTags.isEmpty() ? category : queryTags.size() == 1 ? queryTags.first() : QString{},
+                    source.nsfw, count};
+            job.deadlineAt = deadline;
+            job.generation = m_imageGeneration;
+            m_queue.append(std::move(job));
+        }
+        if (m_queue.size() + m_active.size() >= MaxJobs)
+            break;
+    }
+    schedule();
+    updateLoading();
+    for (const auto &error : errors)
+        emit requestError(error);
 }
 
-// ========== Информация о провайдерах ==========
-
-QVariantList ApiManager::getAvailableProviders() const
+void ApiManager::refreshGallery(int countPerApi, bool nsfw, const QString &apiId,
+                                const QStringList &tags, bool matchAll)
 {
-    QVariantList result;
-    
-    for (const ApiProvider &provider : ApiProviderRegistry::instance().getAllProviders()) {
-        QVariantMap info;
-        info["id"] = provider.id;
-        info["name"] = provider.name;
-        info["baseUrl"] = provider.baseUrl;
-        info["description"] = provider.description;
-        info["documentationUrl"] = provider.documentationUrl;
-        info["supportsNsfw"] = provider.supportsNsfw;
-        info["requiresAuth"] = provider.requiresAuth();
-        info["authType"] = provider.auth.getTypeDescription();
-        info["apiKeySettingsKey"] = provider.getApiKeySettingsKey();
-        info["categories"] = provider.categories;
-        info["isBuiltIn"] = provider.isBuiltIn;
-        info["enabled"] = provider.enabled;
-        result.append(info);
-    }
-    
-    return result;
+    cancelImageRequests();
+    m_replaceGallery = true;
+    fetchFromEnabledApis(countPerApi, nsfw, apiId, tags, matchAll);
+    if (!m_loadingImages)
+        m_replaceGallery = false;
+}
+
+bool ApiManager::takeGalleryReplacement()
+{
+    return std::exchange(m_replaceGallery, false);
+}
+
+void ApiManager::cancelImageRequests()
+{
+    ++m_imageGeneration;
+    m_replaceGallery = false;
+    cancelJobs([](const Job &job) { return job.kind == Kind::Image; });
+}
+
+QVariantMap ApiManager::getProviderInfo(const QString &apiId) const
+{
+    const auto provider = m_settings.provider(apiId);
+    return provider ? provider->info() : QVariantMap{};
 }
 
 QStringList ApiManager::getCategories(const QString &apiId) const
 {
-    QSettings settings;
-    QString key = QString("api/%1/customTags").arg(apiId);
-    if (settings.contains(key)) {
-        QStringList customTags = settings.value(key).toStringList();
-        if (!customTags.isEmpty()) {
-            return customTags;
-        }
-    }
-    
-    // Иначе возвращаем хардкоженные
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (provider) {
-        return provider->categories;
-    }
-    return {};
+    const auto provider = m_settings.provider(apiId);
+    return provider ? m_settings.providerCategories(*provider) : QStringList{};
 }
 
 bool ApiManager::supportsTagsFetch(const QString &apiId) const
 {
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
+    const auto provider = m_settings.provider(apiId);
     return provider && !provider->tagsEndpoint.isEmpty();
 }
 
 void ApiManager::fetchTags(const QString &apiId)
 {
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider) {
-        QString errorMsg = QString("Unknown API provider: %1").arg(apiId);
-        LOG_ERROR(Logger::CATEGORY_API, errorMsg);
-        setErrorMessage(errorMsg);
+    const auto provider = m_settings.provider(apiId);
+    const auto matches = [&apiId](const Job &job) { return job.kind == Kind::Tags && job.provider.id == apiId; };
+    if (std::any_of(m_queue.cbegin(), m_queue.cend(), matches)
+        || std::any_of(m_active.cbegin(), m_active.cend(), [&matches](const Active &active) { return matches(active.job); })) {
         return;
     }
-    
-    if (provider->tagsEndpoint.isEmpty()) {
-        // Провайдер не поддерживает загрузку тегов, возвращаем хардкоженные
-        emit tagsReceived(apiId, provider->categories);
+    if (!provider || provider->tagsEndpoint.isEmpty() || m_queue.size() + m_active.size() >= MaxJobs) {
+        emit tagsRequestFinished(apiId);
         return;
     }
-    
-    // Запросы тегов также используют очередь для контроля параллельных запросов
-    if (m_pendingRequests.size() >= Constants::MAX_CONCURRENT_REQUESTS) {
-        QueuedRequest queued;
-        queued.apiId = apiId;
-        queued.category = QString();
-        queued.nsfw = false;
-        queued.type = RequestType::Tags;
-        m_requestQueue.append(queued);
-        setIsLoading(true);
+
+    const QString secret = provider->requiresAuth() ? CredentialStore::read(credentialKey(apiId)).secret : QString();
+    const QString username = getUsername(apiId);
+    if (provider->requiresAuth() && (!supportsCredentials(QUrl(provider->baseUrl))
+                                     || !validCredential(*provider, secret, username))) {
+        emit requestError(tr("%1 requires valid credentials.").arg(provider->name));
+        emit tagsRequestFinished(apiId);
         return;
     }
-    
-    executeTagsRequest(apiId);
+
+    auto request = jsonRequest(ApiProvider::endpointUrl(provider->baseUrl, provider->tagsEndpoint), provider->requiresAuth());
+    provider->authorize(request, secret, username);
+    m_queue.prepend({Kind::Tags, request, *provider, {}, false});
+    schedule();
 }
 
 void ApiManager::discoverTags(const QString &baseUrl)
 {
-    if (baseUrl.isEmpty()) {
+    cancelTagsDiscovery();
+    if (!ApiProvider::isHttpUrl(ApiProvider::endpointUrl(baseUrl, DiscoveryEndpoints.first()))
+        || m_queue.size() + m_active.size() >= MaxJobs) {
         emit tagsDiscoveryFailed(baseUrl);
         return;
     }
-    
-    // Отменяем предыдущий поиск
-    cancelTagsDiscovery();
-    
-    // Стандартные эндпоинты для поиска тегов
-    m_discoveryState.endpointsToTry = {
-        "/tags",
-        "/api/tags",
-        "/api/v1/tags",
-        "/api/v2/tags",
-        "/api/v3/tags",
-        "/api/v4/tags",
-        "/endpoints",
-        "/api/endpoints",
-        "/categories",
-        "/api/categories",
-        "/api/v1/categories",
-        "/api/v2/categories",
-        "/types",
-        "/api/types",
-        "/list",
-        "/api/list",
-        "/sfw",           // waifu.pics style
-        "/img/sfw",
-        "/images/tags",
-        "/images/categories",
-        ""                // Попробовать корень API
-    };
-    
-    m_discoveryState.baseUrl = baseUrl.endsWith('/') ? baseUrl.chopped(1) : baseUrl;
-    m_discoveryState.currentIndex = 0;
-    m_discoveryState.active = true;
-    
-    emit tagsDiscoveryProgress(baseUrl, 0, m_discoveryState.endpointsToTry.size());
-    
-    tryNextTagsEndpoint();
+    m_discoveryBase = baseUrl;
+    m_discoveryIndex = 0;
+    enqueueDiscoveryProbe();
+}
+
+void ApiManager::enqueueDiscoveryProbe()
+{
+    const auto endpoint = DiscoveryEndpoints.at(m_discoveryIndex);
+    auto request = jsonRequest(ApiProvider::endpointUrl(m_discoveryBase, endpoint), false);
+    m_queue.prepend({Kind::Discovery, request, {}, endpoint});
+    schedule();
+    emit tagsDiscoveryProgress(m_discoveryBase, m_discoveryIndex + 1, DiscoveryEndpoints.size());
 }
 
 void ApiManager::cancelTagsDiscovery()
 {
-    ++m_discoveryGeneration;
-    m_discoveryState.active = false;
-
-    QList<QNetworkReply *> cancelled;
-    for (auto it = m_pendingRequests.begin(); it != m_pendingRequests.end();) {
-        if (it.value().type == RequestType::TagsDiscovery) {
-            cancelled.append(it.key());
-            it = m_pendingRequests.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    for (QNetworkReply *reply : cancelled) {
-        reply->abort();
-    }
-    processRequestQueue();
+    m_discoveryBase.clear();
+    cancelJobs([](const Job &job) { return job.kind == Kind::Discovery; });
 }
 
-void ApiManager::tryNextTagsEndpoint()
+void ApiManager::cancelProvider(const QString &id)
 {
-    if (!m_discoveryState.active) {
-        return;
-    }
-    
-    if (m_discoveryState.currentIndex >= m_discoveryState.endpointsToTry.size()) {
-        // Все эндпоинты проверены, ничего не найдено
-        m_discoveryState.active = false;
-        emit tagsDiscoveryFailed(m_discoveryState.baseUrl);
-        return;
-    }
-    
-    const quint64 generation = m_discoveryGeneration;
-    QString endpoint = m_discoveryState.endpointsToTry.at(m_discoveryState.currentIndex);
-    QString fullUrl = m_discoveryState.baseUrl + endpoint;
-    
-    emit tagsDiscoveryProgress(m_discoveryState.baseUrl, 
-                               m_discoveryState.currentIndex + 1, 
-                               m_discoveryState.endpointsToTry.size());
-    
-    if (generation != m_discoveryGeneration || !m_discoveryState.active) {
-        return;
-    }
-
-    QUrl url(fullUrl);
-    QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::UserAgentHeader, "PicAPI/1.0");
-    request.setRawHeader("Accept", "application/json");
-    
-    QNetworkReply *reply = m_networkManager->get(request);
-    
-    RequestInfo info;
-    info.generation = m_requestGeneration;
-    info.apiId = m_discoveryState.baseUrl;
-    info.type = RequestType::TagsDiscovery;
-    info.discoveryGeneration = generation;
-    info.discoveryEndpoint = endpoint;
-    m_pendingRequests[reply] = info;
-    
-    setIsLoading(true);
+    cancelJobs([&id](const Job &job) { return job.kind != Kind::Discovery && job.provider.id == id; });
 }
 
-QVariantMap ApiManager::getProviderInfo(const QString &apiId) const
+void ApiManager::cancelJobs(const std::function<bool(const Job &)> &matches)
 {
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider) {
-        return {};
-    }
-    
-    QVariantMap info;
-    info["id"] = provider->id;
-    info["name"] = provider->name;
-    info["baseUrl"] = provider->baseUrl;
-    info["description"] = provider->description;
-    info["documentationUrl"] = provider->documentationUrl;
-    info["imageEndpoint"] = provider->imageEndpoint;
-    info["imageUrlPath"] = provider->imageUrlPath;
-    info["supportsNsfw"] = provider->supportsNsfw;
-    info["sfwType"] = provider->sfwType;
-    info["nsfwType"] = provider->nsfwType;
-    info["requiresAuth"] = provider->requiresAuth();
-    info["authType"] = provider->auth.getTypeDescription();
-    info["apiKeySettingsKey"] = provider->getApiKeySettingsKey();
-    info["categories"] = provider->categories;
-    info["isBuiltIn"] = provider->isBuiltIn;
-    info["enabled"] = provider->enabled;
-    info["supportsTagsFetch"] = !provider->tagsEndpoint.isEmpty();
-    info["tagsEndpoint"] = provider->tagsEndpoint;
-    
-    return info;
-}
-
-// ========== Внутренние методы ==========
-
-void ApiManager::fetchFromProvider(const QString &apiId, const QString &category, bool nsfw)
-{
-    if (m_pendingRequests.size() >= Constants::MAX_CONCURRENT_REQUESTS) {
-        QueuedRequest queued;
-        queued.apiId = apiId;
-        queued.category = category;
-        queued.nsfw = nsfw;
-        queued.type = RequestType::Image;
-        m_requestQueue.append(queued);
-        setIsLoading(true);
-        return;
-    }
-    
-    // Иначе выполнить запрос сразу
-    executeRequest(apiId, category, nsfw);
-}
-
-void ApiManager::executeRequest(const QString &apiId, const QString &category, bool nsfw)
-{
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider) {
-        QString errorMsg = QString("Unknown API provider: %1").arg(apiId);
-        LOG_ERROR(Logger::CATEGORY_API, errorMsg);
-        setErrorMessage(errorMsg);
-        processRequestQueue();
-        return;
-    }
-    
-    if (!provider->enabled) {
-        processRequestQueue();
-        return;
-    }
-    
-    // Проверяем аутентификацию если требуется
-    QString apiKey;
-    QString username, password;
-    
-    if (provider->requiresAuth()) {
-        apiKey = getApiKey(apiId);
-        
-        if (provider->auth.type == AuthType::BasicAuth) {
-            username = getUsername(apiId);
-            password = getPassword(apiId);
-            if (username.isEmpty()) {
-                QString errorMsg = QString("API %1 requires authentication. Please set credentials in settings.").arg(provider->name);
-                LOG_WARNING(Logger::CATEGORY_API, errorMsg);
-                setErrorMessage(errorMsg);
-                processRequestQueue();
-                return;
-            }
-        } else if (apiKey.isEmpty()) {
-            QString errorMsg = QString("API %1 requires an API key. Please set it in settings.").arg(provider->name);
-            LOG_WARNING(Logger::CATEGORY_API, errorMsg);
-            setErrorMessage(errorMsg);
-            processRequestQueue();
-            return;
-        }
-    }
-    
-    // Проверяем NSFW настройки для этого API
-    // NSFW включается если:
-    // 1. Провайдер поддерживает NSFW И
-    // 2. Либо глобальный NSFW включен, либо NSFW включен для конкретного API
-    QSettings settings;
-    bool apiNsfwEnabled = settings.value(QString("api/%1/nsfwEnabled").arg(apiId), false).toBool();
-    bool actualNsfw = provider->supportsNsfw && (nsfw || apiNsfwEnabled);
-    
-    // Получаем включенные категории для API
-    QStringList enabledCategories = settings.value(QString("api/%1/enabledCategories").arg(apiId)).toStringList();
-    
-    // Фильтруем категории
-    QStringList availableCategories = provider->categories;
-    
-    if (!enabledCategories.isEmpty() && !enabledCategories.contains("__none__")) {
-        availableCategories.clear();
-        for (const QString &cat : provider->categories) {
-            if (enabledCategories.contains(cat)) {
-                availableCategories.append(cat);
-            }
-        }
-        if (availableCategories.isEmpty()) {
-            availableCategories = provider->categories;
-        }
-    }
-    
-    QString actualCategory = category;
-    if (actualCategory.isEmpty() && !availableCategories.isEmpty()) {
-        // Проверяем, требует ли endpoint категорию
-        if (provider->imageEndpoint.contains("{category}") || provider->imageEndpoint.contains("{tag}")) {
-            int randomIndex = QRandomGenerator::global()->bounded(availableCategories.size());
-            actualCategory = availableCategories.at(randomIndex);
-        }
-    }
-    
-    QUrl url = provider->buildImageUrl(actualCategory, actualNsfw);
-    
-    LOG_DEBUG(Logger::CATEGORY_API, 
-        QString("Starting API request: %1 (category: %2, NSFW: %3)").arg(apiId, actualCategory.isEmpty() ? "random" : actualCategory).arg(actualNsfw ? "yes" : "no"));
-    
-    QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    request.setRawHeader("Accept", "application/json");
-    request.setRawHeader("User-Agent", "PicapiApp/1.0");
-    
-    // Применяем аутентификацию
-    provider->applyAuth(request, apiKey, username, password);
-    
-    QNetworkReply *reply = m_networkManager->get(request);
-    
-    RequestInfo info;
-    info.generation = m_requestGeneration;
-    info.apiId = apiId;
-    info.category = actualCategory;
-    info.nsfw = actualNsfw;
-    m_pendingRequests.insert(reply, info);
-    
-    setIsLoading(true);
-    emit requestStarted();
-}
-
-void ApiManager::processRequestQueue()
-{
-    // Защита от рекурсивных вызовов
-    if (m_processingQueue) {
-        return;
-    }
-    m_processingQueue = true;
-    
-    // Ограничиваем количество обрабатываемых запросов за один вызов, чтобы не блокировать поток
-    int processed = 0;
-    // Используем константу из Constants.h
-    
-    while (m_pendingRequests.size() < Constants::MAX_CONCURRENT_REQUESTS && !m_requestQueue.isEmpty() && processed < Constants::MAX_PROCESS_PER_CALL) {
-        QueuedRequest queued = m_requestQueue.takeFirst();
-        if (queued.type == RequestType::Tags) {
-            executeTagsRequest(queued.apiId);
-        } else {
-            executeRequest(queued.apiId, queued.category, queued.nsfw);
-        }
-        ++processed;
-    }
-    
-    m_processingQueue = false;
-    
-    if (m_pendingRequests.size() == 0 && m_requestQueue.isEmpty()) {
-        setIsLoading(false);
-    }
-    
-    // Это предотвратит блокировку потока и рекурсивные вызовы
-    if (!m_requestQueue.isEmpty() && m_pendingRequests.size() < Constants::MAX_CONCURRENT_REQUESTS) {
-        QTimer::singleShot(Constants::API_DEFERRED_EXECUTION_MS, this, [this]() {
-            processRequestQueue();
-        });
-    }
-}
-
-void ApiManager::executeTagsRequest(const QString &apiId)
-{
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider) {
-        QString errorMsg = QString("Unknown API provider: %1").arg(apiId);
-        LOG_ERROR(Logger::CATEGORY_API, errorMsg);
-        setErrorMessage(errorMsg);
-        processRequestQueue();
-        return;
-    }
-    
-    if (provider->tagsEndpoint.isEmpty()) {
-        // Провайдер не поддерживает загрузку тегов, возвращаем хардкоженные
-        emit tagsReceived(apiId, provider->categories);
-        processRequestQueue();
-        return;
-    }
-    
-    QUrl url(provider->baseUrl + provider->tagsEndpoint);
-    QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::UserAgentHeader, "PicAPI/1.0");
-    
-    // Применяем аутентификацию если требуется
-    if (provider->requiresAuth()) {
-        QString apiKey = getApiKey(apiId);
-        QString username = getUsername(apiId);
-        QString password = getPassword(apiId);
-        provider->applyAuth(request, apiKey, username, password);
-    }
-    
-    QNetworkReply *reply = m_networkManager->get(request);
-    
-    RequestInfo info;
-    info.generation = m_requestGeneration;
-    info.apiId = apiId;
-    info.type = RequestType::Tags;
-    m_pendingRequests[reply] = info;
-    
-    setIsLoading(true);
-    emit requestStarted();
-}
-
-void ApiManager::onNetworkReply(QNetworkReply *reply)
-{
-    if (!reply) {
-        return;
-    }
-    
-    reply->deleteLater();
-    const auto it = m_pendingRequests.find(reply);
-    if (it == m_pendingRequests.end()) {
-        return;
-    }
-
-    const RequestInfo reqInfo = it.value();
-    m_pendingRequests.erase(it);
-
-    const auto error = reply->error();
-    const QString errorString = reply->errorString();
-    const QByteArray data = error == QNetworkReply::NoError ? reply->readAll() : QByteArray{};
-    processRequestQueue();
-
-    if (reqInfo.generation != m_requestGeneration) {
-        return;
-    }
-    if (reqInfo.type == RequestType::TagsDiscovery) {
-        auto finish = [this, reqInfo](const QStringList &tags) {
-            if (!m_discoveryState.active || reqInfo.discoveryGeneration != m_discoveryGeneration) {
-                return;
-            }
-            if (tags.size() >= 3) {
-                m_discoveryState.active = false;
-                emit tagsDiscovered(reqInfo.apiId, tags, reqInfo.discoveryEndpoint);
-            } else {
-                ++m_discoveryState.currentIndex;
-                tryNextTagsEndpoint();
-            }
-        };
-
-        if (error != QNetworkReply::NoError || data.isEmpty()) {
-            finish({});
-        } else if (m_resourceManager) {
-            m_resourceManager->runInBackground([this, data, finish]() {
-                const auto tags = parseTagsFromJson(QJsonDocument::fromJson(data));
-                QTimer::singleShot(0, this, [finish, tags]() { finish(tags); });
-            });
-        } else {
-            finish(parseTagsFromJson(QJsonDocument::fromJson(data)));
-        }
-        return;
-    }
-
-    if (error != QNetworkReply::NoError) {
-        QString errorMsg = QString("Network error (%1): %2").arg(reqInfo.apiId, errorString);
-        LOG_ERROR(Logger::CATEGORY_NETWORK, errorMsg);
-        setErrorMessage(errorMsg);
-        emit requestFinished();
-        return;
-    }
-    
-    // Проверяем, что данные не пустые
-    if (data.isEmpty()) {
-        QString errorMsg = QString("Empty response from %1").arg(reqInfo.apiId);
-        setErrorMessage(errorMsg);
-        LOG_WARNING(Logger::CATEGORY_API, errorMsg);
-        emit requestFinished();
-        return;
-    }
-    
-    // Парсинг JSON в фоновом потоке
-    if (m_resourceManager) {
-        m_resourceManager->runInBackground([this, data, reqInfo]() {
-            PROFILE_OPERATION(QString("JSON parsing: %1").arg(reqInfo.apiId), Logger::CATEGORY_API);
-            
-            QJsonParseError parseError;
-            QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-            
-            if (parseError.error != QJsonParseError::NoError) {
-                // Вернуться в главный поток для установки ошибки
-                QString apiId = reqInfo.apiId;
-                QString errorStr = parseError.errorString();
-                int offset = parseError.offset;
-                QTimer::singleShot(0, this, [this, generation = reqInfo.generation, apiId, errorStr, offset]() {
-                    if (generation != m_requestGeneration) {
-                        return;
-                    }
-                    QString errorMsg = QString("JSON parse error (%1): %2 at position %3")
-                                       .arg(apiId, errorStr)
-                                       .arg(offset);
-                    setErrorMessage(errorMsg);
-                    LOG_ERROR(Logger::CATEGORY_API, errorMsg);
-                    emit requestFinished();
-                });
-                return;
-            }
-            
-            // Проверяем, что документ не пустой
-            if (doc.isNull() || (doc.isObject() && doc.object().isEmpty() && !doc.isArray())) {
-                QString apiId = reqInfo.apiId;
-                QTimer::singleShot(0, this, [this, generation = reqInfo.generation, apiId]() {
-                    if (generation != m_requestGeneration) {
-                        return;
-                    }
-                    QString errorMsg = QString("Empty JSON document from %1").arg(apiId);
-                    setErrorMessage(errorMsg);
-                    LOG_WARNING(Logger::CATEGORY_API, errorMsg);
-                    emit requestFinished();
-                });
-                return;
-            }
-            
-            const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(reqInfo.apiId);
-            if (!provider) {
-                QString apiId = reqInfo.apiId;
-                QTimer::singleShot(0, this, [this, generation = reqInfo.generation, apiId]() {
-                    if (generation != m_requestGeneration) {
-                        return;
-                    }
-                    QString errorMsg = QString("Unknown provider: %1").arg(apiId);
-                    setErrorMessage(errorMsg);
-                    LOG_ERROR(Logger::CATEGORY_API, errorMsg);
-                    emit requestFinished();
-                });
-                return;
-            }
-            
-            // Обработка запроса тегов
-            if (reqInfo.type == RequestType::Tags) {
-                QStringList tags;
-                {
-                    PROFILE_OPERATION(QString("Parse tags response: %1").arg(reqInfo.apiId), Logger::CATEGORY_API);
-                    tags = parseTagsResponse(doc, *provider);
-                }
-                
-                QString apiId = reqInfo.apiId;
-                // Вернуться в главный поток для эмиссии сигналов
-                QTimer::singleShot(0, this, [this, generation = reqInfo.generation, apiId, tags]() {
-                    if (generation != m_requestGeneration) {
-                        return;
-                    }
-                    LOG_DEBUG(Logger::CATEGORY_API, 
-                        QString("Tags received from API %1: %2 tags").arg(apiId).arg(tags.size()));
-                    emit tagsReceived(apiId, tags);
-                    emit requestFinished();
-                });
-                return;
-            }
-            
-            // Обработка запроса изображений
-            ImageInfo image;
-            {
-                PROFILE_OPERATION(QString("Parse image response: %1").arg(reqInfo.apiId), Logger::CATEGORY_API);
-                image = parseResponse(doc, *provider, reqInfo.category, reqInfo.nsfw);
-            }
-            
-            // Вернуться в главный поток для эмиссии сигналов
-            QTimer::singleShot(0, this, [this, generation = reqInfo.generation, image]() {
-                if (generation != m_requestGeneration) {
-                    return;
-                }
-                if (!image.url.isEmpty() && isValidImageUrl(image.url)) {
-                    LOG_DEBUG(Logger::CATEGORY_API, 
-                        QString("Image received from API: %1 (id: %2)").arg(image.sourceApi, image.id));
-                    emit imageReceived(image);
-                }
-                emit requestFinished();
-            });
-        });
-    } else {
-        QJsonParseError parseError;
-        QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-        
-        if (parseError.error != QJsonParseError::NoError) {
-            QString errorMsg = QString("JSON parse error (%1): %2 at position %3")
-                                .arg(reqInfo.apiId, parseError.errorString())
-                                .arg(parseError.offset);
-            setErrorMessage(errorMsg);
-            LOG_ERROR(Logger::CATEGORY_API, errorMsg);
-            emit requestFinished();
-            return;
-        }
-        
-        if (doc.isNull() || (doc.isObject() && doc.object().isEmpty() && !doc.isArray())) {
-            QString errorMsg = QString("Empty JSON document from %1").arg(reqInfo.apiId);
-            setErrorMessage(errorMsg);
-            LOG_WARNING(Logger::CATEGORY_API, errorMsg);
-            emit requestFinished();
-            return;
-        }
-        
-        const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(reqInfo.apiId);
-        if (!provider) {
-            QString errorMsg = QString("Unknown provider: %1").arg(reqInfo.apiId);
-            setErrorMessage(errorMsg);
-            LOG_ERROR(Logger::CATEGORY_API, errorMsg);
-            emit requestFinished();
-            return;
-        }
-        
-        if (reqInfo.type == RequestType::Tags) {
-            QStringList tags;
-            {
-                PROFILE_OPERATION(QString("Parse tags response: %1").arg(reqInfo.apiId), Logger::CATEGORY_API);
-                tags = parseTagsResponse(doc, *provider);
-            }
-            LOG_DEBUG(Logger::CATEGORY_API, 
-                QString("Tags received from API %1: %2 tags").arg(reqInfo.apiId).arg(tags.size()));
-            emit tagsReceived(reqInfo.apiId, tags);
-            emit requestFinished();
-            return;
-        }
-        
-        ImageInfo image;
-        {
-            PROFILE_OPERATION(QString("Parse image response: %1").arg(reqInfo.apiId), Logger::CATEGORY_API);
-            image = parseResponse(doc, *provider, reqInfo.category, reqInfo.nsfw);
-        }
-        
-        if (!image.url.isEmpty() && isValidImageUrl(image.url)) {
-            LOG_DEBUG(Logger::CATEGORY_API, 
-                QString("Image received from API: %1 (id: %2)").arg(reqInfo.apiId, image.id));
-            emit imageReceived(image);
-        }
-        
-        emit requestFinished();
-    }
-}
-
-ImageInfo ApiManager::parseResponse(const QJsonDocument &doc, const ApiProvider &provider, const QString &category, bool nsfw)
-{
-    ImageInfo info;
-    info.sourceApi = provider.id;
-    info.tag = category;
-    
-    // Извлекаем URL используя путь из конфигурации провайдера
-    info.url = provider.extractImageUrl(doc);
-    
-    // Определяем NSFW статус
-    if (nsfw) {
-        info.isNsfw = true;
-    } else {
-        info.isNsfw = provider.isNsfwByRating(doc);
-    }
-    
-    // Генерируем уникальный ID
-    info.id = generateImageId(info.url);
-    
-    // Определяем GIF
-    info.isGif = QUrl(info.url).path().endsWith(QLatin1String(".gif"), Qt::CaseInsensitive);
-    
-    return info;
-}
-
-QStringList ApiManager::parseTagsResponse(const QJsonDocument &doc, const ApiProvider &provider)
-{
-    QStringList tags;
-    
-    // Специальная обработка для nekos.best - ключи корневого объекта
-    if (provider.tagsListPath.isEmpty() && doc.isObject()) {
-        QJsonObject obj = doc.object();
-        tags = obj.keys();
-        return tags;
-    }
-    
-    // Извлекаем массив тегов по пути
-    QJsonValue tagsValue = provider.extractJsonValue(doc, provider.tagsListPath);
-    
-    if (tagsValue.isArray()) {
-        QJsonArray arr = tagsValue.toArray();
-        for (const QJsonValue &val : arr) {
-            if (val.isString()) {
-                // Теги - простые строки
-                tags.append(val.toString());
-            } else if (val.isObject() && !provider.tagNamePath.isEmpty()) {
-                // Теги - объекты, извлекаем имя по пути
-                QJsonObject tagObj = val.toObject();
-                QString name;
-                
-                // Простой путь вида "name" или "tag.name"
-                QStringList pathParts = provider.tagNamePath.split('.');
-                QJsonValue current = val;
-                for (const QString &part : pathParts) {
-                    if (current.isObject()) {
-                        current = current.toObject().value(part);
-                    }
-                }
-                if (current.isString()) {
-                    tags.append(current.toString());
-                }
-            }
-        }
-    }
-    
-    return tags;
-}
-
-QStringList ApiManager::parseTagsFromJson(const QJsonDocument &doc)
-{
-    QStringList tags;
-    
-    // Стратегия 1: Корневой объект - ключи как теги (nekos.best style)
-    if (doc.isObject()) {
-        QJsonObject obj = doc.object();
-        
-        // Проверяем стандартные поля с массивами тегов
-        QStringList possibleFields = {"tags", "items", "data", "results", "categories", 
-                                       "endpoints", "list", "types", "sfw", "nsfw"};
-        
-        for (const QString &field : possibleFields) {
-            if (obj.contains(field)) {
-                QJsonValue val = obj.value(field);
-                
-                if (val.isArray()) {
-                    QJsonArray arr = val.toArray();
-                    for (const QJsonValue &item : arr) {
-                        if (item.isString()) {
-                            tags.append(item.toString());
-                        } else if (item.isObject()) {
-                            // Пробуем извлечь имя из объекта
-                            QJsonObject itemObj = item.toObject();
-                            QStringList nameFields = {"name", "tag", "title", "id", "slug", "category"};
-                            for (const QString &nameField : nameFields) {
-                                if (itemObj.contains(nameField) && itemObj.value(nameField).isString()) {
-                                    tags.append(itemObj.value(nameField).toString());
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    if (!tags.isEmpty()) {
-                        return tags;
-                    }
-                } else if (val.isObject()) {
-                    // Ключи вложенного объекта как теги
-                    QJsonObject subObj = val.toObject();
-                    tags = subObj.keys();
-                    if (!tags.isEmpty()) {
-                        return tags;
-                    }
-                }
-            }
-        }
-        
-        // Стратегия 2: Ключи корневого объекта (если похожи на теги)
-        QStringList keys = obj.keys();
-        // Фильтруем служебные ключи
-        QStringList filteredKeys;
-        for (const QString &key : keys) {
-            // Пропускаем служебные поля
-            if (key == "status" || key == "code" || key == "message" || key == "error" ||
-                key == "success" || key == "meta" || key == "pagination" || key == "total" ||
-                key == "count" || key == "page" || key == "limit" || key == "version") {
-                continue;
-            }
-            filteredKeys.append(key);
-        }
-        
-        if (filteredKeys.size() >= 3) {
-            return filteredKeys;
-        }
-    }
-    
-    // Стратегия 3: Корневой массив
-    if (doc.isArray()) {
-        QJsonArray arr = doc.array();
-        for (const QJsonValue &item : arr) {
-            if (item.isString()) {
-                tags.append(item.toString());
-            } else if (item.isObject()) {
-                QJsonObject itemObj = item.toObject();
-                QStringList nameFields = {"name", "tag", "title", "id", "slug", "category", "endpoint"};
-                for (const QString &nameField : nameFields) {
-                    if (itemObj.contains(nameField) && itemObj.value(nameField).isString()) {
-                        tags.append(itemObj.value(nameField).toString());
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    
-    return tags;
-}
-
-QString ApiManager::generateImageId(const QString &url)
-{
-    QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256);
-    return QString(hash.toHex()).left(16);
-}
-
-bool ApiManager::isValidImageUrl(const QString &url)
-{
-    if (url.isEmpty()) return false;
-    
-    QUrl qurl(url);
-    if (!qurl.isValid()) return false;
-    
-    QString scheme = qurl.scheme().toLower();
-    if (scheme != "http" && scheme != "https") return false;
-    
-    // Проверяем, что URL имеет host
-    if (qurl.host().isEmpty()) return false;
-    
-    // Проверяем расширение (если есть)
-    QString path = qurl.path().toLower();
-    QStringList validExtensions = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg"};
-    
-    for (const QString &ext : validExtensions) {
-        if (path.endsWith(ext)) return true;
-    }
-    
-    // Некоторые API возвращают URL без расширения, но это валидные изображения
-    // Проверяем наличие пути (хотя бы "/" или параметры запроса)
-    if (!path.isEmpty() || !qurl.query().isEmpty()) {
+    QSet<QString> cancelledTags;
+    m_queue.erase(std::remove_if(m_queue.begin(), m_queue.end(), [&](const Job &job) {
+        if (!matches(job))
+            return false;
+        if (job.kind == Kind::Tags)
+            cancelledTags.insert(job.provider.id);
         return true;
+    }), m_queue.end());
+
+    for (auto it = m_active.begin(); it != m_active.end();) {
+        if (!matches(it->job)) {
+            ++it;
+            continue;
+        }
+        if (it->job.kind == Kind::Tags)
+            cancelledTags.insert(it->job.provider.id);
+        auto *reply = it.key();
+        it = m_active.erase(it);
+        disconnect(reply, nullptr, this, nullptr);
+        reply->abort();
+        reply->deleteLater();
     }
-    
-    return false;
+    schedule();
+    updateLoading();
+    for (const auto &id : cancelledTags)
+        emit tagsRequestFinished(id);
 }
 
-// ========== Управление API ключами ==========
+void ApiManager::schedule()
+{
+    m_pump.start(0);
+}
+
+void ApiManager::pump()
+{
+    QHash<QString, int> activePerOrigin;
+    for (const auto &active : std::as_const(m_active))
+        ++activePerOrigin[origin(active.job.request.url())];
+
+    const qint64 now = m_clock.elapsed();
+    for (auto it = m_retryAfter.begin(); it != m_retryAfter.end();) {
+        if (it.value() <= now)
+            it = m_retryAfter.erase(it);
+        else
+            ++it;
+    }
+
+    for (auto it = m_imageTimeoutUntil.begin(); it != m_imageTimeoutUntil.end();) {
+        if (it.value() <= now)
+            it = m_imageTimeoutUntil.erase(it);
+        else
+            ++it;
+    }
+
+    m_queue.removeIf([now](const Job &job) { return job.deadlineAt != 0 && job.deadlineAt <= now; });
+    qint64 nextReady = MaxRetryWaitMs + 1;
+    for (const auto &job : std::as_const(m_queue)) {
+        if (job.deadlineAt != 0)
+            nextReady = qMin(nextReady, job.deadlineAt - now);
+    }
+    qsizetype index = 0;
+    while (index < m_queue.size() && m_active.size() < m_settings.maxConcurrentRequests()) {
+        const auto host = origin(m_queue.at(index).request.url());
+        const auto wait = qMax(m_queue.at(index).readyAt, m_retryAfter.value(host)) - now;
+        const int maxWait = m_queue.at(index).kind == Kind::Image ? MaxImageRetryWaitMs : MaxRetryWaitMs;
+        if (wait > maxWait) {
+            const auto job = m_queue.takeAt(index);
+            complete(job, {}, {}, tr("HTTP 429. The server requested a longer pause."));
+            continue;
+        }
+        if (wait > 0) {
+            nextReady = qMin(nextReady, wait);
+            ++index;
+            continue;
+        }
+        if (activePerOrigin.value(host) >= MaxPerOrigin) {
+            ++index;
+            continue;
+        }
+        ++activePerOrigin[host];
+        start(m_queue.takeAt(index));
+    }
+    if (nextReady <= MaxRetryWaitMs && !m_pump.isActive())
+        m_pump.start(static_cast<int>(nextReady));
+    updateLoading();
+}
+
+void ApiManager::start(Job job)
+{
+    const qint64 startedAt = m_clock.elapsed();
+    auto *reply = m_network.get(job.request);
+    reply->setReadBufferSize(MaxResponseBytes + 1);
+    int timeout = RequestTimeoutMs;
+    if (job.kind == Kind::Discovery)
+        timeout = DiscoveryTimeoutMs;
+    else if (job.kind == Kind::Image)
+        timeout = static_cast<int>(std::clamp<qint64>(job.deadlineAt - startedAt, 1,
+                                                      job.provider.imageRequestTimeoutMs));
+    ++job.attempts;
+    m_active.insert(reply, Active{std::move(job), {}, false, false, startedAt});
+    connect(reply, &QIODevice::readyRead, this, [this, reply] { readResponse(reply); });
+    connect(reply, &QNetworkReply::finished, this, [this, reply] { finish(reply); });
+    QTimer::singleShot(timeout, Qt::PreciseTimer, reply, [this, reply] {
+        auto it = m_active.find(reply);
+        if (it != m_active.end()) {
+            it->timedOut = true;
+            reply->abort();
+        }
+    });
+}
+
+void ApiManager::readResponse(QNetworkReply *reply)
+{
+    auto it = m_active.find(reply);
+    if (it == m_active.end() || !reply->isReadable())
+        return;
+    it->body += reply->read(MaxResponseBytes + 1 - it->body.size());
+    if (it->body.size() > MaxResponseBytes) {
+        it->tooLarge = true;
+        if (!reply->isFinished())
+            reply->abort();
+    }
+}
+
+void ApiManager::finish(QNetworkReply *reply)
+{
+    readResponse(reply);
+    auto active = m_active.take(reply);
+    auto &job = active.job;
+    const auto error = reply->error();
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const auto url = reply->url();
+    const qint64 now = m_clock.elapsed();
+    const qint64 wait = retryWait(reply->rawHeader("Retry-After"));
+    reply->deleteLater();
+
+    qCDebug(logApi).noquote() << "Response for" << job.provider.id
+                            << "- attempt" << job.attempts << "HTTP" << status << error;
+
+    if (status == 429 && job.kind != Kind::Discovery) {
+        const auto host = origin(job.request.url());
+        m_retryAfter[host] = qMax(m_retryAfter.value(host), now + wait);
+    }
+    const bool imageTimeout = job.kind == Kind::Image
+        && (active.timedOut || error == QNetworkReply::TimeoutError);
+    if (imageTimeout && (error == QNetworkReply::TimeoutError
+                         || now - active.startedAt >= job.provider.imageRequestTimeoutMs)) {
+        const auto host = origin(job.request.url());
+        m_imageTimeoutUntil[host] = now + ImageTimeoutPauseMs;
+        m_queue.removeIf([&host](const Job &pending) {
+            return pending.kind == Kind::Image && origin(pending.request.url()) == host;
+        });
+    }
+    const int maxWait = job.kind == Kind::Image ? MaxImageRetryWaitMs : MaxRetryWaitMs;
+    if (!active.tooLarge && !imageTimeout && job.kind != Kind::Discovery && job.attempts < 2
+        && (active.timedOut || transientError(error, status)) && wait <= maxWait) {
+        job.readyAt = now + wait;
+        m_queue.append(std::move(job));
+        schedule();
+        return;
+    }
+
+    QString failure;
+    if (active.tooLarge)
+        failure = tr("JSON response exceeds 1 MiB.");
+    else if (active.timedOut || error == QNetworkReply::TimeoutError)
+        failure = tr("Request timed out.");
+    else if (status != 0 && (status < 200 || status >= 300))
+        failure = tr("HTTP %1.").arg(status);
+    else if (error != QNetworkReply::NoError)
+        failure = tr("Network error (%1).").arg(static_cast<int>(error));
+
+    {
+        const QScopedValueRollback processing(m_processingImageReplies,
+                                              m_processingImageReplies + (job.kind == Kind::Image));
+        if (!failure.isEmpty() && job.kind == Kind::Image) {
+            if (!m_reportedImageErrors.contains(job.provider.id)) {
+                qCWarning(logApi).noquote() << "Image API transfer failed:" << job.provider.id << "HTTP" << status
+                                           << "network" << error << "timeout" << active.timedOut
+                                           << "elapsed ms" << now - active.startedAt;
+            }
+            reportImageError(job.provider, failure);
+        } else {
+            complete(job, active.body, url, failure);
+        }
+    }
+    schedule();
+    updateLoading();
+}
+
+void ApiManager::complete(const Job &job, const QByteArray &body, const QUrl &url, QString error)
+{
+    QJsonValue root;
+    if (error.isEmpty()) {
+        const auto doc = QJsonDocument::fromJson(body);
+        if (doc.isNull()) {
+            error = tr("Invalid JSON response.");
+        } else {
+            root = doc.isArray() ? QJsonValue(doc.array()) : QJsonValue(doc.object());
+            if (applicationError(root))
+                error = tr("The API returned an error response.");
+        }
+    }
+
+    if (job.kind == Kind::Discovery) {
+        const auto tags = error.isEmpty() ? discoverApiTags(root) : std::nullopt;
+        if (tags) {
+            const auto base = std::exchange(m_discoveryBase, {});
+            emit tagsDiscovered(base, tags->names, job.category, tags->listPath, tags->namePath);
+        } else if (++m_discoveryIndex < DiscoveryEndpoints.size()) {
+            enqueueDiscoveryProbe();
+        } else {
+            const auto base = std::exchange(m_discoveryBase, {});
+            emit tagsDiscoveryFailed(base);
+        }
+        return;
+    }
+
+    const auto &provider = job.provider;
+    if (job.kind == Kind::Tags) {
+        const auto tags = error.isEmpty() ? readApiTags(root, provider.tagsListPath, provider.tagNamePath) : QStringList{};
+        if (tags.isEmpty()) {
+            if (error.isEmpty())
+                error = tr("No tags found in the response.");
+            qCWarning(logApi).noquote() << "Tag request failed for" << provider.id << "-" << error;
+            emit requestError(tr("%1: %2").arg(provider.name, error));
+        } else {
+            m_settings.setLastTagsScanTime(provider.id, QDateTime::currentMSecsSinceEpoch());
+            m_settings.setCustomTags(provider.id, tags);
+            emit tagsReceived(provider.id, tags);
+        }
+        emit tagsRequestFinished(provider.id);
+        return;
+    }
+
+    if (!error.isEmpty()) {
+        if (!m_reportedImageErrors.contains(provider.id))
+            qCWarning(logApi).noquote() << "Image API response rejected for" << provider.id;
+        reportImageError(provider, error);
+        return;
+    }
+
+    if (job.generation != m_imageGeneration)
+        return;
+
+    QSet<QString> urls;
+    bool ratingRejected = false;
+    for (const auto &item : provider.imageItems(root)) {
+        const auto value = ApiProvider::jsonValue(item, provider.imageUrlPath).toString().trimmed();
+        const QUrl reference(value, QUrl::StrictMode);
+        const QUrl media = reference.isValid() && !reference.isEmpty() ? url.resolved(reference) : QUrl{};
+        if (!ApiProvider::isHttpUrl(media))
+            continue;
+        const bool isNsfw = provider.imageIsNsfw(item, job.nsfw);
+        if (!job.nsfw && isNsfw) {
+            ratingRejected = true;
+            continue;
+        }
+
+        ImageInfo image;
+        image.url = media.toString(QUrl::FullyEncoded);
+        if (urls.contains(image.url))
+            continue;
+        urls.insert(image.url);
+        image.id = QString::fromLatin1(QCryptographicHash::hash(image.url.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+        if (!provider.previewUrlPath.isEmpty()) {
+            const QUrl thumbnail(ApiProvider::jsonValue(item, provider.previewUrlPath).toString(), QUrl::StrictMode);
+            if (ApiProvider::isHttpUrl(thumbnail) && thumbnail != media)
+                image.previewUrl = thumbnail.toString(QUrl::FullyEncoded);
+        }
+        image.sourceApi = provider.id;
+        image.tag = job.category;
+        if (!provider.imageTagsPath.isEmpty())
+            image.tags = readApiTags(item, provider.imageTagsPath, {});
+        image.isNsfw = isNsfw;
+        image.isGif = media.path().endsWith(".gif", Qt::CaseInsensitive);
+        emit imageReceived(image);
+        if (job.generation != m_imageGeneration || urls.size() >= job.imageCount)
+            break;
+    }
+    if (urls.isEmpty()) {
+        if (!m_reportedImageErrors.contains(provider.id))
+            qCWarning(logApi).noquote() << "No usable image URL from" << provider.id << "rating mismatch" << ratingRejected;
+        reportImageError(provider, ratingRejected ? tr("The image rating does not match the requested mode.")
+                                                 : tr("The response does not contain a valid image URL."));
+    }
+}
+
+void ApiManager::reportImageError(const ApiProvider &provider, const QString &error)
+{
+    if (!m_reportedImageErrors.contains(provider.id)) {
+        m_reportedImageErrors.insert(provider.id);
+        emit requestError(tr("%1: %2").arg(provider.name, error));
+    }
+}
+
+void ApiManager::updateLoading()
+{
+    const bool loading = m_processingImageReplies > 0 || std::any_of(m_queue.cbegin(), m_queue.cend(), [](const Job &job) {
+        return job.kind == Kind::Image;
+    }) || std::any_of(m_active.cbegin(), m_active.cend(), [](const Active &active) {
+        return active.job.kind == Kind::Image;
+    });
+    if (!loading)
+        m_replaceGallery = false;
+    if (m_loadingImages != loading) {
+        m_loadingImages = loading;
+        emit isLoadingChanged();
+    }
+}
+
+QString ApiManager::saveCustomProvider(QVariantMap config, const QString &credential, const QString &username)
+{
+    QString id = config.value("id").toString();
+    const bool adding = id.isEmpty();
+    if (adding)
+        id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto previous = m_settings.provider(id);
+    if (!adding && ((previous && previous->isBuiltIn) || m_settings.getCustomApi(id).isEmpty()))
+        return tr("Unknown custom provider.");
+
+    config = {
+        {"name", config.value("name")}, {"url", config.value("url")},
+        {"imageEndpoint", config.value("imageEndpoint")}, {"imageUrlPath", config.value("imageUrlPath", "url")},
+        {"tagsEndpoint", config.value("tagsEndpoint")}, {"tagsListPath", config.value("tagsListPath")},
+        {"tagNamePath", config.value("tagNamePath")}, {"categories", config.value("categories").toStringList()},
+        {"supportsNsfw", config.value("supportsNsfw")}, {"authType", config.value("authType", 0)}
+    };
+    config.insert("id", id);
+    config.insert("enabled", previous ? previous->enabled : true);
+    const auto provider = ApiProvider::fromSettings(config);
+    if (!provider)
+        return tr("Check the API URL, endpoint and JSON paths.");
+    if (provider->supportsNsfw && !provider->imageEndpoint.contains("{type}"))
+        return tr("An API that supports NSFW must use {type} in its image endpoint.");
+    if (provider->usesCategory() && provider->categories.isEmpty())
+        return tr("This image endpoint requires at least one category.");
+    if (provider->requiresAuth() && !supportsCredentials(QUrl(provider->baseUrl)))
+        return tr("API credentials require HTTPS or a loopback address.");
+    if (!validCredential(*provider, credential, username))
+        return tr("Enter valid API credentials.");
+    if ((provider->requiresAuth() || (previous && previous->requiresAuth()))
+        && !CredentialStore::write(credentialKey(id), provider->requiresAuth() ? credential : QString{})) {
+        return tr("Could not update the API credential in the system store.");
+    }
+
+    if (provider->auth == AuthType::BasicAuth)
+        config.insert("username", username);
+    if (previous && (previous->baseUrl != provider->baseUrl || previous->tagsEndpoint != provider->tagsEndpoint
+                     || previous->tagsListPath != provider->tagsListPath || previous->tagNamePath != provider->tagNamePath)) {
+        m_settings.setLastTagsScanTime(id, 0);
+        m_settings.setCustomTags(id, {});
+    }
+    if (adding)
+        m_settings.addCustomApi(config);
+    else
+        m_settings.updateCustomApi(id, config);
+    emit apiKeyChanged(id);
+    return {};
+}
 
 QString ApiManager::getApiKey(const QString &apiId) const
 {
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider) return QString();
-    
-    return readCredential(provider->getApiKeySettingsKey());
+    const auto provider = m_settings.provider(apiId);
+    if (!provider || !provider->requiresAuth() || provider->auth == AuthType::BasicAuth)
+        return {};
+    return CredentialStore::read(credentialKey(apiId)).secret;
 }
 
-bool ApiManager::setApiKey(const QString &apiId, const QString &apiKey)
+bool ApiManager::setApiKey(const QString &apiId, const QString &secret)
 {
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider || !writeCredential(provider->getApiKeySettingsKey(), apiKey)) {
+    const auto provider = m_settings.provider(apiId);
+    if (!provider || !provider->requiresAuth() || provider->auth == AuthType::BasicAuth)
+        return false;
+    if ((!secret.isEmpty() && !validCredential(*provider, secret, {}))
+        || !CredentialStore::write(credentialKey(apiId), secret)) {
+        emit requestError(tr("Could not update the API credential in the system store."));
         return false;
     }
-
+    cancelProvider(apiId);
     emit apiKeyChanged(apiId);
     return true;
 }
 
 QString ApiManager::getUsername(const QString &apiId) const
 {
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider || provider->auth.usernameSettingsKey.isEmpty()) return QString();
-    
-    QSettings settings;
-    return settings.value(provider->auth.usernameSettingsKey).toString();
-}
-
-void ApiManager::setUsername(const QString &apiId, const QString &username)
-{
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider || provider->auth.usernameSettingsKey.isEmpty()) return;
-    
-    QSettings settings;
-    settings.setValue(provider->auth.usernameSettingsKey, username);
+    return m_settings.getCustomApi(apiId).value("username").toString();
 }
 
 QString ApiManager::getPassword(const QString &apiId) const
 {
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider || provider->auth.passwordSettingsKey.isEmpty()) return QString();
-    
-    return readCredential(provider->auth.passwordSettingsKey, true);
-}
-
-bool ApiManager::setPassword(const QString &apiId, const QString &password)
-{
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    return provider && !provider->auth.passwordSettingsKey.isEmpty()
-        && writeCredential(provider->auth.passwordSettingsKey, password);
-}
-
-QString ApiManager::readCredential(const QString &key, bool legacyPassword) const
-{
-    const auto stored = CredentialStore::read(key);
-    QSettings settings;
-    if (stored.status == CredentialStore::ReadStatus::Found) {
-        if (settings.contains(key)) {
-            settings.remove(key);
-            settings.sync();
-        }
-        return stored.secret;
-    }
-
-    const QVariant legacy = settings.value(key);
-    if (!legacy.isValid()) {
+    const auto provider = m_settings.provider(apiId);
+    if (!provider || provider->auth != AuthType::BasicAuth)
         return {};
-    }
-    const QString secret = legacyPassword ? decodeLegacyPassword(legacy.toByteArray()) : legacy.toString();
-    if (secret.isEmpty() || stored.status != CredentialStore::ReadStatus::Missing
-        || !CredentialStore::write(key, secret)) {
-        emit credentialStorageError(tr("Could not migrate an API credential to the system credential store."));
-        return {};
-    }
-
-    settings.remove(key);
-    settings.sync();
-    return secret;
-}
-
-bool ApiManager::writeCredential(const QString &key, const QString &secret)
-{
-    if (!CredentialStore::write(key, secret)) {
-        emit credentialStorageError(tr("Could not update the system credential store."));
-        return false;
-    }
-
-    QSettings settings;
-    if (settings.contains(key)) {
-        settings.remove(key);
-        settings.sync();
-    }
-    return true;
-}
-
-QString ApiManager::decodeLegacyPassword(const QByteArray &encrypted)
-{
-    // Декодируем из Base64
-    QByteArray data = QByteArray::fromBase64(encrypted);
-    
-    if (data.size() < 16) {
-        // Неверный формат данных
-        return QString();
-    }
-    
-    // Извлекаем хеш проверки и зашифрованные данные
-    QByteArray checkHash = data.left(16);
-    QByteArray encryptedData = data.mid(16);
-    
-    // Генерация ключа (должен совпадать с encryptPassword)
-    QByteArray keyMaterial = QByteArray("PicAPI_App_Secret_2024");
-    keyMaterial.append(QStandardPaths::writableLocation(QStandardPaths::ConfigLocation).toUtf8());
-    keyMaterial.append(QSysInfo::machineUniqueId());
-    keyMaterial.append(QSysInfo::prettyProductName().toUtf8());
-    
-    // Генерация соли
-    QByteArray salt = QCryptographicHash::hash(
-        keyMaterial + QByteArray("_Salt_2024"),
-        QCryptographicHash::Sha256
-    );
-    
-    // Создание ключа дешифрования
-    QByteArray key = QCryptographicHash::hash(
-        keyMaterial + salt,
-        QCryptographicHash::Sha256
-    );
-    
-    // Проверка целостности данных
-    QByteArray expectedHash = QCryptographicHash::hash(
-        encryptedData + keyMaterial,
-        QCryptographicHash::Sha256
-    );
-    
-    if (expectedHash.left(16) != checkHash) {
-        // Данные повреждены или ключ неверен
-        return QString();
-    }
-    
-    // Дешифрование
-    QByteArray decrypted;
-    decrypted.resize(encryptedData.size());
-    
-    for (int i = 0; i < encryptedData.size(); ++i) {
-        decrypted[i] = encryptedData[i] ^ key[i % key.size()];
-    }
-    
-    // Извлекаем соль и оригинальные данные
-    if (decrypted.size() < 16) {
-        return QString();
-    }
-    
-    QByteArray extractedSalt = decrypted.left(16);
-    QByteArray originalData = decrypted.mid(16);
-    
-    // Проверка соли
-    if (extractedSalt != salt.left(16)) {
-        // Неверная соль - данные повреждены
-        return QString();
-    }
-    
-    return QString::fromUtf8(originalData);
+    return CredentialStore::read(credentialKey(apiId)).secret;
 }
 
 bool ApiManager::hasValidCredentials(const QString &apiId) const
 {
-    const ApiProvider *provider = ApiProviderRegistry::instance().getProvider(apiId);
-    if (!provider) return false;
-    
-    if (!provider->requiresAuth()) return true;
-    
-    if (provider->auth.type == AuthType::BasicAuth) {
-        return !getUsername(apiId).isEmpty();
-    }
-    
-    return !getApiKey(apiId).isEmpty();
+    const auto provider = m_settings.provider(apiId);
+    return provider && (!provider->requiresAuth()
+        || validCredential(*provider, CredentialStore::read(credentialKey(apiId)).secret, getUsername(apiId)));
 }

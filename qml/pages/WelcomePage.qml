@@ -1,839 +1,378 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Effects
-import "../components"
+import "../components" as Components
+import "../styles" as Styles
 
 Item {
     id: root
-    
-    required property QtObject themeRef
-    
+
+    required property Styles.Theme themeRef
+    required property int imageCount
+    required property int favoriteCount
+    required property int tagCount
+    required property bool loadingImages
+    required property var sourcesModel
+
     signal exploreClicked()
     signal refreshRequested()
-    
-    // Animated background with mesh gradient effect
+    signal sourcesClicked()
+
+    readonly property bool stacked: width < 760
+    readonly property bool narrow: width < 480
+    readonly property bool shortPortrait: narrow && height < 560
+    readonly property int gutter: narrow ? 16 : stacked ? 24 : 44
+    property bool motionPaused: false
+
     Rectangle {
         anchors.fill: parent
-        color: themeRef.background
-        
-        // Animated gradient orbs (Endfield style) - GPU cached for performance
-        Item {
-            id: orbContainer
-            anchors.fill: parent
-            layer.enabled: true
-            layer.smooth: true
-            
-            // Primary yellow orb
-            Rectangle {
-                id: orb1
-                width: themeRef.spacing5xl * 5
-                height: themeRef.spacing5xl * 5
-                x: parent.width * 0.6
-                y: -themeRef.spacingXxl * 6
-                radius: width / 2
-                opacity: themeRef.particleOpacity * 0.2
-                
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: themeRef.accent }
-                    GradientStop { position: 0.6; color: themeRef.gradientPrimaryEnd }
-                    GradientStop { position: 1.0; color: themeRef.transparent }
-                }
-                
-                SequentialAnimation on x {
-                    loops: Animation.Infinite
-                    NumberAnimation { 
-                        to: parent.width * 0.65
-                        duration: themeRef.animAmbientSlow
-                        easing.type: Easing.InOutSine
-                    }
-                    NumberAnimation { 
-                        to: parent.width * 0.6
-                        duration: themeRef.animAmbientSlow
-                        easing.type: Easing.InOutSine
-                    }
-                }
-            }
-            
-            // Secondary cyan orb
-            Rectangle {
-                id: orb2
-                width: themeRef.spacing5xl * 4.5
-                height: themeRef.spacing5xl * 4.5
-                x: -themeRef.spacingXxl * 9
-                y: parent.height * 0.5
-                radius: width / 2
-                opacity: themeRef.particleOpacity * 0.15
-                
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: themeRef.secondary }
-                    GradientStop { position: 0.6; color: themeRef.gradientSecondaryEnd }
-                    GradientStop { position: 1.0; color: themeRef.transparent }
-                }
-                
-                SequentialAnimation on x {
-                    loops: Animation.Infinite
-                    NumberAnimation { 
-                        to: -themeRef.spacingXxl * 6
-                        duration: themeRef.animAmbientMedium
-                        easing.type: Easing.InOutSine
-                    }
-                    NumberAnimation { 
-                        to: -themeRef.spacingXxl * 9
-                        duration: themeRef.animAmbientMedium
-                        easing.type: Easing.InOutSine
-                    }
-                }
-            }
-            
-            // Tertiary purple orb
-            Rectangle {
-                id: orb3
-                width: themeRef.spacing5xl * 3.8
-                height: themeRef.spacing5xl * 3.8
-                x: parent.width * 0.3
-                y: parent.height - themeRef.spacingXxl * 9.5
-                radius: width / 2
-                opacity: themeRef.particleOpacity * 0.1
-                
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: themeRef.tertiary }
-                    GradientStop { position: 1.0; color: themeRef.transparent }
-                }
-                
-                SequentialAnimation on y {
-                    loops: Animation.Infinite
-                    NumberAnimation { 
-                        to: parent.height - themeRef.spacingXxl * 11.5
-                        duration: themeRef.animAmbientVerySlow
-                        easing.type: Easing.InOutSine
-                    }
-                    NumberAnimation { 
-                        to: parent.height - themeRef.spacingXxl * 9.5
-                        duration: themeRef.animAmbientVerySlow
-                        easing.type: Easing.InOutSine
-                    }
-                }
-            }
-        }
-        
-        // Grid pattern overlay (tech feel) - optimized rendering
-        Canvas {
-            id: gridCanvas
-            anchors.fill: parent
-            opacity: themeRef.noiseOpacity
-            renderStrategy: Canvas.Cooperative
-            renderTarget: Canvas.FramebufferObject
-            
-            property bool pendingRepaint: false
-            Timer {
-                id: repaintDebounce
-                interval: themeRef.animNormal + themeRef.animFast
-                onTriggered: {
-                    gridCanvas.pendingRepaint = false
-                    gridCanvas.requestPaint()
-                }
-            }
-            
-            onPaint: {
-                var ctx = getContext("2d")
-                ctx.reset()
-                ctx.strokeStyle = root.themeRef.textPrimary
-                ctx.lineWidth = 0.5
-                
-                var gridSize = themeRef.spacing4xl
-                
-                // Vertical lines
-                for (var x = 0; x < width; x += gridSize) {
-                    ctx.beginPath()
-                    ctx.moveTo(x, 0)
-                    ctx.lineTo(x, height)
-                    ctx.stroke()
-                }
-                
-                // Horizontal lines
-                for (var y = 0; y < height; y += gridSize) {
-                    ctx.beginPath()
-                    ctx.moveTo(0, y)
-                    ctx.lineTo(width, y)
-                    ctx.stroke()
-                }
-            }
-            
-            Component.onCompleted: requestPaint()
-            onWidthChanged: {
-                if (!repaintDebounce.running) repaintDebounce.start()
-            }
-            onHeightChanged: {
-                if (!repaintDebounce.running) repaintDebounce.start()
-            }
-        }
-        
-        // Floating particles - GPU cached, simplified animations
-        Item {
-            id: particleContainer
-            anchors.fill: parent
-            layer.enabled: true
-            layer.smooth: true
-            
-            Repeater {
-                model: Math.round((themeRef.particleCount + themeRef.spacingXl) / 2)
-                
-                Rectangle {
-                    property real startX: Math.random() * parent.width
-                    property real startY: Math.random() * parent.height
-                    property real particleSize: themeRef.spacingXxs + Math.random() * themeRef.spacingXxs
-                    property real animDuration: themeRef.animAmbientSlow + Math.random() * themeRef.animAmbientFast
-                    
-                    x: startX
-                    y: startY
-                    width: particleSize
-                    height: particleSize
-                    radius: particleSize / 2
-                    color: index % 3 === 0 ? themeRef.particleColor : 
-                           index % 3 === 1 ? themeRef.particleColorSecondary : themeRef.particleColorTertiary
-                    opacity: themeRef.particleOpacity
-                    
-                    SequentialAnimation on y {
-                        loops: Animation.Infinite
-                        NumberAnimation { 
-                            to: startY - themeRef.spacingXxl * 4 - Math.random() * themeRef.spacing5xl
-                            duration: animDuration
-                            easing.type: Easing.InOutSine
-                        }
-                        NumberAnimation { 
-                            to: startY
-                            duration: animDuration
-                            easing.type: Easing.InOutSine
-                        }
-                    }
-                }
-            }
-        }
+        color: root.themeRef.background
     }
-    
-    // Main content
+
     Flickable {
+        id: viewport
         anchors.fill: parent
         clip: true
         contentWidth: width
-        contentHeight: contentColumn.height + themeRef.spacing5xl * 2
-        
-        ScrollBar.vertical: ScrollBar {
-            policy: ScrollBar.AsNeeded
-            width: themeRef.scrollbarWidth
-            contentItem: Rectangle {
-                implicitWidth: themeRef.scrollbarWidth
-                radius: themeRef.spacingXs
-                color: themeRef.scrollbarHandle
-            }
-        }
-        
-        Column {
-            id: contentColumn
-            width: Math.min(parent.width * 0.9, themeRef.contentMaxWidth)
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            anchors.topMargin: themeRef.spacing5xl
-            spacing: themeRef.spacingXxl
-            
-            // Hero section with logo
-            Column {
-                width: parent.width
-                spacing: themeRef.spacingXl
-                
-                // Logo with glow effect
-                Item {
-                    width: themeRef.spacing5xl + themeRef.spacingXl
-                    height: themeRef.spacing5xl + themeRef.spacingXl
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    
-                    // Outer glow
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: themeRef.spacing5xl + themeRef.spacing4xl
-                        height: themeRef.spacing5xl + themeRef.spacing4xl
-                        radius: width / 2
-                        color: themeRef.transparent
-                        
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: parent.radius
-                            gradient: Gradient {
-                                GradientStop { position: 0.0; color: themeRef.accentGlow }
-                                GradientStop { position: 0.5; color: themeRef.accentMuted }
-                                GradientStop { position: 1.0; color: themeRef.transparent }
-                            }
-                        }
-                        
-                        SequentialAnimation on scale {
-                            loops: Animation.Infinite
-                            NumberAnimation { 
-                                to: 1.1
-                                duration: themeRef.animVerySlow * 5
-                                easing.type: Easing.InOutSine
-                            }
-                            NumberAnimation { 
-                                to: 1.0
-                                duration: themeRef.animVerySlow * 5
-                                easing.type: Easing.InOutSine
-                            }
-                        }
-                    }
-                    
-                    // Main logo
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: themeRef.spacing5xl + themeRef.spacingLg
-                        height: themeRef.spacing5xl + themeRef.spacingLg
-                        radius: themeRef.radiusXxl
-                        
-                        gradient: Gradient {
-                            orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: themeRef.gradientPrimaryStart }
-                            GradientStop { position: 1.0; color: themeRef.gradientPrimaryEnd }
-                        }
-                        
-                        // Shadow effect
-                        layer.enabled: true
-                        layer.effect: MultiEffect {
-                            shadowEnabled: true
-                            shadowColor: themeRef.shadowAccent
-                            shadowBlur: themeRef.shadowGlow.blur * 0.5
-                            shadowOpacity: themeRef.shadowGlow.opacity * 0.6
-                        }
-                        
-                        // Inner border
-                        Rectangle {
-                            anchors.fill: parent
-                            anchors.margins: themeRef.spacingXxs + 1
-                            radius: themeRef.radiusXl
-                            color: themeRef.background
-                            
-                            Rectangle {
-                                anchors.fill: parent
-                                anchors.margins: themeRef.spacingXxs + 1
-                                radius: themeRef.radiusLg
-                                
-                                gradient: Gradient {
-                                    orientation: Gradient.Horizontal
-                                    GradientStop { position: 0.0; color: themeRef.gradientPrimaryStart }
-                                    GradientStop { position: 1.0; color: themeRef.gradientPrimaryEnd }
-                                }
-                                
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "P"
-                                    color: themeRef.textOnAccent
-                                    font.pixelSize: themeRef.fontSize5xl
-                                    font.weight: themeRef.fontWeightBold
-                                    font.family: themeRef.fontDisplay
-                                    font.letterSpacing: themeRef.trackingTighter * 2
-                                }
-                            }
-                        }
-                    }
+        contentHeight: content.y + content.height + root.gutter
+        flickableDirection: Flickable.VerticalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        ColumnLayout {
+            id: content
+            width: Math.max(0, Math.min(1440, viewport.width - 2 * root.gutter))
+            x: (viewport.width - width) / 2
+            y: root.gutter
+            spacing: root.narrow ? 20 : 26
+
+            Rectangle {
+                id: hero
+                readonly property int inset: root.narrow ? 22 : root.stacked ? 30 : Math.round(Math.min(66, width * 0.056))
+                readonly property int artHeight: !artwork.available ? inset : root.shortPortrait
+                                                 ? Math.round(Math.max(84, Math.min(136, viewport.height * 0.31)))
+                                                 : root.narrow ? 194 : 245
+                readonly property bool artVisible: root.visible && Window.window
+                                                   && Window.window.visibility !== Window.Minimized
+                                                   && y + artwork.height > viewport.contentY - content.y
+
+                Layout.fillWidth: true
+                implicitHeight: root.stacked
+                                ? artHeight + copy.implicitHeight + inset
+                                : Math.max(Math.min(535, width * 0.47), copy.implicitHeight + 2 * inset)
+                radius: 22
+                gradient: Gradient {
+                    orientation: root.stacked ? Gradient.Vertical : Gradient.Horizontal
+                    GradientStop { position: 0.0; color: root.stacked && !artwork.visible ? root.themeRef.heroTint : root.themeRef.heroBackground }
+                    GradientStop { position: 0.5; color: root.themeRef.heroBackground }
+                    GradientStop { position: 1.0; color: !root.stacked && !artwork.visible ? root.themeRef.heroTint : root.themeRef.heroBackground }
                 }
-                
-                // Title section
-                Column {
-                    spacing: themeRef.spacingXs
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: "PICAPI"
-                        color: themeRef.textPrimary
-                        font.pixelSize: themeRef.fontSize5xl
-                        font.weight: themeRef.fontWeightBold
-                        font.family: themeRef.fontDisplay
-                        font.letterSpacing: themeRef.trackingWide * 8
-                    }
-                    
-                    // Subtitle with tech styling
-                    Row {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: themeRef.spacingMd
-                        
-                        Rectangle {
-                            width: themeRef.spacingXxl
-                            height: themeRef.separatorWidth
-                            color: themeRef.accent
-                            opacity: themeRef.overlayOpacity * 0.5
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                        
-                        Text {
-                            text: qsTr("IMAGE GALLERY")
-                            color: themeRef.accent
-                            font.pixelSize: themeRef.fontSizeSm
-                            font.family: themeRef.fontMono
-                            font.letterSpacing: themeRef.spacingXs
-                            opacity: themeRef.opacityHigh
-                        }
-                        
-                        Rectangle {
-                            width: themeRef.spacingXxl
-                            height: themeRef.separatorWidth
-                            color: themeRef.accent
-                            opacity: themeRef.overlayOpacity * 0.5
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-                }
-                
-                // Description
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: Math.min(implicitWidth, parent.width * 0.8)
-                    text: qsTr("Discover beautiful anime artwork from multiple sources. Browse, search, and organize your favorite images.")
-                    color: themeRef.textSecondary
-                    font.pixelSize: themeRef.fontSizeLg
-                    font.family: themeRef.fontSecondary
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
-                    lineHeight: themeRef.lineHeightRelaxed
-                }
-            }
-            
-            // Stats row with modern cards
-            RowLayout {
-                width: parent.width
-                height: themeRef.spacing5xl + themeRef.spacingXs
-                spacing: themeRef.spacingMd
-                
-                StatCard {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    themeRef: root.themeRef
-                    value: imageModel.count
-                    label: qsTr("Images")
-                    iconSource: "resources/icons/file-image.svg"
-                    accentColor: themeRef.accent
-                }
-                
-                StatCard {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    themeRef: root.themeRef
-                    value: favoriteManager.count
-                    label: qsTr("Favorites")
-                    iconSource: "resources/icons/star.svg"
-                    accentColor: themeRef.ruby
-                }
-                
-                StatCard {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    themeRef: root.themeRef
-                    value: tagModel.count
-                    label: qsTr("Tags")
-                    iconSource: "resources/icons/sparkles.svg"
-                    accentColor: themeRef.secondary
-                }
-            }
-            
-            // Features section
-            Column {
-                width: parent.width
-                spacing: themeRef.spacingLg
-                
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("Features")
-                    color: themeRef.textPrimary
-                    font.pixelSize: themeRef.fontSizeXl
-                    font.weight: themeRef.fontWeightSemibold
-                    font.family: themeRef.fontDisplay
-                    font.letterSpacing: themeRef.trackingWide * 2
-                }
-                
-                GridLayout {
+
+                ShaderEffect {
+                    id: artwork
                     width: parent.width
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    columns: 2
-                    columnSpacing: themeRef.spacingLg
-                    rowSpacing: themeRef.spacingMd
-                    
-                    FeatureCard {
-                        Layout.fillWidth: true
-                        themeRef: root.themeRef
-                        iconSource: "resources/icons/layout-grid.svg"
-                        title: qsTr("Multiple APIs")
-                        description: qsTr("Connect to various image sources")
-                        accentColor: themeRef.accent
-                    }
-                    
-                    FeatureCard {
-                        Layout.fillWidth: true
-                        themeRef: root.themeRef
-                        iconSource: "resources/icons/search.svg"
-                        title: qsTr("Smart Search")
-                        description: qsTr("Find images by tags and filters")
-                        accentColor: themeRef.secondary
-                    }
-                    
-                    FeatureCard {
-                        Layout.fillWidth: true
-                        themeRef: root.themeRef
-                        iconSource: "resources/icons/star.svg"
-                        title: qsTr("Favorites")
-                        description: qsTr("Save your favorite images")
-                        accentColor: themeRef.ruby
-                    }
-                    
-                    FeatureCard {
-                        Layout.fillWidth: true
-                        themeRef: root.themeRef
-                        iconSource: "resources/icons/clock.svg"
-                        title: qsTr("History")
-                        description: qsTr("Track your viewing history")
-                        accentColor: themeRef.tertiary
+                    height: root.stacked ? hero.artHeight + 40 : parent.height
+                    readonly property bool available: GraphicsInfo.api !== GraphicsInfo.Software
+                                                      && status !== ShaderEffect.Error
+                    visible: available
+                    fragmentShader: "qrc:/shaders/welcome.frag.qsb"
+
+                    property real phase: 0
+                    readonly property real compact: root.stacked ? 1 : 0
+                    readonly property size viewport: Qt.size(width, height)
+                    readonly property color backgroundColor: root.themeRef.heroBackground
+                    readonly property color glowColor: root.themeRef.heroTint
+                    readonly property real lightMode: root.themeRef.isDark ? 0 : 1
+
+                    NumberAnimation on phase {
+                        from: 0
+                        to: 2 * Math.PI
+                        duration: 22000
+                        loops: Animation.Infinite
+                        running: artwork.available
+                        paused: running && (root.motionPaused || !hero.artVisible || !hero.Window.window.active)
                     }
                 }
-            }
-            
-            // Action buttons
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: themeRef.spacingLg
-                
-                // Primary CTA - Explore Gallery
-                Rectangle {
-                    id: exploreBtn
-                    width: exploreRow.width + themeRef.spacing3xl * 2
-                    height: themeRef.buttonHeightXl
-                    radius: themeRef.radiusLg
-                    
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { 
-                            position: 0.0
-                            color: exploreHover.hovered ? themeRef.accentHover : themeRef.gradientPrimaryStart
-                        }
-                        GradientStop { 
-                            position: 1.0
-                            color: exploreHover.hovered ? themeRef.accentHover : themeRef.gradientPrimaryEnd
-                        }
+
+                ColumnLayout {
+                    id: copy
+                    x: hero.inset
+                    y: root.stacked ? hero.artHeight : (parent.height - height) / 2
+                    width: root.stacked ? parent.width - 2 * x : Math.min(560, parent.width * 0.53 - x)
+                    height: implicitHeight
+                    spacing: root.shortPortrait ? 8 : root.narrow ? 12 : 16
+
+                    Label {
+                        readonly property int titlePixelSize: root.shortPortrait ? 34 : root.narrow ? 42 : root.stacked ? 54
+                                                               : Math.round(Math.min(88, copy.width * 0.155))
+                        Layout.fillWidth: true
+                        text: qsTr("Images\nin focus.")
+                        color: root.themeRef.textPrimary
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: -titlePixelSize * 0.04
+                        font.pixelSize: titlePixelSize
+                        lineHeight: 0.92
+                        wrapMode: Text.Wrap
                     }
-                    
-                    // Glow on hover
-                    layer.enabled: exploreHover.hovered
-                    layer.effect: MultiEffect {
-                        shadowEnabled: true
-                        shadowColor: themeRef.shadowAccent
-                        shadowBlur: themeRef.shadowGlow.blur * 0.6
-                        shadowOpacity: themeRef.shadowGlow.opacity * 0.4
-                        shadowVerticalOffset: themeRef.shadowSm.y * 2
+
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 380
+                        text: qsTr("Browse images from different sources, find them by tag, and save your favorites.")
+                        color: root.themeRef.textSecondary
+                        font.pixelSize: root.narrow ? 15 : 17
+                        lineHeight: 1.24
+                        wrapMode: Text.Wrap
                     }
-                    
-                    HoverHandler { id: exploreHover }
-                    TapHandler { onTapped: root.exploreClicked() }
-                    
-                    Row {
-                        id: exploreRow
-                        anchors.centerIn: parent
-                        spacing: themeRef.spacingMd
-                        
-                        Icon {
-                            size: themeRef.iconSm
-                            source: "resources/icons/zap.svg"
-                            color: themeRef.textOnAccent
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                        
-                        Text {
+
+                    GridLayout {
+                        id: actions
+                        readonly property bool vertical: copy.width < 350
+                        Layout.fillWidth: vertical
+                        Layout.topMargin: 5
+                        columns: vertical ? 1 : 2
+                        columnSpacing: 10
+                        rowSpacing: 8
+
+                        HeroButton {
+                            Layout.fillWidth: actions.vertical
+                            primary: true
                             text: qsTr("Explore Gallery")
-                            color: themeRef.textOnAccent
-                            font.pixelSize: themeRef.fontSizeMd
-                            font.weight: themeRef.fontWeightSemibold
-                            font.family: themeRef.fontSecondary
-                            font.letterSpacing: themeRef.trackingWide * 0.5
-                            anchors.verticalCenter: parent.verticalCenter
+                            iconName: "chevron-right"
+                            onClicked: root.exploreClicked()
                         }
-                        
-                        Icon {
-                            size: themeRef.iconMd
-                            source: "resources/icons/chevron-right.svg"
-                            color: themeRef.textOnAccent
-                            anchors.verticalCenter: parent.verticalCenter
-                            
-                            x: exploreHover.hovered ? themeRef.spacingXxs + 1 : 0
-                            Behavior on x { 
-                                NumberAnimation { 
-                                    duration: themeRef.animFast
-                                    easing.type: themeRef.easingSmooth
-                                }
-                            }
-                        }
-                    }
-                    
-                    scale: exploreHover.hovered ? 1.02 : 1.0
-                    Behavior on scale { 
-                        NumberAnimation { 
-                            duration: themeRef.animFast
-                            easing.type: themeRef.easingSmooth
+
+                        HeroButton {
+                            Layout.fillWidth: actions.vertical
+                            text: qsTr("Load Images")
+                            iconName: "refresh"
+                            onClicked: root.refreshRequested()
                         }
                     }
                 }
-                
-                // Secondary CTA - Load Images
+
+                HeroButton {
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.margins: 12
+                    visible: artwork.visible
+                    iconOnly: true
+                    text: root.motionPaused ? qsTr("Play animation") : qsTr("Pause animation")
+                    iconName: root.motionPaused ? "play" : "pause"
+                    onClicked: root.motionPaused = !root.motionPaused
+                }
+
                 Rectangle {
-                    width: loadRow.width + themeRef.spacingXxl * 2
-                    height: themeRef.buttonHeightXl
-                    radius: themeRef.radiusLg
-                    color: loadHover.hovered ? themeRef.surfaceHover : themeRef.surface
-                    border.width: themeRef.borderWidthThin
-                    border.color: loadHover.hovered ? themeRef.accent : themeRef.border
-                    
-                    HoverHandler { id: loadHover }
-                    TapHandler { onTapped: root.refreshRequested() }
-                    
-                    Row {
-                        id: loadRow
-                        anchors.centerIn: parent
-                        spacing: themeRef.spacingMd
-                        
-                        Icon {
-                            size: themeRef.iconMd
-                            source: apiManager.isLoading ? "resources/icons/loader.svg" : "resources/icons/image-plus.svg"
-                            color: loadHover.hovered ? themeRef.accent : themeRef.textPrimary
-                            anchors.verticalCenter: parent.verticalCenter
-                            
-                            rotation: apiManager.isLoading ? 360 : 0
-                            
-                            RotationAnimation on rotation {
-                                running: apiManager.isLoading
-                                from: 0
-                                to: 360
-                                duration: themeRef.animVerySlow * 2
-                                loops: Animation.Infinite
-                            }
-                        }
-                        
-                        Text {
-                            text: apiManager.isLoading ? qsTr("Loading...") : qsTr("Load Images")
-                            color: loadHover.hovered ? themeRef.accent : themeRef.textPrimary
-                            font.pixelSize: themeRef.fontSizeMd
-                            font.family: themeRef.fontSecondary
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-                    
-                    scale: loadHover.hovered ? 1.02 : 1.0
-                    Behavior on scale { 
-                        NumberAnimation { 
-                            duration: themeRef.animFast
-                            easing.type: themeRef.easingSmooth
-                        }
-                    }
+                    anchors.fill: parent
+                    radius: hero.radius
+                    color: "transparent"
+                    border.color: root.themeRef.border
                 }
             }
-            
-            // API status indicators
-            Column {
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: themeRef.spacingMd
-                visible: apiModel.count > 0
-                
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("Connected APIs")
-                    color: themeRef.textMuted
-                    font.pixelSize: themeRef.fontSizeSm
-                    font.family: themeRef.fontMono
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: root.narrow ? 8 : 14
+
+                Metric { number: root.imageCount; label: qsTr("Images"); iconName: "file-image" }
+                Metric { number: root.favoriteCount; label: qsTr("Favorites"); iconName: "star" }
+                Metric { number: root.tagCount; label: qsTr("Tags"); iconName: "tag" }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: apiRepeater.count > 0
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Image sources")
+                        color: root.themeRef.textPrimary
+                        font.pixelSize: root.narrow ? 16 : 19
+                        font.weight: Font.DemiBold
+                        wrapMode: Text.Wrap
+                    }
+
+                    Button {
+                        id: manageSources
+                        text: qsTr("Manage sources")
+                        implicitHeight: 44
+                        onClicked: root.sourcesClicked()
+
+                        contentItem: Label {
+                            text: manageSources.text
+                            color: root.themeRef.textSecondary
+                            font.pixelSize: 13
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        background: Rectangle {
+                            radius: 8
+                            color: manageSources.down || manageSources.hovered
+                                   ? root.themeRef.surfaceHover : "transparent"
+                            border.width: manageSources.visualFocus ? 2 : 0
+                            border.color: root.themeRef.textPrimary
+                        }
+                    }
                 }
-                
-                Row {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: themeRef.spacingMd
-                    
+
+                Flow {
+                    id: sources
+                    Layout.fillWidth: true
+                    spacing: 8
+
                     Repeater {
-                        model: apiModel.count > 0 ? Math.min(apiModel.count, 4) : 0
-                        
-                        Rectangle {
-                            width: apiLabel.width + themeRef.spacingLg * 2
-                            height: themeRef.spacingXxl - themeRef.spacingXs
-                            radius: themeRef.radiusRound
-                            color: themeRef.surface
-                            border.width: themeRef.borderWidthThin
-                            border.color: themeRef.surfaceBorder
-                            
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: themeRef.spacingSm
-                                
-                                Rectangle {
-                                    width: themeRef.spacingSm - themeRef.spacingXxs
-                                    height: themeRef.spacingSm - themeRef.spacingXxs
-                                    radius: width / 2
-                                    color: apiModel.getApi(index).enabled ? themeRef.success : themeRef.textMuted
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                                
-                                Text {
-                                    id: apiLabel
-                                    text: apiModel.getApi(index).name
-                                    color: themeRef.textSecondary
-                                    font.pixelSize: themeRef.fontSizeXs
-                                    font.family: themeRef.fontMono
-                                }
+                        id: apiRepeater
+                        model: root.sourcesModel
+
+                        delegate: Rectangle {
+                            id: sourceChip
+                            required property var model
+                            readonly property bool sourceEnabled: model.enabled
+                            width: Math.min(sources.width, sourceName.implicitWidth + 38)
+                            height: 34
+                            radius: 8
+                            color: root.themeRef.surface
+                            border.color: root.themeRef.border
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: sourceEnabled ? sourceName.text
+                                             : qsTr("%1 (disabled)").arg(sourceName.text)
+
+                            Rectangle {
+                                x: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: sourceChip.sourceEnabled ? root.themeRef.success : "transparent"
+                                border.color: sourceChip.sourceEnabled ? root.themeRef.success : root.themeRef.textMuted
+                            }
+
+                            Label {
+                                id: sourceName
+                                x: 24
+                                width: Math.max(0, parent.width - x - 12)
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: sourceChip.model.name
+                                color: sourceChip.sourceEnabled ? root.themeRef.textPrimary : root.themeRef.textSecondary
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
                             }
                         }
                     }
                 }
             }
-            
-            // Bottom spacing
-            Item { height: themeRef.spacing5xl; width: themeRef.separatorWidth }
         }
     }
-    
-    // Stat Card Component
-    component StatCard: Rectangle {
-        id: statCard
-        color: themeRef.surface
-        radius: themeRef.radiusMd
-        border.width: themeRef.borderWidthThin
-        border.color: statHover.hovered ? accentColor : themeRef.surfaceBorder
-        
-        required property QtObject themeRef
-        property int value: 0
-        property string label: ""
-        property string iconSource: ""
-        property color accentColor: themeRef.accent
-        
-        HoverHandler { id: statHover }
-        
-        Behavior on border.color {
-            ColorAnimation { 
-                duration: themeRef.animFast
-                easing.type: themeRef.easingSmooth
+
+    component HeroButton: Button {
+        id: action
+        property bool primary: false
+        property bool iconOnly: false
+        required property string iconName
+        readonly property color foreground: primary ? root.themeRef.textOnAccent : root.themeRef.textPrimary
+
+        implicitWidth: iconOnly ? 44 : contentItem.implicitWidth + 36
+        implicitHeight: iconOnly ? 44 : 50
+        opacity: enabled ? 1 : 0.62
+        padding: iconOnly ? 8 : 14
+        ToolTip.visible: iconOnly && (hovered || visualFocus)
+        ToolTip.text: text
+
+        contentItem: Item {
+            implicitWidth: buttonContent.implicitWidth
+            implicitHeight: buttonContent.implicitHeight
+
+            RowLayout {
+                id: buttonContent
+                anchors.centerIn: parent
+                width: Math.min(implicitWidth, parent.width)
+                spacing: 8
+
+                Label {
+                    visible: !action.iconOnly
+                    text: action.text
+                    color: action.foreground
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: Math.max(0, action.availableWidth - 26)
+                }
+
+                Components.Icon {
+                    source: "resources/icons/" + action.iconName + ".svg"
+                    color: action.foreground
+                    size: 16
+                }
             }
         }
-        
-        // Top accent line
-        Rectangle {
-            anchors.top: parent.top
+
+        background: Rectangle {
+            radius: 11
+            color: action.primary
+                   ? action.down ? root.themeRef.accentPressed : action.hovered ? root.themeRef.accentHover : root.themeRef.accent
+                   : action.down ? root.themeRef.surfaceActive : action.hovered ? root.themeRef.surfaceHover : root.themeRef.surface
+            border.width: action.visualFocus ? 2 : 1
+            border.color: action.visualFocus ? root.themeRef.borderFocus : action.primary ? "transparent" : root.themeRef.border
+        }
+    }
+
+    component Metric: Rectangle {
+        id: metric
+        required property int number
+        required property string label
+        required property string iconName
+
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.preferredWidth: 1
+        implicitHeight: Math.max(root.narrow ? 100 : 104, metricContent.implicitHeight + 24)
+        color: root.themeRef.surface
+        border.color: root.themeRef.border
+        radius: 14
+
+        GridLayout {
+            id: metricContent
             anchors.left: parent.left
             anchors.right: parent.right
-            height: themeRef.borderWidthNormal
-            radius: themeRef.radiusXs
-            
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: themeRef.transparent }
-                GradientStop { position: 0.5; color: statCard.accentColor }
-                GradientStop { position: 1.0; color: themeRef.transparent }
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: root.narrow ? 8 : 18
+            anchors.rightMargin: anchors.leftMargin
+            columns: root.narrow ? 1 : 2
+            columnSpacing: 12
+            rowSpacing: 3
+
+            Components.Icon {
+                size: root.narrow ? 15 : 20
+                color: root.themeRef.accent
+                source: "resources/icons/" + metric.iconName + ".svg"
             }
-            opacity: statHover.hovered ? 1 : themeRef.overlayOpacity * 0.5
-            
-            Behavior on opacity { 
-                NumberAnimation { 
-                    duration: themeRef.animFast
-                    easing.type: themeRef.easingSmooth
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 1
+
+                Label {
+                    Layout.fillWidth: true
+                    text: Number(metric.number).toLocaleString(Qt.locale(), "f", 0)
+                    color: root.themeRef.textPrimary
+                    font.pixelSize: root.narrow ? 22 : 30
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.WrapAnywhere
                 }
-            }
-        }
-        
-        Row {
-            anchors.centerIn: parent
-            spacing: themeRef.spacingMd
-            
-            Icon {
-                size: themeRef.iconLg
-                source: statCard.iconSource
-                color: statCard.accentColor
-                visible: statCard.iconSource.length > 0
-                anchors.verticalCenter: parent.verticalCenter
-                opacity: themeRef.opacityHigh
-            }
-            
-            Column {
-                spacing: themeRef.spacingXxs
-                anchors.verticalCenter: parent.verticalCenter
-                
-                Text {
-                    text: statCard.value.toString()
-                    color: statCard.accentColor
-                    font.pixelSize: themeRef.fontSizeXxl
-                    font.weight: themeRef.fontWeightBold
-                    font.family: themeRef.fontDisplay
+
+                Label {
+                    Layout.fillWidth: true
+                    text: metric.label
+                    color: root.themeRef.textSecondary
+                    font.pixelSize: root.width < 350 ? 11 : root.narrow ? 12 : 14
+                    wrapMode: Text.Wrap
                 }
-                
-                Text {
-                    text: statCard.label
-                    color: themeRef.textSecondary
-                    font.pixelSize: themeRef.fontSizeSm
-                    font.family: themeRef.fontSecondary
-                }
-            }
-        }
-    }
-    
-    // Feature Card Component
-    component FeatureCard: Rectangle {
-        id: featureCard
-        height: featureColumn.height + themeRef.spacingLg * 2
-        radius: themeRef.radiusMd
-        color: themeRef.surface
-        border.width: themeRef.borderWidthThin
-        border.color: featureHover.hovered ? accentColor : themeRef.surfaceBorder
-        
-        required property QtObject themeRef
-        property string iconSource: ""
-        property string title: ""
-        property string description: ""
-        property color accentColor: themeRef.accent
-        
-        HoverHandler { id: featureHover }
-        
-        Behavior on border.color {
-            ColorAnimation { 
-                duration: themeRef.animFast
-                easing.type: themeRef.easingSmooth
-            }
-        }
-        
-        Behavior on scale {
-            NumberAnimation { 
-                duration: themeRef.animFast
-                easing.type: themeRef.easingSmooth
-            }
-        }
-        
-        scale: featureHover.hovered ? 1.02 : 1.0
-        
-        Column {
-            id: featureColumn
-            anchors.centerIn: parent
-            spacing: themeRef.spacingMd
-            width: parent.width - themeRef.spacingLg * 2
-            
-            Icon {
-                size: themeRef.iconXl
-                source: featureCard.iconSource
-                color: featureCard.accentColor
-                anchors.horizontalCenter: parent.horizontalCenter
-            }
-            
-            Text {
-                text: featureCard.title
-                color: themeRef.textPrimary
-                font.pixelSize: themeRef.fontSizeMd
-                font.weight: themeRef.fontWeightSemibold
-                font.family: themeRef.fontSecondary
-                anchors.horizontalCenter: parent.horizontalCenter
-            }
-            
-            Text {
-                text: featureCard.description
-                color: themeRef.textSecondary
-                font.pixelSize: themeRef.fontSizeSm
-                font.family: themeRef.fontSecondary
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                width: parent.width
             }
         }
     }

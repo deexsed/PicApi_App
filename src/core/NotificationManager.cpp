@@ -1,6 +1,5 @@
 #include "NotificationManager.h"
 #include "../managers/LockManager.h"
-#include "../core/Logger.h"
 #include <QUuid>
 #include <QDateTime>
 #include <QMutexLocker>
@@ -53,8 +52,6 @@ QString NotificationManager::showNotification(NotificationType type, const QStri
     
     emit notificationAdded(notification.id, type, title, message);
     emit notificationCountChanged();
-    
-    LOG_INFO(Logger::CATEGORY_GENERAL, QString("Notification shown: %1 - %2").arg(title, message));
     
     return notification.id;
 }

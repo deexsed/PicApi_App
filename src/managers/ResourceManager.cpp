@@ -446,12 +446,12 @@ void ResourceManager::checkResourceLimits()
             if (m_cpuUsagePercent >= Constants::CPU_CRITICAL_THRESHOLD) {
                 QString msg = QString("Критическая нагрузка CPU: %1%")
                               .arg(m_cpuUsagePercent, 0, 'f', 1);
-                LOG_CRITICAL(Logger::CATEGORY_RESOURCE, msg);
+                qCCritical(logResource).noquote() << msg;
                 emit resourceCritical(msg);
             } else {
                 QString msg = QString("Высокая нагрузка CPU: %1%")
                               .arg(m_cpuUsagePercent, 0, 'f', 1);
-                LOG_WARNING(Logger::CATEGORY_RESOURCE, msg);
+                qCWarning(logResource).noquote() << msg;
                 emit resourceWarning(msg);
             }
         }
@@ -504,11 +504,10 @@ void ResourceManager::performMemoryCleanup()
     // Логирование успешной очистки
     if (cacheSizeBefore > 0) {
         double freedMB = cacheSizeBefore - cacheSizeAfter;
-        LOG_INFO(Logger::CATEGORY_RESOURCE, 
-            QString("Memory cleanup completed: freed %1 MB (before: %2 MB, after: %3 MB)")
+        qCDebug(logResource).noquote() << QString("Memory cleanup completed: freed %1 MB (before: %2 MB, after: %3 MB)")
                 .arg(freedMB, 0, 'f', 2)
                 .arg(cacheSizeBefore, 0, 'f', 2)
-                .arg(cacheSizeAfter, 0, 'f', 2));
+                .arg(cacheSizeAfter, 0, 'f', 2);
     }
     
     updateMemoryUsage();

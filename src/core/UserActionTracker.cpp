@@ -80,38 +80,6 @@ qint64 UserActionTracker::recordAction(ActionType type, const QString &descripti
         m_actions.removeFirst();
     }
     
-    // Логировать все действия с деталями
-    if (m_logger) {
-        ILogger::LogLevel logLevel = ILogger::Debug;  // По умолчанию Debug для всех действий
-        
-        if (severity == Critical || type == Error || type == Crash) {
-            logLevel = ILogger::Error;
-        } else if (severity == High || type == Hang) {
-            logLevel = ILogger::Warning;
-        } else if (type == PageNavigation || type == ImageView || type == FavoriteToggle || 
-                   type == ImageDownload || type == Search || type == FilterChange) {
-            logLevel = ILogger::Info;  // Важные пользовательские действия
-        }
-        
-        // Формировать детальное сообщение
-        QString logMessage = QString("[%1] %2").arg(
-            QMetaEnum::fromType<ActionType>().valueToKey(type),
-            description
-        );
-        
-        if (!details.isEmpty()) {
-            QStringList detailParts;
-            for (auto it = details.constBegin(); it != details.constEnd(); ++it) {
-                detailParts << QString("%1=%2").arg(it.key(), it.value().toString());
-            }
-            if (!detailParts.isEmpty()) {
-                logMessage += QString(" [%1]").arg(detailParts.join(", "));
-            }
-        }
-        
-        m_logger->log(logLevel, Logger::CATEGORY_GENERAL, logMessage);
-    }
-    
     emit actionRecorded(record.id, type);
     emit actionCountChanged();
     
@@ -351,10 +319,6 @@ bool UserActionTracker::saveReportToFile(const QString &report, const QString &f
 {
     QFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        if (m_logger) {
-            m_logger->error("UserActionTracker", 
-                          QString("Failed to save report to %1: %2").arg(filePath, file.errorString()));
-        }
         return false;
     }
     
@@ -362,10 +326,6 @@ bool UserActionTracker::saveReportToFile(const QString &report, const QString &f
     out.setEncoding(QStringConverter::Utf8);
     out << report;
     file.close();
-    
-    if (m_logger) {
-        m_logger->info("UserActionTracker", QString("Report saved to %1").arg(filePath));
-    }
     
     return true;
 }
@@ -379,11 +339,6 @@ void UserActionTracker::cleanupOldRecords(int keepCount)
         int removeCount = m_actions.size() - keepCount;
         m_actions.erase(m_actions.begin(), m_actions.begin() + removeCount);
         emit actionCountChanged();
-        
-        if (m_logger) {
-            m_logger->debug("UserActionTracker", 
-                          QString("Cleaned up %1 old action records").arg(removeCount));
-        }
     }
 }
 
@@ -399,11 +354,6 @@ void UserActionTracker::setEnabled(bool enabled)
     if (m_enabled != enabled) {
         m_enabled = enabled;
         emit enabledChanged();
-        
-        if (m_logger) {
-            m_logger->info("UserActionTracker", 
-                          QString("User action tracking %1").arg(enabled ? "enabled" : "disabled"));
-        }
     }
 }
 
@@ -420,11 +370,6 @@ void UserActionTracker::setLockManager(LockManager *lockManager)
 void UserActionTracker::setResourceManager(ResourceManager *resourceManager)
 {
     m_resourceManager = resourceManager;
-}
-
-void UserActionTracker::setLogger(ILogger *logger)
-{
-    m_logger = logger;
 }
 
 QString UserActionTracker::getReportsDirectory() const
@@ -547,10 +492,7 @@ void UserActionTracker::loadActionsFromDisk()
     QJsonDocument doc = QJsonDocument::fromJson(data, &error);
     
     if (error.error != QJsonParseError::NoError) {
-        if (m_logger) {
-            m_logger->warning("UserActionTracker", 
-                            QString("Failed to parse actions file: %1").arg(error.errorString()));
-        }
+        qCWarning(logReports).noquote() << "Cannot parse saved user actions:" << error.errorString();
         return;
     }
     

@@ -87,7 +87,7 @@ void ServiceLocator::registerNotificationManager(NotificationManager *manager)
 void ServiceLocator::initializeDependencies()
 {
     if (!m_lockManager) {
-        LOG_WARNING(Logger::CATEGORY_GENERAL, "ServiceLocator: LockManager not registered");
+        qCWarning(logApp) << "ServiceLocator: LockManager not registered";
         return;
     }
     
@@ -106,10 +106,6 @@ void ServiceLocator::initializeDependencies()
     
     if (m_resourceManager && m_lockManager) {
         m_resourceManager->setLockManager(m_lockManager);
-    }
-    
-    if (m_apiManager && m_resourceManager) {
-        m_apiManager->setResourceManager(m_resourceManager);
     }
     
     if (m_favoriteManager) {
@@ -182,17 +178,11 @@ void ServiceLocator::initializeDependencies()
         if (m_resourceManager) {
             m_userActionTracker->setResourceManager(m_resourceManager);
         }
-        if (Logger::instance()) {
-            m_userActionTracker->setLogger(Logger::instance());
-        }
     }
     
     if (m_crashHandler) {
         if (m_userActionTracker) {
             m_crashHandler->setUserActionTracker(m_userActionTracker);
-        }
-        if (Logger::instance()) {
-            m_crashHandler->setLogger(Logger::instance());
         }
         m_crashHandler->initialize();
     }
