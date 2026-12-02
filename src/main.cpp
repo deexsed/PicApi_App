@@ -37,6 +37,7 @@ int main(int argc, char *argv[])
     app.setOrganizationName("DeeTech");
     app.setOrganizationDomain("deetech.app");
     app.setApplicationName("PicAPI");
+    app.setApplicationDisplayName(QStringLiteral("PicApi"));
     app.setApplicationVersion("1.0.0");
     app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/picapiApp/resources/picapi-icon.png")));
     

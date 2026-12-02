@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(picapiApp VERSION 1.0 LANGUAGES CXX)
+project(picapiApp VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -194,6 +194,7 @@ qt_add_qml_module(picapiApp
 )
 
 set_target_properties(picapiApp PROPERTIES
+    OUTPUT_NAME PicApi
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
     MACOSX_BUNDLE TRUE
@@ -219,9 +220,12 @@ target_link_libraries(picapiApp PRIVATE
 
 if(WIN32)
     enable_language(RC)
-    target_sources(picapiApp PRIVATE resources/picapi.rc)
+    get_target_property(PICAPI_EXECUTABLE_NAME picapiApp OUTPUT_NAME)
+    set(PICAPI_WINDOWS_RESOURCE "${CMAKE_CURRENT_BINARY_DIR}/picapi.rc")
+    configure_file(resources/picapi.rc.in "${PICAPI_WINDOWS_RESOURCE}" @ONLY)
+    target_sources(picapiApp PRIVATE "${PICAPI_WINDOWS_RESOURCE}")
     target_include_directories(picapiApp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources")
-    set_property(SOURCE resources/picapi.rc APPEND PROPERTY
+    set_property(SOURCE "${PICAPI_WINDOWS_RESOURCE}" APPEND PROPERTY
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/picapi-icon.ico")
     target_link_libraries(picapiApp PRIVATE dwmapi psapi advapi32)
 elseif(APPLE)
