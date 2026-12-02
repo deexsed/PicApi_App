@@ -1,5 +1,15 @@
 {
   "contexts": {
+    "ImageManager": {
+      "Invalid export folder": "Invalid export folder",
+      "Invalid image filename": "Invalid image filename",
+      "Image is unavailable": "Image is unavailable"
+    },
+    "ImageDownloader": {
+      "Missing save destination": "Missing save destination",
+      "Invalid image URL": "Invalid image URL",
+      "Invalid image data": "Invalid image data"
+    },
     "ProgressManager": {
       "%1 completed": "%1 completed",
       "%1 failed": "%1 failed",

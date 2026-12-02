@@ -1,5 +1,15 @@
 {
   "contexts": {
+    "ImageManager": {
+      "Invalid export folder": "Недопустимая папка для сохранения",
+      "Invalid image filename": "Недопустимое имя файла",
+      "Image is unavailable": "Изображение недоступно"
+    },
+    "ImageDownloader": {
+      "Missing save destination": "Не указано место сохранения",
+      "Invalid image URL": "Недопустимая ссылка на изображение",
+      "Invalid image data": "Не удалось прочитать изображение"
+    },
     "ProgressManager": {
       "%1 completed": "%1 завершено",
       "%1 failed": "%1 не удалось",

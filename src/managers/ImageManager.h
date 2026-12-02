@@ -133,7 +133,7 @@ public:
     
     // Download to file
     Q_INVOKABLE void saveImageToFile(const QString &imageId, const QString &filePath) override;
-    Q_INVOKABLE void saveImageToFolder(const QString &imageId, const QUrl &folder, bool animated);
+    Q_INVOKABLE void saveImageToFolder(const QString &imageId, const QUrl &folder);
     
     // Image data access
     QImage getImage(const QString &imageId) const override;
@@ -177,6 +177,7 @@ signals:
     void previewFinished(const QString &imageId, const QUrl &source, bool animated, bool previouslyShown);
     void imagesCleared();
     void downloadError(const QString &imageId, const QString &error);
+    void exportFailed(const QString &imageId, const QString &error);
     void imageSaved(const QString &imageId, const QString &path);
     
 private slots:
@@ -220,6 +221,7 @@ private:
     ImageQueueManager *m_queueManager = nullptr;  // Управление очередью загрузок
     
     // Зависимости
+    int m_pendingGifCacheCleanups = 0;
     QPointer<CacheManager> m_cacheManager;
     QPointer<LockManager> m_lockManager;
     QPointer<ResourceManager> m_resourceManager;

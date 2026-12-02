@@ -12,6 +12,9 @@
 #include <QImageWriter>
 #include <QFile>
 #include <QFileInfo>
+#include <QDir>
+#include <QSaveFile>
+#include <QTemporaryFile>
 #include <QSize>
 #include <algorithm>
 #include <chrono>
@@ -84,9 +87,6 @@ void ImageDownloader::downloadImage(const QString &imageId, const QString &url, 
         QMutexLocker locker(getMutex());
         int activeDownloads = 0;
         for (const auto &info : m_pendingDownloads.values()) {
-            if (!info.filePath.isEmpty()) {
-                continue;
-            }
             if (info.imageId == imageId) {
                 return;  // Уже загружается
             }
@@ -138,6 +138,8 @@ void ImageDownloader::downloadImage(const QString &imageId, const QString &url, 
 
 namespace {
 constexpr qsizetype maxPreviewResponseBytes = 32 * 1024 * 1024;
+constexpr int exportIdleTimeoutMs = 30000;
+
 constexpr int maxActivePreviews = 8;
 constexpr int maxPreviewsPerOrigin = 4;
 constexpr int maxPrefetches = 2;
@@ -385,117 +387,138 @@ void ImageDownloader::finishPreview(const QString &imageId, const ImagePreview &
 
 void ImageDownloader::saveImageToFile(const QString &imageId, const QString &url, const QString &filePath)
 {
-    if (url.isEmpty()) {
-        qCCritical(logImage).noquote() << QString("Empty URL for image %1").arg(imageId);
-        emit downloadError(imageId, "Empty URL");
+    saveImage(imageId, QUrl(url), filePath, false);
+}
+
+void ImageDownloader::saveImageToFolder(const QString &imageId, const QUrl &url, const QString &directory)
+{
+    saveImage(imageId, url, directory, true);
+}
+
+void ImageDownloader::saveImage(const QString &imageId, const QUrl &url, const QString &destination, bool folder)
+{
+    if (destination.isEmpty()) {
+        reportExportFailure(imageId, tr("Missing save destination"), folder);
         return;
     }
-    
-    if (filePath.isEmpty()) {
-        qCWarning(logImage).noquote() << "Missing save destination for image" << imageId;
-        emit downloadError(imageId, "Empty file path");
+
+    runPreviewWork([this, imageId, url, destination, folder] {
+        const auto cached = m_cacheManager ? m_cacheManager->loadPreviewData(imageId) : QByteArray{};
+        if (validateImageData(cached)) {
+            writeExport(imageId, destination, folder, cached);
+        } else {
+            QMetaObject::invokeMethod(this, [this, imageId, url, destination, folder] {
+                fetchExport(imageId, url, destination, folder);
+            }, Qt::QueuedConnection);
+        }
+    });
+}
+
+void ImageDownloader::fetchExport(const QString &imageId, const QUrl &url, const QString &destination, bool folder)
+{
+    if (!url.isValid() || (url.scheme() != QStringLiteral("https") && url.scheme() != QStringLiteral("http"))) {
+        reportExportFailure(imageId, tr("Invalid image URL"), folder);
         return;
     }
 
     QNetworkRequest request(url);
     request.setRawHeader("User-Agent", "PicAPI/1.0");
-    
-    QNetworkReply *reply = m_networkManager->get(request);
-    
-    DownloadInfo info;
-    info.imageId = imageId;
-    info.url = url;
-    info.isGif = false;
-    info.generation = m_generation;
-    info.filePath = filePath;
-    
-    {
-        QMutexLocker locker(getMutex());
-        m_pendingDownloads.insert(reply, info);
-    }
-    
-    connect(reply, &QNetworkReply::finished, this, [this, imageId, filePath, reply]() {
-        if (!reply) {
-            return;
-        }
-        
-        {
-            QMutexLocker locker(getMutex());
-            if (!m_pendingDownloads.remove(reply)) {
-                return;
-            }
-        }
-
-        QNetworkReply::NetworkError error = reply->error();
-        QString errorString = reply->errorString();
-        QByteArray data;
-        if (error == QNetworkReply::NoError) {
-            data = reply->readAll();
-        }
-        
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(exportIdleTimeoutMs);
+    auto *reply = m_exportNetwork.get(request);
+    auto chunks = std::make_shared<QList<QByteArray>>();
+    reply->setReadBufferSize(256 * 1024);
+    const auto readChunk = [reply, chunks] {
+        if (reply->bytesAvailable() > 0)
+            chunks->append(reply->readAll());
+    };
+    connect(reply, &QNetworkReply::readyRead, this, readChunk);
+    connect(reply, &QNetworkReply::finished, this, [this, imageId, destination, folder, reply, chunks, readChunk] {
         reply->deleteLater();
-        
-        if (error != QNetworkReply::NoError) {
-            qCWarning(logNetwork).noquote() << "Export download failed for image" << imageId << "-" << error;
-            emit downloadError(imageId, errorString);
+        if (reply->error() != QNetworkReply::NoError) {
+            reportExportFailure(imageId, reply->errorString(), folder);
             return;
         }
-        
-        if (data.isEmpty()) {
-            qCWarning(logImage).noquote() << QString("Empty response when saving image %1").arg(imageId);
-            emit downloadError(imageId, "Empty response");
-            return;
-        }
-        
-        if (!validateImageData(data)) {
-            qCWarning(logImage).noquote() << QString("Invalid image data when saving %1").arg(imageId);
-            emit downloadError(imageId, "Invalid image data");
-            return;
-        }
-        
-        if (m_resourceManager) {
-            m_resourceManager->runInBackground([this, imageId, filePath, data]() {
-                const Profiler profile([&] { return QString("Write image file: %1").arg(imageId); });
-                
-                QFile file(filePath);
-                bool success = false;
-                QString errorString;
-                
-                if (file.open(QIODevice::WriteOnly)) {
-                    if (file.write(data) == data.size()) {
-                        file.close();
-                        success = true;
-                    } else {
-                        errorString = "Failed to write all data";
-                    }
-                } else {
-                    errorString = file.errorString();
-                }
-                
-                // Вернуться в главный поток для эмиссии сигналов
-                QTimer::singleShot(0, this, [this, imageId, filePath, success, errorString]() {
-                    if (success) {
-                        qCDebug(logImage).noquote() << "Saved image" << imageId;
-                        emit imageSaved(imageId, filePath);
-                    } else {
-                        qCCritical(logImage).noquote() << QString("Cannot write to file for %1: %2").arg(imageId, errorString);
-                        emit downloadError(imageId, "Cannot write to file: " + errorString);
-                    }
-                });
-            });
-        } else {
-            QFile file(filePath);
-            if (file.open(QIODevice::WriteOnly)) {
-                file.write(data);
-                file.close();
-                qCDebug(logImage).noquote() << "Saved image" << imageId;
-                emit imageSaved(imageId, filePath);
-            } else {
-                qCCritical(logImage).noquote() << QString("Cannot write to file for %1: %2").arg(imageId, file.errorString());
-                emit downloadError(imageId, "Cannot write to file: " + file.errorString());
+        readChunk();
+        runPreviewWork([this, imageId, destination, folder, chunks] {
+            qsizetype size = 0;
+            for (const auto &chunk : std::as_const(*chunks))
+                size += chunk.size();
+            QByteArray data;
+            data.reserve(size);
+            for (auto &chunk : *chunks) {
+                data.append(chunk);
+                chunk.clear();
             }
-        }
+            writeExport(imageId, destination, folder, data);
+        });
     });
+}
+
+void ImageDownloader::reportExportFailure(const QString &imageId, const QString &error, bool folder)
+{
+    if (folder)
+        emit exportFailed(imageId, error);
+    else
+        emit downloadError(imageId, error);
+}
+
+void ImageDownloader::writeExport(const QString &imageId, const QString &destination, bool folder, const QByteArray &data)
+{
+    const auto report = [this, &imageId, folder](const QString &path, const QString &error) {
+        QMetaObject::invokeMethod(this, [this, imageId, path, error, folder] {
+            if (path.isEmpty())
+                reportExportFailure(imageId, error, folder);
+            else
+                emit imageSaved(imageId, path);
+        }, Qt::QueuedConnection);
+    };
+
+    QBuffer buffer;
+    buffer.setData(data);
+    buffer.open(QIODevice::ReadOnly);
+    QByteArray format = QImageReader::imageFormat(&buffer);
+    if (format.isEmpty() || !validateImageData(data)) {
+        report({}, tr("Invalid image data"));
+        return;
+    }
+
+    if (!folder) {
+        QSaveFile file(destination);
+        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
+            report({}, file.errorString());
+        else
+            report(destination, {});
+        return;
+    }
+
+    if (format == "jpeg")
+        format = "jpg";
+    const QDir directory(destination);
+    QTemporaryFile file(directory.filePath(QStringLiteral(".picapi-export-XXXXXX")));
+    if (!file.open() || file.write(data) != data.size() || !file.flush()) {
+        report({}, file.errorString());
+        return;
+    }
+    file.close();
+
+    for (int index = 1;; ++index) {
+        const QString suffix = index == 1 ? QString{} : QStringLiteral(" (%1)").arg(index);
+        const QString target = directory.filePath(imageId + suffix + u'.' + QString::fromLatin1(format));
+        const QFileInfo existing(target);
+        if (existing.exists() || existing.isSymLink())
+            continue;
+        if (file.rename(target)) {
+            file.setAutoRemove(false);
+            report(target, {});
+            return;
+        }
+        const QFileInfo afterRename(target);
+        if (!afterRename.exists() && !afterRename.isSymLink()) {
+            report({}, file.errorString());
+            return;
+        }
+    }
 }
 
 bool ImageDownloader::isDownloading() const
@@ -558,13 +581,9 @@ void ImageDownloader::onDownloadFinished(QNetworkReply *reply)
             reply->deleteLater();
             return;
         }
-        if (!it->filePath.isEmpty()) {
-            return;
-        }
         info = it.value();
         m_pendingDownloads.erase(it);
-        hasActiveDownloads = std::any_of(m_pendingDownloads.cbegin(), m_pendingDownloads.cend(),
-            [](const DownloadInfo &pending) { return pending.filePath.isEmpty(); });
+        hasActiveDownloads = !m_pendingDownloads.isEmpty();
     }
 
     const auto error = reply->error();

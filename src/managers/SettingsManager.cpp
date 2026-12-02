@@ -121,15 +121,18 @@ void SettingsManager::setRefreshInterval(int seconds)
 
 QString SettingsManager::imageSize() const
 {
-    return m_settings->value("ui/imageSize", "normal").toString();
+    const QString value = m_settings->value("ui/imageSize").toString();
+    return value == "small" || value == "large" ? value : QStringLiteral("normal");
 }
 
 void SettingsManager::setImageSize(const QString &size)
 {
-    if (imageSize() != size) {
-        m_settings->setValue("ui/imageSize", size);
+    const QString canonical = size == "small" || size == "large" ? size : QStringLiteral("normal");
+    const bool changed = imageSize() != canonical;
+    if (m_settings->value("ui/imageSize").toString() != canonical)
+        m_settings->setValue("ui/imageSize", canonical);
+    if (changed)
         emit imageSizeChanged();
-    }
 }
 
 QString SettingsManager::theme() const

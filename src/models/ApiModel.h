@@ -10,6 +10,7 @@ class ApiModel : public QAbstractListModel
 {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(QVariantMap sourceNames READ sourceNames NOTIFY sourceNamesChanged)
     
 public:
     enum Roles {
@@ -34,6 +35,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
     
     int count() const { return rowCount(); }
+    QVariantMap sourceNames() const;
     
     Q_INVOKABLE void loadFromSettings();
     Q_INVOKABLE void removeApi(int index);
@@ -42,6 +44,7 @@ public:
     
 signals:
     void countChanged();
+    void sourceNamesChanged();
     
 private:
     struct ApiEntry {

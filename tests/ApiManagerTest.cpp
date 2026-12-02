@@ -21,6 +21,7 @@ class ApiManagerTest : public QObject
 private slots:
     void initTestCase();
     void init();
+    void imageDensityUsesCanonicalValue();
     void customProviderSurvivesRestart();
     void retryAndRejectInvalidResponses();
     void emptyImageBatchesAndRepeatedErrors();
@@ -103,6 +104,23 @@ void ApiManagerTest::initTestCase()
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_directory.path());
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_directory.path());
     QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+}
+
+void ApiManagerTest::imageDensityUsesCanonicalValue()
+{
+    {
+        QSettings storage;
+        storage.setValue("ui/imageSize", "medium");
+    }
+    SettingsManager settings;
+    QSignalSpy changed(&settings, &SettingsManager::imageSizeChanged);
+    QCOMPARE(settings.imageSize(), QStringLiteral("normal"));
+    settings.setImageSize("normal");
+    QCOMPARE(QSettings().value("ui/imageSize").toString(), QStringLiteral("normal"));
+    QCOMPARE(changed.count(), 0);
+    settings.setImageSize("large");
+    QCOMPARE(settings.imageSize(), QStringLiteral("large"));
+    QCOMPARE(changed.count(), 1);
 }
 
 void ApiManagerTest::init()

@@ -100,7 +100,6 @@ FocusScope {
     function openSaveDialog() {
         track("Save image dialog opened", "ImageSave")
         saveDialog.targetId = imageId
-        saveDialog.targetAnimated = animated
         saveDialog.open()
     }
 
@@ -311,9 +310,8 @@ FocusScope {
         id: saveDialog
         title: qsTr("Select folder to save image")
         property string targetId
-        property bool targetAnimated
 
-        onAccepted: imageManager.saveImageToFolder(targetId, selectedFolder, targetAnimated)
+        onAccepted: imageManager.saveImageToFolder(targetId, selectedFolder)
     }
 
     Rectangle {

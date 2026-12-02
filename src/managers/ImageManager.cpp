@@ -11,7 +11,6 @@
 #include "ImageQueueManager.h"
 #include "../core/Logger.h"
 #include "../core/Profiler.h"
-#include <QDir>
 #include <QFileInfo>
 #include <QTimer>
 #include <QSettings>
@@ -112,12 +111,37 @@ void ImageManager::setCacheManager(CacheManager *cacheManager)
 {
     if (m_cacheManager) {
         disconnect(m_cacheManager, &CacheManager::cacheCleared, this, nullptr);
+        disconnect(m_cacheManager, &CacheManager::temporaryGifCacheAboutToBeCleared, this, nullptr);
+        disconnect(m_cacheManager, &CacheManager::temporaryGifCacheCleared, this, nullptr);
+        m_pendingGifCacheCleanups = 0;
     }
     m_cacheManager = cacheManager;
     if (m_cacheManager) {
         connect(m_cacheManager, &CacheManager::cacheCleared, this, [this] {
             QMutexLocker locker(&m_previewMutex);
             m_recentPreviews.clear();
+        });
+        connect(m_cacheManager, &CacheManager::temporaryGifCacheCleared, this, [this] {
+            if (m_pendingGifCacheCleanups > 0)
+                --m_pendingGifCacheCleanups;
+        });
+        connect(m_cacheManager, &CacheManager::temporaryGifCacheAboutToBeCleared, this, [this] {
+            ++m_pendingGifCacheCleanups;
+            QStringList invalidated;
+            {
+                QMutexLocker locker(&m_previewMutex);
+                m_recentPreviews.clear();
+                for (auto it = m_previews.begin(); it != m_previews.end(); ++it) {
+                    const auto &preview = it->result;
+                    if (preview.animated && preview.source.isLocalFile()) {
+                        it->result = {};
+                        it->finished = false;
+                        invalidated.append(it.key());
+                    }
+                }
+            }
+            for (const auto &id : invalidated)
+                emit previewFinished(id, {}, false, false);
         });
     }
 }
@@ -171,6 +195,7 @@ void ImageManager::setImageDownloader(ImageDownloader *downloader)
         disconnect(m_imageDownloader, &ImageDownloader::imageDownloaded, this, nullptr);
         disconnect(m_imageDownloader, &ImageDownloader::downloadError, this, nullptr);
         disconnect(m_imageDownloader, &ImageDownloader::imageSaved, this, nullptr);
+        disconnect(m_imageDownloader, &ImageDownloader::exportFailed, this, nullptr);
         disconnect(m_imageDownloader, &ImageDownloader::previewFinished, this, nullptr);
         disconnect(m_imageDownloader, &ImageDownloader::isDownloadingChanged, this, nullptr);
         disconnect(m_imageDownloader, &ImageDownloader::downloadProgressChanged, this, nullptr);
@@ -189,6 +214,8 @@ void ImageManager::setImageDownloader(ImageDownloader *downloader)
                 this, &ImageManager::onDownloadError, Qt::QueuedConnection);
         connect(m_imageDownloader, &ImageDownloader::imageSaved,
                 this, &ImageManager::onImageSaved, Qt::QueuedConnection);
+        connect(m_imageDownloader, &ImageDownloader::exportFailed,
+                this, &ImageManager::exportFailed);
         connect(m_imageDownloader, &ImageDownloader::previewFinished,
                 this, &ImageManager::onPreviewFinished);
         connect(m_imageDownloader, &ImageDownloader::isDownloadingChanged,
@@ -386,19 +413,21 @@ void ImageManager::onImageSaved(const QString &imageId, const QString &filePath)
     emit imageSaved(imageId, filePath);
 }
 
-void ImageManager::onPreviewFinished(const QString &imageId, const ImagePreview &result)
+void ImageManager::onPreviewFinished(const QString &imageId, const ImagePreview &preview)
 {
+    const bool unavailable = preview.animated && preview.source.isLocalFile()
+        && (m_pendingGifCacheCleanups > 0 || !QFileInfo::exists(preview.source.toLocalFile()));
+    const ImagePreview result = unavailable ? ImagePreview{} : preview;
     {
         QMutexLocker locker(&m_previewMutex);
         if (!result.source.isEmpty()) {
             m_recentPreviews.insert(imageId, new ImagePreview(result), result.thumbnail.sizeInBytes());
         }
-        auto preview = m_previews.find(imageId);
-        if (preview == m_previews.end()) {
+        auto active = m_previews.find(imageId);
+        if (active == m_previews.end())
             return;
-        }
-        preview->finished = true;
-        preview->result = result;
+        active->finished = !unavailable;
+        active->result = result;
     }
     emit previewFinished(imageId, result.source, result.animated, false);
 }
@@ -475,20 +504,28 @@ void ImageManager::saveImageToFile(const QString &imageId, const QString &filePa
     m_imageDownloader->saveImageToFile(imageId, info->url, filePath);
 }
 
-void ImageManager::saveImageToFolder(const QString &imageId, const QUrl &folder, bool animated)
+void ImageManager::saveImageToFolder(const QString &imageId, const QUrl &folder)
 {
     const QString directory = folder.toLocalFile();
-    if (directory.isEmpty() || !QDir(directory).exists()) {
-        emit downloadError(imageId, QStringLiteral("Invalid export folder"));
+    if (directory.isEmpty()) {
+        emit exportFailed(imageId, tr("Invalid export folder"));
         return;
     }
 
-    const QString fileName = imageId + (animated ? QStringLiteral(".gif") : QStringLiteral(".png"));
-    if (imageId.isEmpty() || QFileInfo(fileName).fileName() != fileName) {
-        emit downloadError(imageId, QStringLiteral("Invalid image filename"));
+    const bool unsafeName = std::any_of(imageId.cbegin(), imageId.cend(), [](QChar character) {
+        return character.unicode() < 32 || QStringView(uR"(<>:"/\|?*)").contains(character);
+    });
+    if (imageId.isEmpty() || imageId == "." || imageId == ".." || unsafeName) {
+        emit exportFailed(imageId, tr("Invalid image filename"));
         return;
     }
-    saveImageToFile(imageId, QDir(directory).filePath(fileName));
+
+    const ImageInfo *info = m_collection ? m_collection->findImage(imageId) : nullptr;
+    if (!info || !m_imageDownloader) {
+        emit exportFailed(imageId, tr("Image is unavailable"));
+        return;
+    }
+    m_imageDownloader->saveImageToFolder(imageId, QUrl(info->url), directory);
 }
 
 void ImageManager::saveCachedGallery()
@@ -527,8 +564,8 @@ void ImageManager::restoreCachedGallery(const QStringList &enabledSources)
             image.previewUrl.clear();
         }
         image.isFavorite = m_favoriteManager && m_favoriteManager->isFavorite(image.id);
-        if (m_collection->addImage(image))
-            emit imageAdded(image);
+        m_collection->addImage(image);
+        emit imageAdded(image);
     }
     if (m_collection->count() > 0) {
         emit totalCountChanged();

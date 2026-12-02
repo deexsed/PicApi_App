@@ -89,6 +89,7 @@ void ApiModel::loadFromSettings()
 
     endResetModel();
     emit countChanged();
+    emit sourceNamesChanged();
 }
 
 void ApiModel::removeApi(int index)
@@ -104,6 +105,14 @@ void ApiModel::setEnabled(int index, bool enabled)
 {
     if (index < 0 || index >= m_apis.size()) return;
     setData(this->index(index), enabled, EnabledRole);
+}
+
+QVariantMap ApiModel::sourceNames() const
+{
+    QVariantMap names;
+    for (const auto &api : m_apis)
+        names.insert(api.id, api.name);
+    return names;
 }
 
 QVariantMap ApiModel::getApi(int index) const

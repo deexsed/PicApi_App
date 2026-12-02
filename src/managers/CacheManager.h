@@ -134,8 +134,11 @@ private:
     bool saveToDatabase(const QString &tableName, const QString &imageId, const QByteArray &data);
     QByteArray loadFromDatabase(const QString &tableName, const QString &imageId) const;
     bool existsInDatabase(const QString &tableName, const QString &imageId) const;
-    bool clearDiskCacheImpl();
-    bool clearTable(const QString &tableName);
+    void clearAllCacheImpl();
+    void clearTemporaryCacheImpl();
+    void queueGifCacheCleanup(bool allCaches);
+    bool clearTemporaryGifFiles();
+    bool clearTables(const QStringList &tables);
     qint64 getTableSize(const QString &tableName) const;
     int getTableCount(const QString &tableName) const;
     
@@ -161,6 +164,8 @@ signals:
     void temporaryCacheSizeChanged();
     void temporaryCacheCountChanged();
     void cacheCleared();
+    void temporaryGifCacheAboutToBeCleared();
+    void temporaryGifCacheCleared();
     void savedImagesReady(const QString &requestId, const QStringList &ids);
     void cacheOverviewReady(const QVariantMap &overview);
     

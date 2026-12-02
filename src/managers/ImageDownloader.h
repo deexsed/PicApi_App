@@ -51,6 +51,7 @@ public:
     void releasePreview(const QString &imageId);
     void prioritizePreview(const QString &imageId);
     void saveImageToFile(const QString &imageId, const QString &url, const QString &filePath) override;
+    void saveImageToFolder(const QString &imageId, const QUrl &url, const QString &directory);
     bool isDownloading() const override;
     double downloadProgress() const override;
     void cancelAllDownloads() override;
@@ -76,6 +77,7 @@ public:
     
 signals:
     // Дополнительные сигналы для внутреннего использования
+    void exportFailed(const QString &imageId, const QString &error);
     void previewFinished(const QString &imageId, const ImagePreview &preview);
     
 private slots:
@@ -91,7 +93,6 @@ private:
         QString url;
         bool isGif;
         quint64 generation = 0;
-        QString filePath;  // Для сохранения в файл
     };
     
     /**
@@ -128,6 +129,7 @@ private:
     
     std::unique_ptr<QNetworkAccessManager> m_networkManager;
     QNetworkAccessManager m_previewNetwork;
+    QNetworkAccessManager m_exportNetwork;
     QPointer<CacheManager> m_cacheManager;
     QPointer<LockManager> m_lockManager;
     QPointer<ResourceManager> m_resourceManager;
@@ -154,6 +156,10 @@ private:
                       bool useHttp2 = true, bool canRetry = true);
     void finishPreview(const QString &imageId, const ImagePreview &preview, bool published = false);
     void runPreviewWork(std::function<void()> work);
+    void saveImage(const QString &imageId, const QUrl &url, const QString &destination, bool folder);
+    void fetchExport(const QString &imageId, const QUrl &url, const QString &destination, bool folder);
+    void reportExportFailure(const QString &imageId, const QString &error, bool folder);
+    void writeExport(const QString &imageId, const QString &destination, bool folder, const QByteArray &data);
 
     // Внутренние мьютексы (fallback если LockManager не установлен)
     mutable QMutex m_mutex;

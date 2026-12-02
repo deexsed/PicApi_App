@@ -389,24 +389,32 @@ bool CacheManager::existsInDatabase(const QString &tableName, const QString &ima
     return query.next();
 }
 
-bool CacheManager::clearTable(const QString &tableName)
+bool CacheManager::clearTables(const QStringList &tables)
 {
+    for (const auto &table : tables) {
+        if (!isValidTableName(table))
+            return false;
+    }
+
     CacheConnection connection(m_databasePath);
     auto &database = connection.database();
-    if (!ensureSchema(database)) {
+    if (!ensureSchema(database))
         return false;
-    }
-    
-    if (!isValidTableName(tableName)) {
-        qCWarning(logDatabase).noquote() << QString("Invalid table name: %1").arg(tableName);
-        return false;
-    }
-    
+
     QMutexLocker locker(getMutex());
-    
+    if (!database.transaction())
+        return false;
     QSqlQuery query(database);
-    if (!query.exec(QString("DELETE FROM %1").arg(tableName))) {
-        qCCritical(logDatabase).noquote() << QString("Failed to clear table: %1").arg(query.lastError().text());
+    for (const auto &table : tables) {
+        if (!query.exec(QStringLiteral("DELETE FROM %1").arg(table))) {
+            qCCritical(logDatabase) << "Failed to clear cache table" << table << query.lastError().text();
+            database.rollback();
+            return false;
+        }
+    }
+    if (!database.commit()) {
+        qCCritical(logDatabase) << "Failed to commit cache cleanup:" << database.lastError().text();
+        database.rollback();
         return false;
     }
 
@@ -630,7 +638,7 @@ void CacheManager::clearMemoryCache()
     emit cacheCleared();
 }
 
-bool CacheManager::clearDiskCacheImpl()
+void CacheManager::clearDiskCache()
 {
     const QString operationId = "clearDiskCache";
     
@@ -641,27 +649,27 @@ bool CacheManager::clearDiskCacheImpl()
     if (m_progressManager) {
         m_progressManager->updateProgress(operationId, 1, tr("Clearing images..."));
     }
-    const bool success = clearTable(TABLE_IMAGES);
+    const bool success = clearTables({TABLE_IMAGES});
     
     if (m_progressManager) {
         m_progressManager->finishOperation(operationId, success, success ? tr("Disk cache cleared") : tr("Cache cleanup failed"));
     }
     
     emit diskCacheSizeChanged();
-    return success;
-}
-
-void CacheManager::clearDiskCache()
-{
-    clearDiskCacheImpl();
 }
 
 void CacheManager::clearAllCache()
 {
+    emit temporaryGifCacheAboutToBeCleared();
+    clearAllCacheImpl();
+}
+
+void CacheManager::clearAllCacheImpl()
+{
     const QString operationId = "clearAllCache";
     
     if (m_progressManager) {
-        m_progressManager->startOperation(operationId, tr("Clearing all cache"), 2);
+        m_progressManager->startOperation(operationId, tr("Clearing all cache"), 3);
     }
     
     if (m_progressManager) {
@@ -672,8 +680,13 @@ void CacheManager::clearAllCache()
     if (m_progressManager) {
         m_progressManager->updateProgress(operationId, 2, tr("Clearing disk cache..."));
     }
-    const bool success = clearDiskCacheImpl();
-    
+    const bool rowsCleared = clearTables({TABLE_IMAGES, TABLE_TEMPORARY});
+    if (m_progressManager) {
+        m_progressManager->updateProgress(operationId, 3, tr("Clearing temporary cache"));
+    }
+    const bool gifFilesCleared = clearTemporaryGifFiles();
+    const bool success = rowsCleared && gifFilesCleared;
+
     if (m_progressManager) {
         m_progressManager->finishOperation(operationId, success, success ? tr("All cache cleared") : tr("Cache cleanup failed"));
     }
@@ -707,15 +720,25 @@ void CacheManager::clearDiskCacheAsync()
 
 void CacheManager::clearAllCacheAsync()
 {
-    if (m_resourceManager) {
-        m_resourceManager->runInBackground([this]() {
-            clearAllCache();
-        });
-    } else {
-        m_fallbackPool.start([this]() {
-            clearAllCache();
-        });
-    }
+    queueGifCacheCleanup(true);
+}
+
+void CacheManager::queueGifCacheCleanup(bool allCaches)
+{
+    emit temporaryGifCacheAboutToBeCleared();
+    const auto cleanup = [this, allCaches] {
+        if (allCaches)
+            clearAllCacheImpl();
+        else
+            clearTemporaryCacheImpl();
+    };
+    // AnimatedImage retires its QMovie with deleteLater, so let the GUI release the file first.
+    QMetaObject::invokeMethod(this, [this, cleanup] {
+        if (m_resourceManager)
+            m_resourceManager->runInBackground(cleanup);
+        else
+            m_fallbackPool.start(cleanup);
+    }, Qt::QueuedConnection);
 }
 
 bool CacheManager::saveToTemporaryCache(const QString &imageId, const QByteArray &data, bool isGif)
@@ -996,14 +1019,29 @@ bool CacheManager::isTemporaryCached(const QString &imageId, bool isGif) const
 
 void CacheManager::clearTemporaryCache()
 {
+    emit temporaryGifCacheAboutToBeCleared();
+    clearTemporaryCacheImpl();
+}
+
+void CacheManager::clearTemporaryCacheImpl()
+{
     const QString operationId = "clearTemporaryCache";
     
     if (m_progressManager) {
         m_progressManager->startOperation(operationId, tr("Clearing temporary cache"), 1);
     }
     
-    bool success = clearTable(TABLE_TEMPORARY);
-    
+    const bool rowsCleared = clearTables({TABLE_TEMPORARY});
+    const bool gifFilesCleared = clearTemporaryGifFiles();
+    const bool success = rowsCleared && gifFilesCleared;
+    if (m_progressManager) {
+        m_progressManager->finishOperation(operationId, success, success ? tr("Temporary cache cleared") : tr("Cache cleanup failed"));
+    }
+}
+
+bool CacheManager::clearTemporaryGifFiles()
+{
+    bool success = true;
     QString tempDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
     QDir dir(tempDir);
     QStringList filters;
@@ -1013,35 +1051,25 @@ void CacheManager::clearTemporaryCache()
     for (const QFileInfo &fileInfo : files) {
         if (QFile::remove(fileInfo.absoluteFilePath())) {
             ++removedCount;
-        } else {
+        } else if (QFileInfo::exists(fileInfo.absoluteFilePath())) {
             success = false;
         }
     }
     if (removedCount > 0) {
         qCDebug(logCache).noquote() << QString("Removed %1 temporary GIF files").arg(removedCount);
     }
-    
-    if (m_progressManager) {
-        m_progressManager->finishOperation(operationId, success, success ? tr("Temporary cache cleared") : tr("Cache cleanup failed"));
-    }
-    
+
     emit diskCacheSizeChanged();
     emit temporaryCacheSizeChanged();
     emit temporaryCacheCountChanged();
     emit cacheCleared();
+    emit temporaryGifCacheCleared();
+    return success;
 }
 
 void CacheManager::clearTemporaryCacheAsync()
 {
-    if (m_resourceManager) {
-        m_resourceManager->runInBackground([this]() {
-            clearTemporaryCache();
-        });
-    } else {
-        m_fallbackPool.start([this]() {
-            clearTemporaryCache();
-        });
-    }
+    queueGifCacheCleanup(false);
 }
 
 QString CacheManager::getCachePath(const QString &imageId) const
