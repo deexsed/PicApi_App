@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QSaveFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QImage>
 #include <QImageReader>
 #include <QImageWriter>
@@ -24,6 +25,7 @@
 #include <functional>
 #include <QTimer>
 #include <QCryptographicHash>
+#include <QtConcurrentRun>
 #include <atomic>
 
 CacheManager::CacheManager(QObject *parent)
@@ -33,10 +35,15 @@ CacheManager::CacheManager(QObject *parent)
     QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     QDir().mkpath(cacheDir);
     m_databasePath = cacheDir + "/cache.db";
-    
+    m_fallbackPool.setMaxThreadCount(2);
 }
 
-CacheManager::~CacheManager() = default;
+CacheManager::~CacheManager()
+{
+    if (m_resourceManager)
+        m_resourceManager->waitForBackgroundTasks();
+    m_fallbackPool.waitForDone();
+}
 
 namespace {
 class CacheConnection final
@@ -540,7 +547,7 @@ void CacheManager::saveToCacheAsync(const QString &imageId, const QByteArray &da
             saveToCache(imageId, data);
         });
     } else {
-        QThreadPool::globalInstance()->start([this, imageId, data]() {
+        m_fallbackPool.start([this, imageId, data]() {
             saveToCache(imageId, data);
         });
     }
@@ -679,7 +686,7 @@ void CacheManager::clearMemoryCacheAsync()
             clearMemoryCache();
         });
     } else {
-        QThreadPool::globalInstance()->start([this]() {
+        m_fallbackPool.start([this]() {
             clearMemoryCache();
         });
     }
@@ -692,7 +699,7 @@ void CacheManager::clearDiskCacheAsync()
             clearDiskCache();
         });
     } else {
-        QThreadPool::globalInstance()->start([this]() {
+        m_fallbackPool.start([this]() {
             clearDiskCache();
         });
     }
@@ -705,7 +712,7 @@ void CacheManager::clearAllCacheAsync()
             clearAllCache();
         });
     } else {
-        QThreadPool::globalInstance()->start([this]() {
+        m_fallbackPool.start([this]() {
             clearAllCache();
         });
     }
@@ -762,7 +769,7 @@ void CacheManager::saveToTemporaryCacheAsync(const QString &imageId, const QByte
             saveToTemporaryCache(imageId, data, isGif);
         });
     } else {
-        QThreadPool::globalInstance()->start([this, imageId, data, isGif]() {
+        m_fallbackPool.start([this, imageId, data, isGif]() {
             saveToTemporaryCache(imageId, data, isGif);
         });
     }
@@ -778,7 +785,7 @@ void CacheManager::loadFromCacheAsync(const QString &imageId, std::function<void
             });
         });
     } else {
-        QThreadPool::globalInstance()->start([this, imageId, callback]() {
+        m_fallbackPool.start([this, imageId, callback]() {
             QByteArray data = loadFromCache(imageId);
             QTimer::singleShot(0, const_cast<CacheManager*>(this), [callback, data]() {
                 callback(data);
@@ -797,7 +804,7 @@ void CacheManager::loadFromTemporaryCacheAsync(const QString &imageId, bool isGi
             });
         });
     } else {
-        QThreadPool::globalInstance()->start([this, imageId, isGif, callback]() {
+        m_fallbackPool.start([this, imageId, isGif, callback]() {
             QByteArray data = loadFromTemporaryCache(imageId, isGif);
             QTimer::singleShot(0, const_cast<CacheManager*>(this), [callback, data]() {
                 callback(data);
@@ -859,6 +866,71 @@ QSet<QString> CacheManager::cachedGalleryIds() const
             ids.insert(query.value(0).toString());
     }
     return ids;
+}
+
+void CacheManager::requestSavedImages(const QStringList &imageIds, const QString &requestId)
+{
+    auto *watcher = new QFutureWatcher<QStringList>(this);
+    connect(watcher, &QFutureWatcher<QStringList>::finished, this, [this, watcher, requestId] {
+        const auto ids = watcher->result();
+        watcher->deleteLater();
+        emit savedImagesReady(requestId, ids);
+    });
+    watcher->setFuture(QtConcurrent::run([path = m_databasePath, imageIds] {
+        QStringList saved;
+        if (imageIds.isEmpty() || !QFileInfo::exists(path))
+            return saved;
+        CacheConnection connection(path);
+        QSqlQuery query(connection.database());
+        const QStringList placeholders(imageIds.size(), QStringLiteral("?"));
+        if (!query.prepare(QStringLiteral("SELECT id FROM %1 WHERE id IN (%2)")
+                               .arg(TABLE_IMAGES, placeholders.join(QLatin1Char(',')))))
+            return saved;
+        for (const auto &id : imageIds)
+            query.addBindValue(id);
+        if (query.exec()) {
+            while (query.next())
+                saved.append(query.value(0).toString());
+        }
+        return saved;
+    }));
+}
+
+void CacheManager::requestCacheOverview()
+{
+    auto *watcher = new QFutureWatcher<QVariantMap>(this);
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher] {
+        const auto overview = watcher->result();
+        watcher->deleteLater();
+        emit cacheOverviewReady(overview);
+    });
+    watcher->setFuture(QtConcurrent::run([path = m_databasePath] {
+        constexpr double bytesPerMiB = 1024.0 * 1024.0;
+        QVariantMap overview{
+            {QStringLiteral("savedCount"), 0},
+            {QStringLiteral("savedMiB"), 0.0},
+            {QStringLiteral("savedLimitMiB"), Constants::MAX_DISK_CACHE_SIZE_BYTES / bytesPerMiB},
+            {QStringLiteral("temporaryCount"), 0},
+            {QStringLiteral("temporaryMiB"), 0.0},
+            {QStringLiteral("temporaryLimitMiB"), Constants::MAX_TEMPORARY_CACHE_SIZE_BYTES / bytesPerMiB}
+        };
+        if (!QFileInfo::exists(path))
+            return overview;
+        CacheConnection connection(path);
+        QSqlQuery query(connection.database());
+        if (query.exec(QStringLiteral("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM %1 "
+                                      "UNION ALL SELECT COUNT(*), COALESCE(SUM(size), 0) FROM %2")
+                           .arg(TABLE_IMAGES, TABLE_TEMPORARY))
+            && query.next()) {
+            overview[QStringLiteral("savedCount")] = query.value(0);
+            overview[QStringLiteral("savedMiB")] = query.value(1).toLongLong() / bytesPerMiB;
+            if (query.next()) {
+                overview[QStringLiteral("temporaryCount")] = query.value(0);
+                overview[QStringLiteral("temporaryMiB")] = query.value(1).toLongLong() / bytesPerMiB;
+            }
+        }
+        return overview;
+    }));
 }
 
 QByteArray CacheManager::loadFromTemporaryCache(const QString &imageId, bool isGif) const
@@ -966,7 +1038,7 @@ void CacheManager::clearTemporaryCacheAsync()
             clearTemporaryCache();
         });
     } else {
-        QThreadPool::globalInstance()->start([this]() {
+        m_fallbackPool.start([this]() {
             clearTemporaryCache();
         });
     }
@@ -1183,7 +1255,7 @@ void CacheManager::cleanupOldFilesAsync(int keepImages)
             cleanupOldFiles(keepImages);
         });
     } else {
-        QThreadPool::globalInstance()->start([this, keepImages]() {
+        m_fallbackPool.start([this, keepImages]() {
             cleanupOldFiles(keepImages);
         });
     }
@@ -1273,7 +1345,7 @@ void CacheManager::enforceTemporaryCacheLimitsAsync()
             enforceTemporaryCacheLimits();
         });
     } else {
-        QThreadPool::globalInstance()->start([this]() {
+        m_fallbackPool.start([this]() {
             enforceTemporaryCacheLimits();
         });
     }
@@ -1349,7 +1421,7 @@ void CacheManager::enforceDiskCacheLimitsAsync()
             enforceDiskCacheLimits();
         });
     } else {
-        QThreadPool::globalInstance()->start([this]() {
+        m_fallbackPool.start([this]() {
             enforceDiskCacheLimits();
         });
     }

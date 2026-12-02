@@ -59,7 +59,10 @@ ResourceManager::ResourceManager(QObject *parent)
     updateCpuUsage();
 }
 
-ResourceManager::~ResourceManager() = default;
+ResourceManager::~ResourceManager()
+{
+    waitForBackgroundTasks();
+}
 
 void ResourceManager::registerImageManager(ImageManager *manager)
 {

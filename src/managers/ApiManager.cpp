@@ -1,4 +1,5 @@
 #include "ApiManager.h"
+
 #include "SettingsManager.h"
 #include "../core/CredentialStore.h"
 #include "../core/Logger.h"
@@ -16,6 +17,17 @@
 #include <algorithm>
 #include <utility>
 
+QVariantMap ImageInfo::toVariantMap() const
+{
+    return {
+        {QStringLiteral("id"), id}, {QStringLiteral("url"), url},
+        {QStringLiteral("previewUrl"), previewUrl}, {QStringLiteral("sourceApi"), sourceApi},
+        {QStringLiteral("tag"), tag}, {QStringLiteral("tags"), tags},
+        {QStringLiteral("isGif"), isGif}, {QStringLiteral("isNsfw"), isNsfw},
+        {QStringLiteral("isFavorite"), isFavorite}, {QStringLiteral("width"), width},
+        {QStringLiteral("height"), height}, {QStringLiteral("timestamp"), timestamp}
+    };
+}
 namespace {
 constexpr int MaxJobs = 128;
 constexpr int MaxPerOrigin = 2;

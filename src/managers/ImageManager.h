@@ -82,6 +82,7 @@ public:
      */
     Q_INVOKABLE QString getTemporaryLocalPath(const QString &imageId) const override;
     Q_INVOKABLE QVariantMap getImageInfo(const QString &imageId) const override;
+    Q_INVOKABLE QVariantMap getImageMetadata(const QString &imageId) const;
     Q_INVOKABLE double getCacheSizeMB() const override;
     /**
      * @brief Получить размер изображения в байтах

@@ -157,31 +157,25 @@ void ImageModel::restoreForViewer(int row)
     }
 }
 
+QVariantMap ImageModel::getImageMetadata(int index) const
+{
+    if (index < 0 || index >= m_visibleRows.size())
+        return {};
+
+    const auto &image = m_images.at(m_visibleRows.at(index));
+    auto metadata = image.toVariantMap();
+    metadata[QStringLiteral("isFavorite")] = m_favoriteManager && m_favoriteManager->isFavorite(image.id);
+    return metadata;
+}
+
 QVariantMap ImageModel::getImage(int index) const
 {
-    if (index < 0 || index >= m_visibleRows.size()) return QVariantMap();
-    
-    const ImageInfo &image = m_images.at(m_visibleRows.at(index));
-    QVariantMap result;
-    result["id"] = image.id;
-    result["url"] = image.url;
-    result["sourceApi"] = image.sourceApi;
-    result["tag"] = image.tag;
-    result["tags"] = image.tags;
-    result["isGif"] = image.isGif;
-    result["isNsfw"] = image.isNsfw;
-    result["width"] = image.width;
-    result["height"] = image.height;
-    result["timestamp"] = image.timestamp;
-    
-    if (m_imageManager) {
-        result["localPath"] = m_imageManager->getLocalPath(image.id);
-        result["isCached"] = m_imageManager->isImageCached(image.id);
+    auto result = getImageMetadata(index);
+    if (!result.isEmpty() && m_imageManager) {
+        const auto id = result.value(QStringLiteral("id")).toString();
+        result[QStringLiteral("localPath")] = m_imageManager->getLocalPath(id);
+        result[QStringLiteral("isCached")] = m_imageManager->isImageCached(id);
     }
-    if (m_favoriteManager) {
-        result["isFavorite"] = m_favoriteManager->isFavorite(image.id);
-    }
-    
     return result;
 }
 

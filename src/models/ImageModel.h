@@ -65,6 +65,7 @@ public:
     Q_INVOKABLE void clearFilters();
     Q_INVOKABLE void restoreForViewer(int row);
     Q_INVOKABLE QVariantMap getImage(int index) const;
+    Q_INVOKABLE QVariantMap getImageMetadata(int index) const;
     Q_INVOKABLE int indexOf(const QString &imageId) const;
     
 public slots:

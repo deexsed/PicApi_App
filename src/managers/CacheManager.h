@@ -7,6 +7,7 @@
 #include <QMap>
 #include <QList>
 #include <QMutex>
+#include <QThreadPool>
 #include <QByteArray>
 #include <QString>
 #include <QImage>
@@ -58,6 +59,8 @@ public:
     void saveToTemporaryCacheAsync(const QString &imageId, const QByteArray &data, bool isGif = false) override;
     QByteArray loadPreviewData(const QString &imageId) const;
     QSet<QString> cachedGalleryIds() const;
+    Q_INVOKABLE void requestSavedImages(const QStringList &imageIds, const QString &requestId);
+    Q_INVOKABLE void requestCacheOverview();
     static QUrl temporaryGifUrl(const QString &imageId);
     static bool writeTemporaryGif(const QString &imageId, const QByteArray &data);
     QByteArray loadFromTemporaryCache(const QString &imageId, bool isGif = false) const override;
@@ -79,7 +82,7 @@ public:
     
     // Управление кэшем на диске
     void clearDiskCache() override;
-    void clearDiskCacheAsync();  // Дополнительный метод
+    Q_INVOKABLE void clearDiskCacheAsync();
     void clearAllCache() override;
     void clearAllCacheAsync();  // Дополнительный метод
     
@@ -158,6 +161,8 @@ signals:
     void temporaryCacheSizeChanged();
     void temporaryCacheCountChanged();
     void cacheCleared();
+    void savedImagesReady(const QString &requestId, const QStringList &ids);
+    void cacheOverviewReady(const QVariantMap &overview);
     
 private:
     
@@ -186,6 +191,7 @@ private:
     // Имена таблиц
     static constexpr const char* TABLE_IMAGES = "images";
     static constexpr const char* TABLE_TEMPORARY = "temporary";
+    mutable QThreadPool m_fallbackPool;
 };
 
 #endif // CACHEMANAGER_H

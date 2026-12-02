@@ -291,31 +291,24 @@ QString ImageManager::getTemporaryLocalPath(const QString &imageId) const
     return QFileInfo(path).size() > 0 ? path : QString{};
 }
 
+QVariantMap ImageManager::getImageMetadata(const QString &imageId) const
+{
+    const auto *image = m_collection ? m_collection->findImage(imageId) : nullptr;
+    if (!image)
+        return {};
+
+    auto metadata = image->toVariantMap();
+    metadata[QStringLiteral("isFavorite")] = m_favoriteManager && m_favoriteManager->isFavorite(imageId);
+    return metadata;
+}
+
 QVariantMap ImageManager::getImageInfo(const QString &imageId) const
 {
-    QVariantMap result;
-    
-    if (!m_collection) {
-        return result;
+    auto result = getImageMetadata(imageId);
+    if (!result.isEmpty()) {
+        result[QStringLiteral("localPath")] = getLocalPath(imageId);
+        result[QStringLiteral("isCached")] = isImageCached(imageId);
     }
-    
-    const ImageInfo *img = m_collection->findImage(imageId);
-    if (img) {
-        result["id"] = img->id;
-        result["url"] = img->url;
-        result["sourceApi"] = img->sourceApi;
-        result["tag"] = img->tag;
-        result["tags"] = img->tags;
-        result["timestamp"] = img->timestamp;
-        result["isFavorite"] = m_favoriteManager && m_favoriteManager->isFavorite(imageId);
-        result["isGif"] = img->isGif;
-        result["isNsfw"] = img->isNsfw;
-        result["width"] = img->width;
-        result["height"] = img->height;
-        result["localPath"] = getLocalPath(imageId);
-        result["isCached"] = isImageCached(imageId);
-    }
-    
     return result;
 }
 

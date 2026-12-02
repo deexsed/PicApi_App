@@ -7,6 +7,7 @@
 #include <QNetworkRequest>
 #include <QSet>
 #include <QTimer>
+#include <QVariantMap>
 #include <functional>
 
 class QNetworkReply;
@@ -35,6 +36,8 @@ public:
     int width = 0;
     int height = 0;
     qint64 timestamp = 0;
+
+    QVariantMap toVariantMap() const;
 };
 
 Q_DECLARE_METATYPE(ImageInfo)
