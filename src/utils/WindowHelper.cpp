@@ -1,5 +1,7 @@
 #include "WindowHelper.h"
-#include <QGuiApplication>
+
+#include <QCoreApplication>
+#include <QPlatformSurfaceEvent>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -14,311 +16,204 @@ WindowHelper::WindowHelper(QObject *parent)
 
 WindowHelper::~WindowHelper()
 {
-#ifdef Q_OS_WIN
-    if (m_aeroSnapEnabled) {
-        qApp->removeNativeEventFilter(this);
-    }
-#endif
+    disableAeroSnap();
 }
 
-void WindowHelper::setWindow(QQuickWindow* window)
+void WindowHelper::setWindow(QQuickWindow *window)
 {
-    if (m_window != window) {
-        // Отключить native event filter для старого окна
-        if (m_window && m_aeroSnapEnabled) {
-            qApp->removeNativeEventFilter(this);
-            m_aeroSnapEnabled = false;
-        }
-        
-        m_window = window;
-        m_isClosing = false;
-        emit windowChanged();
-        
-        // Подключить обработчик закрытия окна
-        if (m_window) {
-            QObject::connect(m_window, &QQuickWindow::destroyed, this, [this]() {
-                m_isClosing = true;
-                if (m_aeroSnapEnabled) {
-                    qApp->removeNativeEventFilter(this);
-                    m_aeroSnapEnabled = false;
-                }
-                m_window = nullptr;
-            });
-            
-            if (m_aeroSnapEnabled) {
-                enableAeroSnap();
-            }
-        }
+    if (m_window == window)
+        return;
+
+    QObject::disconnect(m_windowDestroyed);
+#ifdef Q_OS_WIN
+    if (m_window)
+        m_window->removeEventFilter(this);
+    detachNativeFrame();
+#endif
+
+    m_window = window;
+    if (window) {
+        m_windowDestroyed = connect(window, &QObject::destroyed, this, [this] {
+#ifdef Q_OS_WIN
+            detachNativeFrame();
+#endif
+            emit windowChanged();
+        });
+#ifdef Q_OS_WIN
+        window->installEventFilter(this);
+        attachNativeFrame();
+#endif
     }
+    emit windowChanged();
 }
 
 void WindowHelper::setTitleBarHeight(int height)
 {
-    if (m_titleBarHeight != height) {
-        m_titleBarHeight = height;
-        emit titleBarHeightChanged();
-    }
+    if (m_titleBarHeight == height)
+        return;
+    m_titleBarHeight = height;
+    emit titleBarHeightChanged();
 }
 
 void WindowHelper::setResizeMargin(int margin)
 {
-    if (m_resizeMargin != margin) {
-        m_resizeMargin = margin;
-        emit resizeMarginChanged();
-    }
+    if (m_resizeMargin == margin)
+        return;
+    m_resizeMargin = margin;
+    emit resizeMarginChanged();
 }
 
 void WindowHelper::setControlButtonsWidth(int width)
 {
-    if (m_controlButtonsWidth != width) {
-        m_controlButtonsWidth = width;
-        emit controlButtonsWidthChanged();
-    }
+    if (m_controlButtonsWidth == width)
+        return;
+    m_controlButtonsWidth = width;
+    emit controlButtonsWidthChanged();
 }
 
 void WindowHelper::enableAeroSnap()
 {
 #ifdef Q_OS_WIN
-    if (!m_window) return;
-    
-    // Install native event filter
-    if (!m_aeroSnapEnabled) {
-        qApp->installNativeEventFilter(this);
-        m_aeroSnapEnabled = true;
-    }
-    
-    // Get window handle - проверяем валидность окна
-    WId wid = m_window->winId();
-    if (wid == 0) return;
-    HWND hwnd = reinterpret_cast<HWND>(wid);
-    if (!hwnd || !IsWindow(hwnd)) return;
-    
-    // Enable shadow and DWM effects
-    MARGINS margins = {1, 1, 1, 1};
-    DwmExtendFrameIntoClientArea(hwnd, &margins);
-    
-    // Set window style to enable Aero Snap
-    LONG style = GetWindowLong(hwnd, GWL_STYLE);
-    style |= WS_THICKFRAME | WS_CAPTION | WS_MAXIMIZEBOX | WS_MINIMIZEBOX;
-    SetWindowLong(hwnd, GWL_STYLE, style);
-    
-    // Force window to update
-    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
-                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+    m_aeroSnapEnabled = true;
+    attachNativeFrame();
 #endif
 }
 
 void WindowHelper::disableAeroSnap()
 {
 #ifdef Q_OS_WIN
-    m_isClosing = true;
-    if (m_aeroSnapEnabled) {
-        qApp->removeNativeEventFilter(this);
-        m_aeroSnapEnabled = false;
-    }
+    m_aeroSnapEnabled = false;
+    detachNativeFrame();
 #endif
 }
 
 void WindowHelper::toggleMaximize()
 {
-#ifdef Q_OS_WIN
-    if (!m_window) return;
-    
-    WId wid = m_window->winId();
-    if (wid == 0) return;
-    HWND hwnd = reinterpret_cast<HWND>(wid);
-    if (!hwnd || !IsWindow(hwnd)) return;
-    
-    WINDOWPLACEMENT wp;
-    wp.length = sizeof(WINDOWPLACEMENT);
-    GetWindowPlacement(hwnd, &wp);
-    
-    if (wp.showCmd == SW_MAXIMIZE) {
-        // Restore to previous position
-        ShowWindow(hwnd, SW_RESTORE);
-    } else {
-        // Maximize on current monitor
-        ShowWindow(hwnd, SW_MAXIMIZE);
-    }
-#else
-    if (!m_window) return;
-    
-    if (m_window->visibility() == QWindow::Maximized) {
+    if (!m_window)
+        return;
+    if (isMaximized())
         m_window->showNormal();
-    } else {
+    else
         m_window->showMaximized();
-    }
-#endif
 }
 
 bool WindowHelper::isMaximized() const
 {
-#ifdef Q_OS_WIN
-    if (!m_window) return false;
-    
-    WId wid = m_window->winId();
-    if (wid == 0) return false;
-    HWND hwnd = reinterpret_cast<HWND>(wid);
-    if (!hwnd || !IsWindow(hwnd)) return false;
-    
-    WINDOWPLACEMENT wp;
-    wp.length = sizeof(WINDOWPLACEMENT);
-    GetWindowPlacement(hwnd, &wp);
-    
-    return wp.showCmd == SW_MAXIMIZE;
-#else
-    if (!m_window) return false;
-    return m_window->visibility() == QWindow::Maximized;
-#endif
+    return m_window && m_window->visibility() == QWindow::Maximized;
 }
 
 #ifdef Q_OS_WIN
+bool WindowHelper::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_window && event->type() == QEvent::PlatformSurface) {
+        const auto *surfaceEvent = static_cast<QPlatformSurfaceEvent *>(event);
+        if (surfaceEvent->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated)
+            attachNativeFrame();
+        else
+            detachNativeFrame();
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+void WindowHelper::attachNativeFrame()
+{
+    if (!m_aeroSnapEnabled || m_nativeWindowId || !m_window || !m_window->handle()
+        || !QCoreApplication::instance())
+        return;
+
+    auto hwnd = reinterpret_cast<HWND>(m_window->winId());
+    if (!hwnd || !IsWindow(hwnd))
+        return;
+
+    m_nativeWindowId = reinterpret_cast<WId>(hwnd);
+    QCoreApplication::instance()->installNativeEventFilter(this);
+    const MARGINS margins{1, 1, 1, 1};
+    DwmExtendFrameIntoClientArea(hwnd, &margins);
+    const LONG style = GetWindowLong(hwnd, GWL_STYLE);
+    SetWindowLong(hwnd, GWL_STYLE, style | WS_THICKFRAME | WS_CAPTION | WS_MAXIMIZEBOX | WS_MINIMIZEBOX);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+}
+
+void WindowHelper::detachNativeFrame()
+{
+    if (!m_nativeWindowId)
+        return;
+
+    m_nativeWindowId = 0;
+    if (auto *app = QCoreApplication::instance())
+        app->removeNativeEventFilter(this);
+}
+
 bool WindowHelper::nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result)
 {
-    // Не обрабатывать события, если окно закрывается или уничтожено
-    if (eventType != "windows_generic_MSG" || !m_window || m_isClosing)
+    if (eventType != "windows_generic_MSG" || !m_nativeWindowId)
         return false;
-    
-    MSG* msg = static_cast<MSG*>(message);
-    WId wid = m_window->winId();
-    if (wid == 0) return false;
-    HWND hwnd = reinterpret_cast<HWND>(wid);
-    
-    // Проверяем валидность окна перед обработкой событий
-    if (!hwnd || !IsWindow(hwnd))
+
+    const auto *msg = static_cast<MSG *>(message);
+    auto hwnd = reinterpret_cast<HWND>(m_nativeWindowId);
+    if (msg->hwnd != hwnd || !m_window)
         return false;
-    
-    if (msg->hwnd != hwnd)
-        return false;
-    
+
+    const qreal scale = m_window->devicePixelRatio();
     switch (msg->message) {
-    case WM_NCCALCSIZE: {
-        if (msg->wParam == TRUE) {
-            NCCALCSIZE_PARAMS* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(msg->lParam);
-            
-            // Check if window is maximized
-            WINDOWPLACEMENT wp;
-            wp.length = sizeof(WINDOWPLACEMENT);
-            GetWindowPlacement(hwnd, &wp);
-            
-            if (wp.showCmd == SW_MAXIMIZE) {
-                // When maximized, Windows adds an invisible border that extends
-                // beyond the screen. We need to compensate for this.
-                HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                if (monitor) {
-                    MONITORINFO mi;
-                    mi.cbSize = sizeof(mi);
-                    if (GetMonitorInfo(monitor, &mi)) {
-                        // Set the client area to exactly match the work area
-                        params->rgrc[0] = mi.rcWork;
-                    }
-                }
-            }
-            // For non-maximized state, return 0 to remove the standard frame
-            *result = 0;
-            return true;
+    case WM_NCCALCSIZE:
+        if (msg->wParam != TRUE)
+            return false;
+        if (IsZoomed(hwnd)) {
+            MONITORINFO monitor{};
+            monitor.cbSize = sizeof(monitor);
+            if (GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
+                reinterpret_cast<NCCALCSIZE_PARAMS *>(msg->lParam)->rgrc[0] = monitor.rcWork;
         }
-        break;
-    }
-    
+        *result = 0;
+        return true;
+
     case WM_NCHITTEST: {
-        // Get cursor position
-        POINT pt = { GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam) };
-        ScreenToClient(hwnd, &pt);
-        
-        RECT rc;
-        GetClientRect(hwnd, &rc);
-        
-        int width = rc.right - rc.left;
-        int height = rc.bottom - rc.top;
-        int x = pt.x;
-        int y = pt.y;
-        
-        // FIRST: Check if cursor is in window control buttons area (top-right)
-        // These must be clickable at the very edge of the window
-        bool inControlButtonsArea = (x >= width - m_controlButtonsWidth) && (y < m_titleBarHeight);
-        if (inControlButtonsArea) {
-            *result = HTCLIENT;  // Let QML handle button clicks
-            return true;
-        }
-        
-        // Check resize borders (but not in control buttons area)
-        bool left = x < m_resizeMargin;
-        bool right = x >= width - m_resizeMargin;
-        bool top = y < m_resizeMargin;
-        bool bottom = y >= height - m_resizeMargin;
-        
-        if (top && left) {
-            *result = HTTOPLEFT;
-            return true;
-        }
-        // Skip HTTOPRIGHT - control buttons area already handled above
-        if (top && right && !inControlButtonsArea) {
-            *result = HTTOPRIGHT;
-            return true;
-        }
-        if (bottom && left) {
-            *result = HTBOTTOMLEFT;
-            return true;
-        }
-        if (bottom && right) {
-            *result = HTBOTTOMRIGHT;
-            return true;
-        }
-        if (top) {
-            *result = HTTOP;
-            return true;
-        }
-        if (bottom) {
-            *result = HTBOTTOM;
-            return true;
-        }
-        if (left) {
-            *result = HTLEFT;
-            return true;
-        }
-        if (right) {
-            *result = HTRIGHT;
-            return true;
-        }
-        
-        // Title bar area for dragging and snap
-        // Exclude window control buttons on the right side
-        if (y < m_titleBarHeight && y >= m_resizeMargin) {
-            // Check if cursor is over the window control buttons (right side)
-            if (x >= width - m_controlButtonsWidth) {
-                *result = HTCLIENT;  // Let QML handle button clicks
-                return true;
-            }
-            *result = HTCAPTION;
-            return true;
-        }
-        
-        // Client area
+        POINT point{GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam)};
+        ScreenToClient(hwnd, &point);
+        RECT rect{};
+        GetClientRect(hwnd, &rect);
+        const auto titleHeight = qRound(m_titleBarHeight * scale);
+        const auto buttonWidth = qRound(m_controlButtonsWidth * scale);
+        const auto margin = qRound(m_resizeMargin * scale);
         *result = HTCLIENT;
+        if (point.y >= 0 && point.y < titleHeight && point.x >= rect.right - buttonWidth)
+            return true;
+
+        if (!IsZoomed(hwnd)) {
+            const bool left = point.x < margin;
+            const bool right = point.x >= rect.right - margin;
+            if (point.y < margin)
+                *result = left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+            else if (point.y >= rect.bottom - margin)
+                *result = left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
+            else if (left || right)
+                *result = left ? HTLEFT : HTRIGHT;
+        }
+        if (*result == HTCLIENT && point.y >= 0 && point.y < titleHeight)
+            *result = HTCAPTION;
         return true;
     }
-    
+
     case WM_GETMINMAXINFO: {
-        // Handle maximize to respect taskbar
-        MINMAXINFO* mmi = reinterpret_cast<MINMAXINFO*>(msg->lParam);
-        HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        if (monitor) {
-            MONITORINFO mi;
-            mi.cbSize = sizeof(mi);
-            if (GetMonitorInfo(monitor, &mi)) {
-                mmi->ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
-                mmi->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
-                mmi->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
-                mmi->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
-            }
+        auto *limits = reinterpret_cast<MINMAXINFO *>(msg->lParam);
+        limits->ptMinTrackSize.x = qRound(m_window->minimumWidth() * scale);
+        limits->ptMinTrackSize.y = qRound(m_window->minimumHeight() * scale);
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        if (GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            limits->ptMaxPosition.x = monitor.rcWork.left - monitor.rcMonitor.left;
+            limits->ptMaxPosition.y = monitor.rcWork.top - monitor.rcMonitor.top;
+            limits->ptMaxSize.x = monitor.rcWork.right - monitor.rcWork.left;
+            limits->ptMaxSize.y = monitor.rcWork.bottom - monitor.rcWork.top;
         }
         *result = 0;
         return true;
     }
+
+    default:
+        return false;
     }
-    
-    return false;
 }
 #endif
-
