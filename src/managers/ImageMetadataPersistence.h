@@ -49,18 +49,17 @@ public:
      * @brief Очистить сохраненные метаданные
      */
     void clearMetadata();
-    
-private:
     /**
      * @brief Сериализовать метаданные в JSON
      */
-    QByteArray serializeMetadata(const QList<ImageInfo> &images) const;
+    static QByteArray serializeMetadata(const QList<ImageInfo> &images);
     
     /**
      * @brief Десериализовать метаданные из JSON
      */
-    QList<ImageInfo> deserializeMetadata(const QByteArray &data) const;
-    
+    static QList<ImageInfo> deserializeMetadata(const QByteArray &data);
+
+private:
     QPointer<ResourceManager> m_resourceManager;
     
     static constexpr const char* SETTINGS_KEY = "cachedImagesMeta";

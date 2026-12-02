@@ -1,349 +1,173 @@
 #include "HistoryManager.h"
-#include "LockManager.h"
-#include "ResourceManager.h"
+
 #include "ImageManager.h"
-#include "ApiManager.h"
-#include "../core/Logger.h"
-#include <QSettings>
+#include "ImageMetadataPersistence.h"
+#include "LockManager.h"
+#include "../core/Constants.h"
+
+#include <QDateTime>
 #include <QMutexLocker>
-#include <QJsonDocument>
-#include <QJsonArray>
-#include <QJsonObject>
-#include <QJsonValue>
-#include <QTimer>
-#include <QSet>
+#include <QSettings>
+
+namespace {
+const auto historyKey = QStringLiteral("history");
+const auto metadataKey = QStringLiteral("historyMeta");
+}
 
 HistoryManager::HistoryManager(QObject *parent)
     : IHistoryManager(parent)
-    , m_saveMetaTimer(new QTimer(this))
 {
-    loadHistory();
-    
-    m_saveMetaTimer->setSingleShot(true);
-    m_saveMetaTimer->setInterval(Constants::HISTORY_SAVE_META_INTERVAL_MS);
-    connect(m_saveMetaTimer, &QTimer::timeout, this, &HistoryManager::saveHistoryMeta);
+    QSettings settings;
+    const auto ids = settings.value(historyKey).toStringList();
+    for (const auto &id : ids) {
+        if (!id.isEmpty() && !m_history.contains(id))
+            m_history.append(id);
+        if (m_history.size() == Constants::MAX_HISTORY_SIZE)
+            break;
+    }
+
+    const auto entries = ImageMetadataPersistence::deserializeMetadata(settings.value(metadataKey).toByteArray());
+    for (const auto &entry : entries) {
+        if (!entry.url.isEmpty() && m_history.contains(entry.id))
+            m_entries.insert(entry.id, entry);
+    }
+
+    m_saveTimer.setInterval(Constants::HISTORY_SAVE_META_INTERVAL_MS);
+    m_saveTimer.setSingleShot(true);
+    connect(&m_saveTimer, &QTimer::timeout, this, &HistoryManager::save);
 }
 
-void HistoryManager::setLockManager(LockManager *lockManager)
+HistoryManager::~HistoryManager()
 {
-    m_lockManager = lockManager;
-    m_cachedMutex = nullptr;
+    if (m_saveTimer.isActive())
+        save();
 }
 
-void HistoryManager::setResourceManager(ResourceManager *resourceManager)
+void HistoryManager::setLockManager(LockManager *manager)
 {
-    m_resourceManager = resourceManager;
+    m_lockManager = manager;
 }
 
-void HistoryManager::setImageManager(ImageManager *imageManager)
+void HistoryManager::setImageManager(ImageManager *manager)
 {
-    m_imageManager = imageManager;
-    
-    // После установки ImageManager загрузить метаданные истории
-    // чтобы восстановить изображения из прошлого сеанса
-    if (m_imageManager) {
-        loadHistoryMeta();
+    m_imageManager = manager;
+    if (!manager)
+        return;
+
+    const auto ids = getHistoryIds();
+    for (auto it = ids.crbegin(); it != ids.crend(); ++it) {
+        const auto entry = m_entries.constFind(*it);
+        if (entry != m_entries.cend() && !manager->getImageInfoById(*it))
+            manager->addImage(*entry);
     }
 }
 
-QMutex* HistoryManager::getMutex() const
+QMutex *HistoryManager::mutex() const
 {
-    if (m_lockManager) {
-        if (!m_cachedMutex) {
-            m_cachedMutex = m_lockManager->getMutex("history");
-        }
-        return m_cachedMutex;
-    }
-    return const_cast<QMutex*>(&m_mutex);
+    return m_lockManager ? m_lockManager->getMutex(QStringLiteral("history")) : &m_mutex;
 }
 
 void HistoryManager::addToHistory(const QString &imageId)
 {
-    if (imageId.isEmpty()) {
+    if (imageId.isEmpty())
         return;
-    }
-    
-    // Это предотвращает бесконечную рекурсию при множественных вызовах
-    {
-        QMutexLocker locker(getMutex());
-        if (!m_history.isEmpty() && m_history.first() == imageId) {
-            return;
-        }
-    }
-    
+
+    ImageInfo entry;
     if (m_imageManager) {
-        const ImageInfo *existingInfo = m_imageManager->getImageInfoById(imageId);
-        if (!existingInfo) {
-            // Изображение не найдено в ImageManager - попробовать загрузить из метаданных
-            QSettings settings;
-            QByteArray metaData = settings.value("historyMeta").toByteArray();
-            
-            if (!metaData.isEmpty()) {
-                QJsonParseError parseError;
-                QJsonDocument doc = QJsonDocument::fromJson(metaData, &parseError);
-                
-                if (parseError.error == QJsonParseError::NoError && doc.isArray()) {
-                    QJsonArray array = doc.array();
-                    
-                    for (const QJsonValue &value : array) {
-                        if (!value.isObject()) {
-                            continue;
-                        }
-                        
-                        QJsonObject obj = value.toObject();
-                        if (obj["id"].toString() == imageId) {
-                            ImageInfo info;
-                            info.id = imageId;
-                            info.url = obj["url"].toString();
-                            info.sourceApi = obj["sourceApi"].toString();
-                            info.tag = obj["tag"].toString();
-                            
-                            if (obj.contains("tags") && obj["tags"].isArray()) {
-                                QJsonArray tagsArray = obj["tags"].toArray();
-                                for (const QJsonValue &tagValue : tagsArray) {
-                                    if (tagValue.isString()) {
-                                        info.tags.append(tagValue.toString());
-                                    }
-                                }
-                            }
-                            
-                            info.isGif = obj["isGif"].toBool();
-                            info.isNsfw = obj["isNsfw"].toBool();
-                            info.width = obj["width"].toInt();
-                            info.height = obj["height"].toInt();
-                            info.timestamp = obj["timestamp"].toVariant().toLongLong();
-                            
-                            m_imageManager->addImage(info);
-                            qCDebug(logHistory).noquote() << QString("Restored image %1 from history metadata").arg(imageId);
-                            break;
-                        }
-                    }
-                }
-            }
+        if (const auto *image = m_imageManager->getImageInfoById(imageId))
+            entry = *image;
+    }
+
+    bool moved = false;
+    bool countChangedByVisit = false;
+    bool restore = false;
+    {
+        QMutexLocker locker(mutex());
+        if (entry.id.isEmpty()) {
+            entry = m_entries.value(imageId);
+            restore = !entry.id.isEmpty();
         }
-        
+        if (!entry.id.isEmpty()) {
+            entry.timestamp = QDateTime::currentMSecsSinceEpoch();
+            m_entries.insert(imageId, entry);
+        }
+
+        moved = m_history.isEmpty() || m_history.constFirst() != imageId;
+        if (moved) {
+            const auto previousCount = m_history.size();
+            m_history.removeAll(imageId);
+            m_history.prepend(imageId);
+            if (m_history.size() > Constants::MAX_HISTORY_SIZE)
+                m_entries.remove(m_history.takeLast());
+            countChangedByVisit = previousCount != m_history.size();
+        }
+    }
+
+    if (m_imageManager) {
+        if (restore)
+            m_imageManager->rememberImageMetadata(entry);
         m_imageManager->updateImageTimestamp(imageId);
     }
-    
-    QMutexLocker locker(getMutex());
-    
-    // Проверить, не находится ли изображение уже в начале списка
-    if (!m_history.isEmpty() && m_history.first() == imageId) {
-        locker.unlock();
-        return;
-    }
-    
-    m_history.removeAll(imageId);
-    
-    m_history.prepend(imageId);
-    
-    while (m_history.size() > Constants::MAX_HISTORY_SIZE) {
-        m_history.removeLast();
-    }
-    locker.unlock();
-    
-    qCDebug(logHistory).noquote() << QString("Image added to history: %1 (history size: %2)").arg(imageId).arg(m_history.size());
-    
-    saveHistory();
-    
-    // Отложить сохранение метаданных, чтобы дать время ImageManager добавить изображение
-    if (m_saveMetaTimer) {
-        m_saveMetaTimer->stop();
-        m_saveMetaTimer->start();
-    } else {
-        saveHistoryMeta();  // Fallback если таймер не инициализирован
-    }
-    
-    emit historyChanged();
-    emit countChanged();
+    m_saveTimer.start();
+    if (moved)
+        emit historyChanged();
+    else if (!entry.id.isEmpty())
+        emit entryChanged(imageId);
+    if (countChangedByVisit)
+        emit countChanged();
 }
 
 QStringList HistoryManager::getHistoryIds() const
 {
-    QMutexLocker locker(getMutex());
+    QMutexLocker locker(mutex());
     return m_history;
+}
+
+QVariantMap HistoryManager::getEntry(const QString &imageId) const
+{
+    QMutexLocker locker(mutex());
+    const auto entry = m_entries.constFind(imageId);
+    return entry == m_entries.cend() ? QVariantMap() : entry->toVariantMap();
 }
 
 void HistoryManager::clearHistory()
 {
-    QMutexLocker locker(getMutex());
-    int count = m_history.size();
-    m_history.clear();
-    locker.unlock();
-    
-    qCInfo(logHistory).noquote() << QString("History cleared: %1 items removed").arg(count);
-    
-    if (m_resourceManager) {
-        m_resourceManager->runInBackground([]() {
-            QSettings settings;
-            settings.setValue("history", QStringList());
-            settings.setValue("historyMeta", QByteArray());
-        });
-    } else {
-        saveHistory();
+    {
+        QMutexLocker locker(mutex());
+        if (m_history.isEmpty())
+            return;
+        m_history.clear();
+        m_entries.clear();
     }
-    
+
+    m_saveTimer.stop();
+    save();
     emit historyChanged();
     emit countChanged();
 }
 
 int HistoryManager::count() const
 {
-    QMutexLocker locker(getMutex());
+    QMutexLocker locker(mutex());
     return m_history.size();
 }
 
-void HistoryManager::loadHistory()
+void HistoryManager::save()
 {
-    QSettings settings;
-    QStringList history = settings.value("history").toStringList();
-    
-    QMutexLocker locker(getMutex());
-    m_history = history;
-}
-
-void HistoryManager::saveHistory()
-{
-    QMutexLocker locker(getMutex());
-    QStringList historyCopy = m_history;
-    locker.unlock();
-    
-    QSettings settings;
-    settings.setValue("history", historyCopy);
-}
-
-void HistoryManager::loadHistoryMeta()
-{
-    if (!m_imageManager) {
-        return;
-    }
-    
-    QSettings settings;
-    QByteArray metaData = settings.value("historyMeta").toByteArray();
-    
-    if (metaData.isEmpty()) {
-        return;  // Нет сохраненных метаданных
-    }
-    
-    QJsonParseError parseError;
-    QJsonDocument doc = QJsonDocument::fromJson(metaData, &parseError);
-    
-    if (parseError.error != QJsonParseError::NoError) {
-        qCWarning(logHistory).noquote() << QString("Failed to parse history metadata: %1").arg(parseError.errorString());
-        return;
-    }
-    
-    if (!doc.isArray()) {
-        qCWarning(logHistory) << "History metadata is not an array";
-        return;
-    }
-    
-    QJsonArray array = doc.array();
-    int loadedCount = 0;
-    
-    for (const QJsonValue &value : array) {
-        if (!value.isObject()) {
-            continue;
-        }
-        
-        QJsonObject obj = value.toObject();
-        
-        // Проверить, есть ли уже это изображение в ImageManager
-        QString imageId = obj["id"].toString();
-        if (imageId.isEmpty()) {
-            continue;
-        }
-        
-        if (m_imageManager->getImageInfoById(imageId)) {
-            continue;
-        }
-        
-        ImageInfo info;
-        info.id = imageId;
-        info.url = obj["url"].toString();
-        info.sourceApi = obj["sourceApi"].toString();
-        info.tag = obj["tag"].toString();
-        
-        if (obj.contains("tags") && obj["tags"].isArray()) {
-            QJsonArray tagsArray = obj["tags"].toArray();
-            for (const QJsonValue &tagValue : tagsArray) {
-                if (tagValue.isString()) {
-                    info.tags.append(tagValue.toString());
-                }
-            }
-        }
-        
-        info.isGif = obj["isGif"].toBool();
-        info.isNsfw = obj["isNsfw"].toBool();
-        info.width = obj["width"].toInt();
-        info.height = obj["height"].toInt();
-        info.timestamp = obj["timestamp"].toVariant().toLongLong();
-        
-        m_imageManager->addImage(info);
-        loadedCount++;
-    }
-    
-    if (loadedCount > 0) {
-        qCDebug(logHistory).noquote() << QString("Loaded %1 images from history metadata").arg(loadedCount);
-    }
-}
-
-void HistoryManager::saveHistoryMeta()
-{
-    if (!m_imageManager) {
-        return;
-    }
-    
-    QStringList historyIds;
+    QStringList ids;
+    QList<ImageInfo> entries;
     {
-        QMutexLocker locker(getMutex());
-        historyIds = m_history;
-    }
-    
-    if (historyIds.isEmpty()) {
-        if (m_resourceManager) {
-            m_resourceManager->runInBackground([]() {
-                QSettings settings;
-                settings.setValue("historyMeta", QByteArray());
-            });
-        } else {
-            QSettings settings;
-            settings.setValue("historyMeta", QByteArray());
-        }
-        return;
-    }
-    
-    // Это позволяет избежать копирования всех ImageInfo в лямбду
-    QJsonArray array;
-    
-    for (const QString &id : historyIds) {
-        const ImageInfo *img = m_imageManager->getImageInfoById(id);
-        if (img) {
-            QJsonObject obj;
-            obj["id"] = img->id;
-            obj["url"] = img->url;
-            obj["sourceApi"] = img->sourceApi;
-            obj["tag"] = img->tag;
-            obj["tags"] = QJsonArray::fromStringList(img->tags);
-            obj["isGif"] = img->isGif;
-            obj["isNsfw"] = img->isNsfw;
-            obj["width"] = img->width;
-            obj["height"] = img->height;
-            obj["timestamp"] = img->timestamp;
-            array.append(obj);
+        QMutexLocker locker(mutex());
+        ids = m_history;
+        entries.reserve(m_entries.size());
+        for (const auto &id : ids) {
+            const auto entry = m_entries.constFind(id);
+            if (entry != m_entries.cend())
+                entries.append(*entry);
         }
     }
-    
-    QByteArray serializedData = QJsonDocument(array).toJson(QJsonDocument::Compact);
-    
-    if (m_resourceManager) {
-        m_resourceManager->runInBackground([serializedData]() {
-            QSettings settings;
-            settings.setValue("historyMeta", serializedData);
-        });
-    } else {
-        QSettings settings;
-        settings.setValue("historyMeta", serializedData);
-    }
-}
 
+    QSettings settings;
+    settings.setValue(historyKey, ids);
+    settings.setValue(metadataKey, ImageMetadataPersistence::serializeMetadata(entries));
+}

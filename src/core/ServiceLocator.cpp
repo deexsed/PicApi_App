@@ -121,9 +121,6 @@ void ServiceLocator::initializeDependencies()
         if (m_lockManager) {
             m_historyManager->setLockManager(m_lockManager);
         }
-        if (m_resourceManager) {
-            m_historyManager->setResourceManager(m_resourceManager);
-        }
         if (m_imageManager) {
             m_historyManager->setImageManager(m_imageManager);
         }

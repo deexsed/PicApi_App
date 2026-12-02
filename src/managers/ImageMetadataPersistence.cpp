@@ -16,7 +16,7 @@ void ImageMetadataPersistence::setResourceManager(ResourceManager *resourceManag
     m_resourceManager = resourceManager;
 }
 
-QByteArray ImageMetadataPersistence::serializeMetadata(const QList<ImageInfo> &images) const
+QByteArray ImageMetadataPersistence::serializeMetadata(const QList<ImageInfo> &images)
 {
     QJsonArray array;
     
@@ -40,7 +40,7 @@ QByteArray ImageMetadataPersistence::serializeMetadata(const QList<ImageInfo> &i
     return QJsonDocument(array).toJson(QJsonDocument::Compact);
 }
 
-QList<ImageInfo> ImageMetadataPersistence::deserializeMetadata(const QByteArray &data) const
+QList<ImageInfo> ImageMetadataPersistence::deserializeMetadata(const QByteArray &data)
 {
     QList<ImageInfo> images;
     

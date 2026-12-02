@@ -1,74 +1,47 @@
-#ifndef HISTORYMANAGER_H
-#define HISTORYMANAGER_H
+#pragma once
 
-#include <QObject>
-#include <QString>
-#include <QStringList>
+#include "../core/interfaces/IHistoryManager.h"
+#include "ApiManager.h"
+
+#include <QHash>
 #include <QMutex>
 #include <QPointer>
 #include <QTimer>
-#include "../core/interfaces/IHistoryManager.h"
-#include "../core/Constants.h"
+#include <QVariantMap>
 
 class LockManager;
-class ResourceManager;
 class ImageManager;
 
-/**
- * @brief Менеджер для управления историей просмотра изображений
- * 
- * Отвечает за:
- * - Добавление изображений в историю
- * - Управление размером истории (лимит)
- * - Сохранение/загрузку истории из настроек
- * - Предоставление списка истории
- */
-class HistoryManager : public IHistoryManager
+class HistoryManager final : public IHistoryManager
 {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
-    
+    Q_PROPERTY(QStringList imageIds READ getHistoryIds NOTIFY historyChanged)
+
 public:
     explicit HistoryManager(QObject *parent = nullptr);
-    ~HistoryManager() override = default;
-    
-    // Установить менеджеры
-    void setLockManager(LockManager *lockManager);
-    void setResourceManager(ResourceManager *resourceManager);
-    void setImageManager(ImageManager *imageManager);
-    
-    // Управление историей
+    ~HistoryManager() override;
+
+    void setLockManager(LockManager *manager);
+    void setImageManager(ImageManager *manager);
+
     Q_INVOKABLE void addToHistory(const QString &imageId) override;
     Q_INVOKABLE QStringList getHistoryIds() const override;
     Q_INVOKABLE void clearHistory() override;
+    Q_INVOKABLE QVariantMap getEntry(const QString &imageId) const;
     int count() const override;
-    
-    // Загрузка/сохранение
-    void loadHistory();
-    void loadHistoryMeta();  // Загрузить метаданные истории и добавить изображения в ImageManager
-    void saveHistory();
-    
+
 signals:
-    void historyChanged();
-    void countChanged();
-    
+    void entryChanged(const QString &id);
+
 private:
-    QMutex* getMutex() const;
-    
+    QMutex *mutex() const;
+    void save();
+
     QPointer<LockManager> m_lockManager;
-    QPointer<ResourceManager> m_resourceManager;
     QPointer<ImageManager> m_imageManager;
     QStringList m_history;
-    
-    void saveHistoryMeta();  // Сохранить метаданные изображений из истории
-    QTimer *m_saveMetaTimer;  // Таймер для отложенного сохранения метаданных
-    
-    // Внутренний мьютекс (fallback если LockManager не установлен)
+    QHash<QString, ImageInfo> m_entries;
+    QTimer m_saveTimer;
     mutable QMutex m_mutex;
-    mutable QMutex *m_cachedMutex = nullptr;
-    
-    // Константы вынесены в Constants.h
 };
-
-#endif // HISTORYMANAGER_H
-
