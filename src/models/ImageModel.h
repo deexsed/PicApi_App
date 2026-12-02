@@ -4,7 +4,6 @@
 #include <QAbstractListModel>
 #include <QHash>
 #include <QPointer>
-#include <QSet>
 #include "ApiManager.h"
 
 class ImageManager;
@@ -14,9 +13,11 @@ class ImageModel : public QAbstractListModel
 {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(int catalogueCount READ catalogueCount NOTIFY catalogueCountChanged)
     Q_PROPERTY(QStringList filterTags READ filterTags NOTIFY tagFilterChanged)
     Q_PROPERTY(bool matchAllTags READ matchAllTags NOTIFY tagFilterChanged)
     Q_PROPERTY(QString filterApi READ filterApi WRITE setFilterApi NOTIFY filterApiChanged)
+    Q_PROPERTY(bool favoritesOnly READ favoritesOnly WRITE setFavoritesOnly NOTIFY favoritesOnlyChanged)
     Q_PROPERTY(bool hasNsfwImages READ hasNsfwImages NOTIFY hasNsfwImagesChanged)
     
 public:
@@ -50,15 +51,19 @@ public:
     QHash<int, QByteArray> roleNames() const override;
     
     int count() const;
+    int catalogueCount() const { return m_images.size(); }
     
     const QStringList &filterTags() const { return m_filterTags; }
     bool matchAllTags() const { return m_matchAllTags; }
     
     QString filterApi() const { return m_filterApi; }
     void setFilterApi(const QString &api);
+
+    bool favoritesOnly() const { return m_favoritesOnly; }
+    void setFavoritesOnly(bool enabled);
     
     bool hasNsfwImages() const;
-    bool containsImage(const QString &id) const { return m_imageIds.contains(id); }
+    bool containsImage(const QString &id) const { return m_imageRows.contains(id); }
     bool matchesFilters(const ImageInfo &info) const;
     
     Q_INVOKABLE void setTagFilter(const QStringList &tags, bool matchAll);
@@ -75,8 +80,10 @@ public slots:
     
 signals:
     void countChanged();
+    void catalogueCountChanged();
     void tagFilterChanged();
     void filterApiChanged();
+    void favoritesOnlyChanged();
     void hasNsfwImagesChanged();
     
 private slots:
@@ -84,20 +91,23 @@ private slots:
     void onFavoriteToggled(const QString &imageId, bool isFavorite);
     
 private:
-    void setFilters(const QStringList &tags, const QString &api, bool matchAll);
+    void setFilters(const QStringList &tags, const QString &api, bool matchAll, bool favoritesOnly);
     void applyFilters();
+    bool isVisible(const ImageInfo &info) const;
+    void updateVisibleIndex(int fromRow);
     
     QPointer<ImageManager> m_imageManager;
     QPointer<FavoriteManager> m_favoriteManager;
     
     QList<ImageInfo> m_images;
     QList<int> m_visibleRows;
-    QSet<QString> m_imageIds;
+    QHash<QString, int> m_imageRows;
     QHash<QString, int> m_visibleIndex;
     bool m_hasNsfwImages = false;
     bool m_nsfwAllowed = false;
     QStringList m_filterTags;
     bool m_matchAllTags = false;
+    bool m_favoritesOnly = false;
     QString m_filterApi;
 };
 

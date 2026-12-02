@@ -4,6 +4,7 @@
 
 #include <QDateTime>
 #include <algorithm>
+#include <iterator>
 
 ImageModel::ImageModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -100,7 +101,12 @@ QHash<int, QByteArray> ImageModel::roleNames() const
 
 void ImageModel::setFilterApi(const QString &api)
 {
-    setFilters(m_filterTags, api, m_matchAllTags);
+    setFilters(m_filterTags, api, m_matchAllTags, m_favoritesOnly);
+}
+
+void ImageModel::setFavoritesOnly(bool enabled)
+{
+    setFilters(m_filterTags, m_filterApi, m_matchAllTags, enabled);
 }
 
 void ImageModel::setTagFilter(const QStringList &tags, bool matchAll)
@@ -112,30 +118,35 @@ void ImageModel::setTagFilter(const QStringList &tags, bool matchAll)
             selected.append(tag);
         }
     }
-    setFilters(selected, m_filterApi, matchAll);
+    setFilters(selected, m_filterApi, matchAll, m_favoritesOnly);
 }
 
 void ImageModel::clearFilters()
 {
-    setFilters({}, {}, false);
+    setFilters({}, {}, false, m_favoritesOnly);
 }
 
-void ImageModel::setFilters(const QStringList &tags, const QString &api, bool matchAll)
+void ImageModel::setFilters(const QStringList &tags, const QString &api, bool matchAll, bool favoritesOnly)
 {
     const bool tagsChanged = m_filterTags != tags || m_matchAllTags != matchAll;
     const bool apiChanged = m_filterApi != api;
-    if (!tagsChanged && !apiChanged) {
+    const bool favoritesChanged = m_favoritesOnly != favoritesOnly;
+    if (!tagsChanged && !apiChanged && !favoritesChanged) {
         return;
     }
     m_filterTags = tags;
     m_filterApi = api;
     m_matchAllTags = matchAll;
+    m_favoritesOnly = favoritesOnly;
     applyFilters();
     if (tagsChanged) {
         emit tagFilterChanged();
     }
     if (apiChanged) {
         emit filterApiChanged();
+    }
+    if (favoritesChanged) {
+        emit favoritesOnlyChanged();
     }
 }
 
@@ -186,14 +197,14 @@ int ImageModel::indexOf(const QString &imageId) const
 
 void ImageModel::addImage(const ImageInfo &info)
 {
-    if (info.id.isEmpty() || m_imageIds.contains(info.id)) {
+    if (info.id.isEmpty() || containsImage(info.id)) {
         return;
     }
     const int storageRow = m_images.size();
     m_images.append(info);
-    m_imageIds.insert(info.id);
+    m_imageRows.insert(info.id, storageRow);
 
-    if (matchesFilters(info)) {
+    if (isVisible(info)) {
         const int row = m_visibleRows.size();
         beginInsertRows({}, row, row);
         m_visibleRows.append(storageRow);
@@ -205,19 +216,24 @@ void ImageModel::addImage(const ImageInfo &info)
         m_hasNsfwImages = true;
         emit hasNsfwImagesChanged();
     }
+    emit catalogueCountChanged();
 }
 
 void ImageModel::clear()
 {
+    const bool hadImages = !m_images.isEmpty();
     const bool hadNsfw = m_hasNsfwImages;
     beginResetModel();
     m_images.clear();
     m_visibleRows.clear();
-    m_imageIds.clear();
+    m_imageRows.clear();
     m_visibleIndex.clear();
     m_hasNsfwImages = false;
     endResetModel();
     emit countChanged();
+    if (hadImages) {
+        emit catalogueCountChanged();
+    }
     if (hadNsfw) {
         emit hasNsfwImagesChanged();
     }
@@ -238,10 +254,41 @@ void ImageModel::onImageCached(const QString &imageId)
 
 void ImageModel::onFavoriteToggled(const QString &imageId, bool isFavorite)
 {
-    Q_UNUSED(isFavorite)
-    if (const int row = indexOf(imageId); row >= 0) {
-        const auto item = index(row);
-        emit dataChanged(item, item, {IsFavoriteRole});
+    const int row = indexOf(imageId);
+    if (!m_favoritesOnly) {
+        if (row >= 0) {
+            const auto item = index(row);
+            emit dataChanged(item, item, {IsFavoriteRole});
+        }
+        return;
+    }
+
+    if (!isFavorite && row >= 0) {
+        beginRemoveRows({}, row, row);
+        m_visibleRows.removeAt(row);
+        m_visibleIndex.remove(imageId);
+        updateVisibleIndex(row);
+        endRemoveRows();
+        emit countChanged();
+    } else if (isFavorite && row < 0) {
+        const int storageRow = m_imageRows.value(imageId, -1);
+        if (storageRow < 0 || !matchesFilters(m_images.at(storageRow))) {
+            return;
+        }
+        const auto position = std::lower_bound(m_visibleRows.cbegin(), m_visibleRows.cend(), storageRow);
+        const int newRow = std::distance(m_visibleRows.cbegin(), position);
+        beginInsertRows({}, newRow, newRow);
+        m_visibleRows.insert(newRow, storageRow);
+        updateVisibleIndex(newRow);
+        endInsertRows();
+        emit countChanged();
+    }
+}
+
+void ImageModel::updateVisibleIndex(int fromRow)
+{
+    for (int row = fromRow; row < count(); ++row) {
+        m_visibleIndex.insert(m_images.at(m_visibleRows.at(row)).id, row);
     }
 }
 
@@ -253,7 +300,7 @@ void ImageModel::applyFilters()
     m_visibleIndex.clear();
     for (int storageRow = 0; storageRow < m_images.size(); ++storageRow) {
         const ImageInfo &info = m_images.at(storageRow);
-        if (matchesFilters(info)) {
+        if (isVisible(info)) {
             m_visibleIndex.insert(info.id, m_visibleRows.size());
             m_visibleRows.append(storageRow);
         }
@@ -272,6 +319,12 @@ void ImageModel::setNsfwAllowed(bool allowed)
             applyFilters();
         }
     }
+}
+
+bool ImageModel::isVisible(const ImageInfo &info) const
+{
+    return matchesFilters(info)
+        && (!m_favoritesOnly || (m_favoriteManager && m_favoriteManager->isFavorite(info.id)));
 }
 
 bool ImageModel::matchesFilters(const ImageInfo &info) const
